@@ -49,9 +49,16 @@ def tray(cfg: dict | None = None) -> app.TrayApp:
 
 
 class EnableTests(unittest.TestCase):
-    def enable(self, instance, start_result=None, current=None, foreign=None):
+    SERVER = {"name": "Финляндия", "host": "fi.example.com",
+              "port": 443, "latency": 20}
+
+    def enable(self, instance, start_result=None, picked=None,
+               pick_info=None, verify_result=None):
         calls: list[tuple] = []
         proxy_state = {"on": True}
+        tun_state = {"running": False}
+        chosen = dict(self.SERVER) if picked is None else picked
+        probe = verify_result if verify_result is not None else {"ok": True}
 
         def record(name, result=None):
             def inner(*args, **kwargs):
@@ -63,10 +70,20 @@ class EnableTests(unittest.TestCase):
             calls.append(("set_proxy", value, port))
             proxy_state["on"] = bool(value)
 
+        def pick(cfg=None, timeout=8.0):
+            calls.append(("xray_pick",))
+            return chosen, dict(pick_info or {})
+
+        def start_tun(cfg=None):
+            calls.append(("tun_start", cfg))
+            tun_state["running"] = True
+            return start_result or {"ok": True, "running": True}
+
         patches = [
             mock.patch.object(app.status, "is_admin", return_value=True),
             mock.patch.object(app.tun, "status",
-                              return_value={"running": False}),
+                              side_effect=lambda: {"running":
+                                                   tun_state["running"]}),
             mock.patch.object(app.actions, "stop_zapret",
                               side_effect=record("stop_zapret", {})),
             mock.patch.object(app.xray, "system_proxy_enabled",
@@ -74,11 +91,12 @@ class EnableTests(unittest.TestCase):
             mock.patch.object(app.xray, "set_system_proxy",
                               side_effect=set_proxy),
             mock.patch.object(app.xray, "is_running", return_value=False),
-            mock.patch.object(app.xray, "saved_server", return_value=current),
-            mock.patch.object(app.xray, "pick_foreign_server",
-                              return_value=foreign),
-            mock.patch.object(app.xray, "switch_to",
-                              side_effect=record("xray_switch", {"ok": True})),
+            mock.patch.object(app.xray, "config_is_full_tunnel",
+                              return_value=False),
+            mock.patch.object(app.xray, "pick_verified_server", side_effect=pick),
+            mock.patch.object(app.xray, "verify",
+                              return_value=probe),
+            mock.patch.object(app.xray, "wait_ready", return_value=True),
             mock.patch.object(app.xray, "start",
                               side_effect=record("xray_start",
                                                  {"ok": True})),
@@ -86,10 +104,11 @@ class EnableTests(unittest.TestCase):
                               return_value={"running": True,
                                             "port": 10818}),
             mock.patch.object(app.tun, "start",
-                              side_effect=record(
-                                  "tun_start",
-                                  start_result or {"ok": True,
-                                                   "running": True})),
+                              side_effect=start_tun),
+            mock.patch.object(app.tun, "stop",
+                              side_effect=record("tun_stop", {"ok": True})),
+            mock.patch.object(app.tun, "refresh_anti_loop",
+                              return_value={"ok": True}),
             mock.patch.object(app.actions, "start_zapret",
                               side_effect=record("start_zapret", {})),
             mock.patch.object(app.actions, "control_service",
@@ -103,15 +122,15 @@ class EnableTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.assertTrue(instance.set_tun_enabled(True))
-        self.assertTrue(wait(lambda: not instance.busy))
+        self.assertTrue(wait(lambda: not instance.busy, timeout=20.0))
         return calls
 
-    def test_enable_order(self) -> None:
+    def test_enable_order_after_server_check(self) -> None:
         instance = tray()
         calls = self.enable(instance)
         names = [call[0] for call in calls]
         order = [names.index(name) for name in
-                 ("stop_zapret", "set_proxy", "xray_start", "tun_start")]
+                 ("xray_pick", "stop_zapret", "set_proxy", "tun_start")]
         self.assertEqual(order, sorted(order))
         self.assertTrue(instance.cfg.get("tun_enabled"))
 
@@ -124,26 +143,51 @@ class EnableTests(unittest.TestCase):
         # Старый отчёт из TUN/до TUN не должен переезжать на новое состояние.
         self.assertEqual(instance.health_report, {})
 
-    def test_enable_switches_away_from_russian_server(self) -> None:
+    def test_all_servers_dead_does_not_enable(self) -> None:
         instance = tray()
-        current = {"name": "🇷🇺 Россия YouTube 1 без рекламы",
-                   "host": "ru-yt.watchnode.shop", "port": 443}
-        foreign = {"name": "🇫🇮 Финляндия", "host": "fi.example.com",
-                   "port": 443}
-        calls = self.enable(instance, current=current, foreign=foreign)
-        switches = [call for call in calls if call[0] == "xray_switch"]
-        self.assertEqual(len(switches), 1, calls)
-        self.assertEqual(switches[0][1]["host"], "fi.example.com")
-        # Переключение — до запуска ядра в режиме TUN.
-        names = [call[0] for call in calls]
-        self.assertLess(names.index("xray_switch"), names.index("xray_start"))
+        calls: list[tuple] = []
 
-    def test_enable_without_foreign_server_does_not_fail(self) -> None:
+        def record(name, result=None):
+            def inner(*args, **kwargs):
+                calls.append((name, *args))
+                return result
+            return inner
+
+        with mock.patch.object(app.tun, "status",
+                               return_value={"running": False}), \
+                mock.patch.object(app.xray, "is_running", return_value=False), \
+                mock.patch.object(app.xray, "config_is_full_tunnel",
+                                  return_value=False), \
+                mock.patch.object(app.xray, "start",
+                                  side_effect=record("xray_start", {"ok": True})), \
+                mock.patch.object(app.xray, "wait_ready", return_value=True), \
+                mock.patch.object(app.xray, "pick_verified_server",
+                                  return_value=(None, {"error": "нет"})), \
+                mock.patch.object(app.actions, "stop_zapret",
+                                  side_effect=record("stop_zapret", {})), \
+                mock.patch.object(app.xray, "set_system_proxy",
+                                  side_effect=record("set_proxy")), \
+                mock.patch.object(app.tun, "start",
+                                  side_effect=record("tun_start", {"ok": True})), \
+                mock.patch.object(app.activity, "log"), \
+                mock.patch.object(instance, "notify"), \
+                mock.patch.object(app.config, "save_state", return_value=True):
+            with self.assertRaises(RuntimeError) as caught:
+                instance._enable_tun({"proxy_port": 10818})
+        self.assertIn("TUN не включён", str(caught.exception))
+        names = [call[0] for call in calls]
+        self.assertNotIn("stop_zapret", names)
+        self.assertNotIn("set_proxy", names)
+        self.assertNotIn("tun_start", names)
+        self.assertFalse(instance.cfg.get("tun_enabled"))
+
+    def test_tun_verify_failure_rolls_back(self) -> None:
         instance = tray()
-        current = {"name": "🇷🇺 Россия", "host": "ru.example.ru", "port": 443}
-        calls = self.enable(instance, current=current, foreign=None)
-        self.assertNotIn("xray_switch", [call[0] for call in calls])
-        self.assertTrue(instance.cfg.get("tun_enabled"))
+        instance._tun_proxy_alive = lambda: False
+        calls = self.enable(instance, verify_result={"ok": False,
+                                                     "error": "timeout"})
+        self.assertIn("tun_stop", [call[0] for call in calls])
+        self.assertFalse(instance.cfg.get("tun_enabled"))
 
     def test_enable_without_admin_is_refused(self) -> None:
         instance = tray()
@@ -201,6 +245,8 @@ class DisableTests(unittest.TestCase):
                                   return_value=False), \
                 mock.patch.object(app.xray, "set_system_proxy",
                                   side_effect=record("set_proxy")), \
+                mock.patch.object(app.xray, "is_running",
+                                  return_value=False), \
                 mock.patch.object(app.actions, "start_zapret",
                                   side_effect=record("start_zapret", {})), \
                 mock.patch.object(app.activity, "log"):
@@ -227,6 +273,60 @@ class DisableTests(unittest.TestCase):
         instance.run_health.assert_called_once()
         # Отчёт, снятый под TUN, не должен остаться в обычном режиме.
         self.assertEqual(instance.health_report, {})
+
+
+class TunAutoSwitchTests(unittest.TestCase):
+    def test_tun_network_is_ignored(self) -> None:
+        instance = tray()
+        instance._net_checked = 0.0
+        instance._net_key = ""
+        instance._apply_network_server = mock.MagicMock()
+        with mock.patch.object(
+                app.networks, "current",
+                return_value={"key": "tun", "name": "Проводная сеть 192.168.123.1",
+                              "gateway": "192.168.123.1"}):
+            instance.check_network()
+        instance._apply_network_server.assert_not_called()
+
+    def test_health_switch_skipped_under_tun(self) -> None:
+        instance = tray()
+        instance._health_checking = False
+        instance._watch_tgws = lambda: None
+        with mock.patch.object(app.tun, "status",
+                               return_value={"running": True}), \
+                mock.patch.object(app.xray, "verify") as verify, \
+                mock.patch.object(app.xray, "switch_server") as switch:
+            instance.check_proxy_health()
+        verify.assert_not_called()
+        switch.assert_not_called()
+
+    def test_manual_select_refreshes_anti_loop_first(self) -> None:
+        instance = tray()
+        instance.servers = [{"name": "A", "host": "a.example.com",
+                             "port": 443, "latency": 10,
+                             "link": "vless://x@a.example.com:443#A"}]
+        instance._remember_network_server = lambda name: None
+        instance._tun_live = lambda: True
+        order: list[str] = []
+
+        def refresh_anti(server, cfg=None):
+            order.append("anti")
+            return {"ok": True}
+
+        def switch(server, cfg=None):
+            order.append("switch")
+            return {"ok": True}
+
+        with mock.patch.object(app.tun, "refresh_anti_loop",
+                               side_effect=refresh_anti), \
+                mock.patch.object(app.xray, "parse_link",
+                                  return_value={"name": "A",
+                                                "host": "a.example.com",
+                                                "port": 443}), \
+                mock.patch.object(app.xray, "switch_to", side_effect=switch):
+            instance.select_server("A")
+            self.assertTrue(wait(lambda: "switch" in order))
+        self.assertEqual(order, ["anti", "switch"])
 
 
 class ZapretBlockTests(unittest.TestCase):

@@ -7,6 +7,8 @@ import os
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 try:
@@ -353,6 +355,14 @@ class TrayApp:
             try:
                 server = xray.parse_link(row["link"])
                 server["latency"] = row.get("latency", -1)
+                if self._tun_live():
+                    # Ручной выбор в TUN: сначала /32 нового сервера, иначе
+                    # Xray пойдёт к нему через собственный туннель.
+                    updated = tun.refresh_anti_loop(server, self.cfg)
+                    if not updated.get("ok"):
+                        raise RuntimeError(
+                            "антипетля не обновлена: "
+                            + str(updated.get("error") or "?"))
                 result = xray.switch_to(server, self.cfg)
             except Exception as exc:  # noqa: BLE001
                 result = {"ok": False, "error": str(exc)}
@@ -384,6 +394,11 @@ class TrayApp:
         # Сторож tg-ws-proxy смотрит только процесс и локальный порт, без сети,
         # поэтому идёт на каждом тике — и при выключенном VPN тоже.
         self._watch_tgws()
+        if self._tun_live():
+            # В TUN автоматически сервер не меняем: switch_server не умеет
+            # пересчитывать антипетлю, и Xray замкнулся бы сам на себя.
+            self._proxy_failures = 0
+            return
         if self.updates_running or (self.busy or {}).get("updates"):
             self._proxy_failures = 0
             return
@@ -1424,6 +1439,11 @@ class TrayApp:
 
     def pick_best_server(self) -> bool:
         """Подбирает и включает лучший сервер."""
+        if self._tun_live():
+            # Автоподбор не знает, какой сервер выберет switch_server, и не
+            # сможет заранее обновить антипетлю. В TUN — выбор из списка.
+            self.notify("В режиме TUN выберите сервер в списке")
+            return False
         if self.busy.get("servers") or self.busy.get("proxy"):
             return False
         self.busy["servers"] = "подбираю сервер…"
@@ -1978,8 +1998,58 @@ class TrayApp:
                 else "выключаю полный туннель…")
         return self._run_action_busy("tun", text, action)
 
+    def _restore_normal_xray(self) -> None:
+        """Пересобирает Xray в обычном режиме, чтобы TUN-конфиг не залип.
+
+        После выключения TUN или неудачного включения в ``xray-config.json``
+        не должен остаться ``first_outbound=proxy``: иначе при
+        ``tun_enabled=False`` весь трафик всё равно уйдёт в VPN.
+        """
+        self.cfg["tun_enabled"] = False
+        try:
+            if not xray.is_running() or not xray.config_is_full_tunnel():
+                return
+            result = xray.restart(self.cfg)
+            if not result.get("ok"):
+                activity.log(
+                    "TUN: обычный конфиг Xray не пересобран: "
+                    + str(result.get("error") or "?"), kind="warn")
+        except Exception as exc:  # noqa: BLE001
+            activity.log(f"TUN: обычный конфиг Xray не пересобран: {exc}",
+                         kind="warn")
+
     def _enable_tun(self, snapshot: dict) -> dict:
-        """Тело включения TUN — выполняется в фоновом потоке."""
+        """Тело включения TUN — выполняется в фоновом потоке.
+
+        Сначала сервер обязан пройти глубокую проверку через обычный прокси.
+        Только после этого трогаем zapret, системный прокси и ядро: иначе
+        мёртвый сервер оставлял весь ПК без сети.
+        """
+        self.cfg["tun_enabled"] = False
+        try:
+            if not xray.is_running() or xray.config_is_full_tunnel():
+                result = (xray.restart(self.cfg) if xray.is_running()
+                          else xray.start(self.cfg))
+                if not result.get("ok"):
+                    raise RuntimeError(
+                        "Xray не запустился в обычном режиме: "
+                        + str(result.get("error") or "?"))
+                xray.wait_ready(timeout=6.0)
+        except RuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                f"не пересобрать Xray в обычном режиме: {exc}") from exc
+
+        server, info = xray.pick_verified_server(self.cfg, timeout=8.0)
+        if server is None:
+            self.cfg["tun_enabled"] = False
+            text = "нет доступных серверов, TUN не включён"
+            detail = str(info.get("error") or "").strip()
+            activity.log(text + (f": {detail}" if detail else ""), kind="warn")
+            self.notify(text)
+            raise RuntimeError(text)
+
         try:
             actions.stop_zapret(self.cfg)
         except Exception as exc:  # noqa: BLE001
@@ -1992,33 +2062,6 @@ class TrayApp:
         # Правило «порт 53 → dns» собирается по cfg, поэтому флаг ставим до
         # запуска ядра; в файл он попадёт только после успеха.
         self.cfg["tun_enabled"] = True
-        # Российский сервер в полном туннеле бессмысленен: РФ-ресурсы и так
-        # идут через VPN, а заблокированные — через РФ-шлюз. Берём самый
-        # быстрый зарубежный из кэша, без сетевых проб в UI-потоке.
-        try:
-            current = xray.saved_server()
-        except Exception:  # noqa: BLE001
-            current = None
-        if current and xray.is_russian_server(current):
-            foreign = xray.pick_foreign_server(self.cfg)
-            if foreign:
-                try:
-                    switched = xray.switch_to(foreign, self.cfg)
-                except Exception as exc:  # noqa: BLE001
-                    activity.log(f"TUN: зарубежный сервер не выбран: {exc}",
-                                 kind="warn")
-                else:
-                    if switched.get("ok"):
-                        activity.log(
-                            "TUN: российский сервер заменён на "
-                            + str(foreign.get("name") or foreign.get("host")),
-                            kind="info")
-                    else:
-                        activity.log(
-                            "TUN: зарубежный сервер не поднялся: "
-                            + str(switched.get("error") or "?"), kind="warn")
-            else:
-                activity.log("TUN: зарубежного сервера в кэше нет", kind="warn")
         if xray.is_running():
             result = xray.restart(self.cfg)
         else:
@@ -2026,6 +2069,7 @@ class TrayApp:
         if not result.get("ok"):
             self.cfg["tun_enabled"] = False
             self._restore_tun_snapshot(snapshot)
+            self._restore_normal_xray()
             raise RuntimeError("Xray не запустился: "
                                + str(result.get("error") or "?"))
         try:
@@ -2036,7 +2080,49 @@ class TrayApp:
         if not started.get("ok"):
             self.cfg["tun_enabled"] = False
             self._restore_tun_snapshot(snapshot)
+            self._restore_normal_xray()
             raise RuntimeError(str(started.get("error") or "TUN не включился"))
+        # Даём маршрутам/ядру прогреться: сразу после старта verify может
+        # упасть по таймауту, хотя туннель уже поднят.
+        time.sleep(2.0)
+        try:
+            engine_alive = bool(tun.status().get("running"))
+        except Exception:  # noqa: BLE001
+            engine_alive = False
+
+        def rollback(message: str) -> None:
+            try:
+                tun.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self.cfg["tun_enabled"] = False
+            self._restore_tun_snapshot(snapshot)
+            self._restore_normal_xray()
+            activity.log(message, kind="warn")
+            self.notify(message)
+            raise RuntimeError(message)
+
+        if not engine_alive:
+            rollback("tun2socks не запустился после старта")
+        # Мягкая контрольная проверка: до трёх попыток.
+        probe: dict = {"ok": False}
+        for attempt in range(3):
+            probe = xray.verify(timeout=6.0)
+            if probe.get("ok"):
+                break
+            if attempt < 2:
+                time.sleep(2.0)
+        if not probe.get("ok"):
+            # verify мог не пройти из-за прогрева/маршрута проверки. Грубая
+            # проверка связи через локальный прокси: любой HTTP-статус значит,
+            # что туннель реально работает — тогда TUN не откатываем.
+            if self._tun_proxy_alive():
+                activity.log("контрольная передача не прошла, но туннель поднят",
+                             kind="warn")
+            else:
+                rollback("TUN не отвечает: "
+                         + str(probe.get("error")
+                               or "проверка передачи не прошла"))
         self._save_tun_snapshot(snapshot)
         if not config.save_config(self.cfg):
             activity.log("TUN включён, но флаг не сохранён в config.json",
@@ -2052,6 +2138,29 @@ class TrayApp:
         self.run_health()
         return started
 
+    def _tun_proxy_alive(self, timeout: float = 8.0) -> bool:
+        """Грубая проверка связи через локальный прокси: любой HTTP-статус.
+
+        Нужна, когда глубокая передача после старта TUN не прошла: если
+        прокси отвечает, туннель рабочий, и откатывать его нельзя.
+        """
+        try:
+            port = int(self.proxy.get("port")
+                       or self.cfg.get("xray_port") or xray.DEFAULT_PORT)
+        except (TypeError, ValueError):
+            port = xray.DEFAULT_PORT
+        proxy = f"http://127.0.0.1:{port}"
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({
+            "http": proxy, "https": proxy}))
+        try:
+            with opener.open("https://example.com", timeout=timeout) as response:
+                response.read(64)
+            return True
+        except urllib.error.HTTPError:
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def _disable_tun(self) -> dict:
         """Тело выключения: снять TUN и вернуть прежние прокси/zapret."""
         result = tun.stop()
@@ -2062,6 +2171,9 @@ class TrayApp:
         if not config.save_config(self.cfg):
             activity.log("TUN выключен, но флаг не сохранён в config.json",
                          kind="warn")
+        # Ядро осталось собрано в TUN-стиле: пересобираем обычный конфиг,
+        # иначе first_outbound=proxy сохраняется при tun_enabled=False.
+        self._restore_normal_xray()
         activity.log("полный туннель выключен", kind="info")
         self.refresh_activity()
         self._signature = None
@@ -2247,6 +2359,10 @@ class TrayApp:
         это реакция на рестарт, а не полный перебор.
         """
         if not isinstance(result, dict) or not result.get("ok") or not result.get("port"):
+            return
+        if self._tun_live():
+            # В TUN автосмена запрещена: антипетля под новый сервер не
+            # обновится, и выход Xray попадёт в собственный туннель.
             return
         try:
             probe = xray.verify(target=xray.TUNNEL_VERIFY_TARGET, timeout=5.0)
@@ -2606,6 +2722,23 @@ class TrayApp:
             after=done, silent_errors=True)
 
     # ---- сеть --------------------------------------------------------------
+    def _tun_live(self) -> bool:
+        """Идёт ли сейчас полный туннель (живой tun2socks или флаг)."""
+        try:
+            if tun.status().get("running"):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        return bool(self.cfg.get("tun_enabled"))
+
+    @staticmethod
+    def _is_tun_network(net: dict) -> bool:
+        """Наш TUN-адаптер — не «новая сеть» и не повод менять сервер."""
+        gateway = str((net or {}).get("gateway") or "")
+        name = str((net or {}).get("name") or "").lower()
+        return (gateway.startswith("192.168.123.")
+                or "bypass-tray" in name)
+
     def check_network(self) -> None:
         """Раз в минуту сверяет сеть и вспоминает стратегию для неё."""
         now = time.time()
@@ -2615,6 +2748,11 @@ class TrayApp:
         try:
             net = networks.current()
         except Exception:  # noqa: BLE001
+            return
+        # Адаптер bypass-tray 192.168.123.1 — это наш же TUN. Воспринимать его
+        # как новую сеть нельзя: авто-выбор сервера перезапускал Xray под TUN,
+        # антипетля оставалась от прежнего сервера, и трафик замыкался.
+        if self._is_tun_network(net):
             return
         key = str(net.get("key") or "")
         if not key or key == self._net_key:
@@ -2653,6 +2791,10 @@ class TrayApp:
         """
         name = networks.server_for(key)
         if not name or name == str(self.proxy.get("server") or ""):
+            return
+        if self._tun_live():
+            # В TUN автосмена сервера запрещена: антипетля не обновится,
+            # и Xray уйдёт к новому серверу через собственный туннель.
             return
         if self.proxy.get("busy") or self.busy.get("proxy"):
             return

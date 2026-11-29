@@ -373,6 +373,45 @@ class XrayTunRuleTests(unittest.TestCase):
         self.assertEqual(verify_rule.get("outboundTag"), "proxy")
         self.assertEqual(built["outbounds"][0].get("tag"), "proxy")
 
+    def test_tun_dns_rule_first_and_dns_outbound(self) -> None:
+        built = xray.build_config(SERVER, 10899, tun_enabled=True)
+        rules = built["routing"]["rules"]
+        self.assertEqual(rules[0].get("port"), "53")
+        self.assertEqual(rules[0].get("outboundTag"), "dns")
+        tags = [out.get("tag") for out in built["outbounds"]]
+        self.assertIn("dns", tags)
+        # droute остался первым среди inboundTag-правил.
+        inbound = [rule for rule in rules if rule.get("inboundTag")]
+        self.assertEqual(inbound[0].get("inboundTag"), ["droute"])
+
+    def test_normal_mode_has_no_tun_dns(self) -> None:
+        built = xray.build_config(SERVER, 10899)
+        rules = built["routing"]["rules"]
+        self.assertFalse([rule for rule in rules if rule.get("port") == "53"])
+        self.assertNotIn("dns", [out.get("tag") for out in built["outbounds"]])
+        self.assertEqual(built["outbounds"][0].get("tag"), "direct")
+        self.assertTrue(any(
+            "geosite:category-ru" in (rule.get("domain") or [])
+            and rule.get("outboundTag") == "direct" for rule in rules))
+
+    def test_bot_api_telegram_proxied_before_direct(self) -> None:
+        built = xray.build_config(SERVER, 10899,
+                                  direct_domains=["api.telegram.org"])
+        rules = built["routing"]["rules"]
+        proxy_index = next(
+            index for index, rule in enumerate(rules)
+            if rule.get("outboundTag") == "proxy"
+            and "domain:api.telegram.org" in (rule.get("domain") or []))
+        direct_index = next(
+            index for index, rule in enumerate(rules)
+            if rule.get("outboundTag") == "direct"
+            and "domain:api.telegram.org" in (rule.get("domain") or []))
+        self.assertLess(proxy_index, direct_index)
+        ru_index = next(index for index, rule in enumerate(rules)
+                        if "geosite:category-ru"
+                        in (rule.get("domain") or []))
+        self.assertLess(proxy_index, ru_index)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1217,6 +1217,21 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
         "type": "field", "outboundTag": "proxy",
         "domain": [_domain_rule(VERIFY_HOST)],
     }]
+    if not tun_enabled:
+        # Bot API Telegram не должен уходить напрямую даже если попал в
+        # direct-списки (аудит/пользователь): health и бот тогда получают
+        # TimeoutError. В TUN это дублировало бы default proxy.
+        rules.append({
+            "type": "field", "outboundTag": "proxy",
+            "domain": ["domain:api.telegram.org"],
+        })
+    if tun_enabled:
+        # В TUN UDP-сессии через SOCKS душат сокеты (WSAENOBUFS), а DNS —
+        # самый частый источник. Отвечаем на любые запросы :53 внутри Xray
+        # его же DoH-апстримами, не гоняя UDP через tun2socks.
+        rules.insert(0, {
+            "type": "field", "port": "53", "outboundTag": "dns",
+        })
     if user_direct:
         rules.append({
             "type": "field", "outboundTag": "direct",
@@ -1333,17 +1348,20 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
         # отправляют РФ/private и пользовательские direct напрямую.
         "outbounds": _ordered_outbounds(
             server, mode,
-            [extra_outbounds[tag] for tag in sorted(extra_outbounds)]),
+            [extra_outbounds[tag] for tag in sorted(extra_outbounds)])
+        + ([{"tag": "dns", "protocol": "dns",
+             "settings": {"nonIPQuery": "drop"}}] if tun_enabled else []),
         "routing": {
-            # В TUN — AsIs: Xray не резолвит сам, DNS приложения идёт UDP
-            # через прокси, иначе локальный DoH снова зациклится в TUN.
+            # В TUN — AsIs: Xray не резолвит сам по IP, DNS приложений
+            # перехватывает правило :53 → dns и отвечает DoH-апстримами.
             "domainStrategy": "AsIs" if tun_enabled else "IPIfNonMatch",
             "rules": rules,
         },
     }
-    # В полном туннеле DNS-запросы приложений (UDP 53 через адаптер TUN)
-    # уходят в SOCKS5 как обычный UDP → proxy, резолвит уже VPN-сервер.
-    # Отдельное DoH-правило/outbound не нужно и только зациклило бы трафик.
+    # В полном туннеле DNS приложений (UDP 53 на любой адрес) отвечает
+    # outbound `dns` через DoH (1.1.1.1, dns.google из dns.servers), а не
+    # UDP-сессии через SOCKS: те душили сокеты (WSAENOBUFS) и давали
+    # «client handshake: EOF». Системный DNS адаптера при этом не важен.
     return BuiltConfig(built, warnings=warnings)
 
 
@@ -2263,6 +2281,107 @@ def probe_tunnel(server: dict, cfg: dict | None = None,
     return bool(_apply_verified(server, cfg, target, timeout).get("ok"))
 
 
+def wait_ready(timeout: float = 6.0, interval: float = 0.1) -> bool:
+    """Ждёт готовности ядра: процесс жив и локальный порт принимает соединения.
+
+    ``switch_to`` возвращает ``ok`` раньше, чем порт реально начал слушать;
+    ``verify`` в это окно получал ложные TimeoutError. Ожидание короткое:
+    это не проверка сервера, а синхронизация с только что запущенным ядром.
+    """
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    while time.monotonic() < deadline:
+        try:
+            if is_running():
+                port = int(status().get("port") or DEFAULT_PORT)
+                if _port_open(port):
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(max(0.01, float(interval)))
+    return False
+
+
+def pick_verified_server(cfg: dict | None = None,
+                         timeout: float = 8.0, limit: int = 5,
+                         budget: float = 45.0) -> tuple[dict | None, dict]:
+    """Выбирает сервер, который проходит глубокую проверку передачи.
+
+    Сначала проверяется текущий активный сервер. Если он мёртв — перебираются
+    кандидаты из ``cached_servers`` (без РФ и текущего): ``switch_to`` →
+    ``wait_ready`` → ``verify``. Первый прошедший возвращается; если не прошёл
+    никто, исходный сервер возвращается на место, чтобы не оставить чужой
+    мёртвый. Исключения наружу не летят: причина — в ``info["error"]``.
+    """
+    info: dict = {"error": "", "checked": 0, "switched": "", "restored": False}
+    cfg = cfg if cfg is not None else config.load_config()
+    deadline = time.monotonic() + max(5.0, float(budget))
+    current: dict | None = None
+    try:
+        current = saved_server()
+        if current is not None and not is_russian_server(current):
+            info["current"] = str(current.get("name") or current.get("host") or "")
+            if wait_ready(timeout=max(1.0, float(timeout))) and verify(
+                    timeout=float(timeout)).get("ok"):
+                return current, info
+        info["checked"] += 1
+        tried = 0
+        for row in cached_servers():
+            if tried >= max(1, int(limit)) or time.monotonic() >= deadline:
+                break
+            if is_russian_server(row):
+                continue
+            if current is not None and _server_row_ids(row) & _server_row_ids(current):
+                continue
+            try:
+                candidate = parse_link(str(row.get("link") or ""))
+            except Exception:  # noqa: BLE001
+                continue
+            candidate["latency"] = row.get("latency", -1)
+            tried += 1
+            result = switch_to(candidate, cfg)
+            if not result.get("ok"):
+                continue
+            if not wait_ready(timeout=max(1.0, float(timeout))):
+                continue
+            probe = verify(timeout=float(timeout))
+            info["checked"] += 1
+            if probe.get("ok"):
+                info["switched"] = str(candidate.get("name")
+                                       or candidate.get("host") or "")
+                return candidate, info
+        info["error"] = "нет сервера, проходящего проверку передачи"
+    except Exception as exc:  # noqa: BLE001
+        info["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        if info.get("error") and current is not None:
+            # Возвращаем исходный сервер: чужой мёртвый оставлять нельзя.
+            try:
+                restored = switch_to(current, cfg)
+                info["restored"] = bool(restored.get("ok")
+                                        and wait_ready(timeout=max(1.0, float(timeout))))
+            except Exception as exc:  # noqa: BLE001
+                info["restore_error"] = type(exc).__name__
+    return None, info
+
+
+def config_is_full_tunnel() -> bool:
+    """Собран ли текущий xray-config.json в режиме полного туннеля.
+
+    Первый outbound — маршрут по умолчанию: ``proxy`` в TUN, ``direct`` в
+    обычном режиме. Нужно, чтобы после выключения TUN не оставить конфиг
+    TUN-стиля (весь трафик через VPN при ``tun_enabled=False``).
+    """
+    try:
+        data = json.loads(config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    outbounds = data.get("outbounds") if isinstance(data, dict) else None
+    if not isinstance(outbounds, list) or not outbounds:
+        return False
+    first = outbounds[0] if isinstance(outbounds[0], dict) else {}
+    return str(first.get("tag") or "") == "proxy"
+
+
 def switch_to(server: dict, cfg: dict | None = None) -> dict:
     """Перезапускает Xray на указанном сервере, сохраняя режим и настройки."""
     with _LOCK:
@@ -2270,8 +2389,14 @@ def switch_to(server: dict, cfg: dict | None = None) -> dict:
 
 
 def _switch_to(server: dict, cfg: dict | None = None) -> dict:
-    """Тело ``switch_to`` — вызывается под замком."""
-    cfg = cfg or config.load_config()
+    """Тело ``switch_to`` — вызывается под замком.
+
+    Режим берётся только из текущего флага: копия cfg с явным
+    ``tun_enabled=bool(...)`` не даёт старой сборке утащить TUN-маршрут в
+    обычный режим.
+    """
+    cfg = dict(cfg) if isinstance(cfg, dict) else config.load_config()
+    cfg["tun_enabled"] = bool(cfg.get("tun_enabled"))
     saved = _saved_state()
     server = dict(server)
     server["extra"] = saved.get("extra") or []

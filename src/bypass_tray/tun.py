@@ -238,6 +238,26 @@ def _set_address(alias: str, address: str, mask: str) -> None:
         raise RuntimeError(f"не задать адрес {alias}: {out.strip()}")
 
 
+def _disable_netbios(alias: str) -> None:
+    """Best-effort: выключает NetBIOS на TUN-адаптере (меньше UDP-мусора).
+
+    Ключ NetBT есть не у каждого адаптера; любая ошибка здесь не должна
+    валить включение туннеля.
+    """
+    script = (
+        "$a=Get-NetAdapter -Name '" + alias + "' -ErrorAction SilentlyContinue;"
+        "if($a){$g=$a.InterfaceGuid.Trim('{}');"
+        "$k='HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters"
+        "\\Interfaces\\Tcpip_'+$g;"
+        "if(Test-Path $k){New-ItemProperty -Path $k -Name NetbiosOptions "
+        "-Value 2 -PropertyType DWord -Force | Out-Null}}"
+    )
+    try:
+        _powershell(script, timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _add_route(cidr: str, alias: str, gateway: str,
                metric: int = DEFAULT_METRIC) -> None:
     code, out = _run(["netsh", "interface", "ipv4", "add", "route", cidr,
@@ -398,6 +418,75 @@ def _anti_loop_routes(cfg: dict) -> list[str]:
     return targets
 
 
+def refresh_anti_loop(server: dict | None = None,
+                      cfg: dict | None = None) -> dict:
+    """Пересчитывает /32-антипетлю под новый сервер при живом TUN.
+
+    Старые анти-маршруты (физический интерфейс, /32) снимаются, добавляются
+    /32 для IP нового сервера и сохранённых обходов. Без этого Xray после
+    смены сервера пошёл бы к нему через собственный туннель — петля.
+    """
+    state = _load_state()
+    if not state.get("enabled"):
+        return {"ok": True, "already": True, "ips": []}
+    cfg = cfg if cfg is not None else config.load_config()
+    gateway = state.get("gateway")
+    gateway = gateway if isinstance(gateway, dict) else {}
+    alias = str(gateway.get("interface_alias") or "")
+    gw = str(gateway.get("gateway") or "")
+    if not alias or not gw:
+        detected = _physical_gateway()
+        alias = str(detected.get("interface_alias") or "")
+        gw = str(detected.get("gateway") or "")
+    if not alias or not gw:
+        return {"ok": False, "error": "нет физического шлюза"}
+    host = str((server or {}).get("host") or "").strip()
+    ips: list[str] = []
+    if host:
+        ips = [host] if _is_ipv4(host) else _resolve_server_ips(host)[:4]
+        if not ips:
+            return {"ok": False, "error": "не разрешить адрес сервера"}
+    routes = list(state.get("routes") or [])
+    targets = [f"{ip}/32" for ip in ips]
+    for raw in cfg.get("tun_bypass_subnets") or []:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        if "/" not in text and _is_ipv4(text):
+            text = f"{text}/32"
+        if text not in targets:
+            targets.append(text)
+    # Сначала добавляем новые /32, потом снимаем устаревшие: без окна, когда
+    # антипетли нет вовсе.
+    existing = {str(route.get("cidr") or "") for route in routes}
+    for cidr in targets:
+        if cidr in existing:
+            continue
+        try:
+            _add_route(cidr, alias, gw)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "ips": ips}
+    kept: list[dict] = []
+    for route in routes:
+        cidr = str(route.get("cidr") or "")
+        route_alias = str(route.get("alias") or "")
+        if (cidr.endswith("/32") and route_alias != ADAPTER_NAME
+                and cidr not in targets):
+            try:
+                _del_route(cidr, route_alias, str(route.get("gateway") or gw))
+            except Exception:  # noqa: BLE001
+                pass
+            continue
+        kept.append(route)
+    known = {str(route.get("cidr") or "") for route in kept}
+    for cidr in targets:
+        if cidr not in known:
+            kept.append({"cidr": cidr, "alias": alias, "gateway": gw})
+    state["routes"] = kept
+    _save_state(state)
+    return {"ok": True, "ips": ips}
+
+
 # ---- процесс ---------------------------------------------------------------
 
 
@@ -512,6 +601,7 @@ def start(cfg: dict | None = None) -> dict:
             raise RuntimeError("адаптер TUN не появился за "
                                f"{int(ADAPTER_WAIT)} с")
         _set_address(ADAPTER_NAME, TUN_ADDRESS, TUN_MASK)
+        _disable_netbios(ADAPTER_NAME)
         route = {"cidr": "0.0.0.0/0", "alias": ADAPTER_NAME,
                  "gateway": TUN_ADDRESS}
         _add_route(route["cidr"], route["alias"], route["gateway"])

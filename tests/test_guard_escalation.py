@@ -34,6 +34,8 @@ class EscalationTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(guard.networks, "current",
                               return_value={"key": "net-a"}),
+            mock.patch.object(guard.tun, "status",
+                              return_value={"running": False}),
             mock.patch.object(guard.activity, "log"),
             mock.patch.object(xray, "switch_server", side_effect=self._switch),
             mock.patch.object(routes, "enable_service_proxy",
@@ -118,6 +120,23 @@ class EscalationTests(unittest.TestCase):
         with mock.patch.object(guard.networks, "current",
                                return_value={"key": "net-b"}):
             self.assertFalse(guard._sync_network())
+
+    def test_tun_blocks_auto_switch(self) -> None:
+        guard._VPN_SWITCH_AT = 0.0
+        with mock.patch.object(guard.tun, "status",
+                               return_value={"running": True}):
+            actions = self.heal()
+        self.assertEqual(self.switches, [])
+        self.assertEqual(actions, [])
+
+    def test_tun_flag_blocks_auto_switch(self) -> None:
+        guard._VPN_SWITCH_AT = 0.0
+        actions = guard._heal_vpn(
+            {"tun_enabled": True},
+            {"running": True, "server": "current", "host": "current-host"},
+            _health())
+        self.assertEqual(self.switches, [])
+        self.assertEqual(actions, [])
 
 
 class ServiceOverrideTests(unittest.TestCase):

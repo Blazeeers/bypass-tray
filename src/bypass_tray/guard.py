@@ -336,6 +336,14 @@ def _heal_vpn(cfg: dict, proxy: dict, health: dict | None) -> list[dict]:
         return []
     if vpn.get("state") != "bad":
         return []
+    try:
+        if tun.status().get("running") or (cfg or {}).get("tun_enabled"):
+            # Под TUN автоматически сервер не меняем: switch_server не умеет
+            # пересчитывать антипетлю, и выход Xray замкнулся бы на туннель.
+            _log_throttled("VPN: в режиме TUN сервер автоматически не меняю")
+            return []
+    except Exception:  # noqa: BLE001
+        pass
     if _VPN_ATTEMPTS >= VPN_MAX_SERVERS:
         return _escalate_override(cfg, health)
     if not _vpn_switch_allowed():
