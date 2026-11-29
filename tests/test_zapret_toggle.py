@@ -54,6 +54,14 @@ def _wait(predicate, timeout: float = 1.0) -> None:
 class SetZapretTests(unittest.TestCase):
     """Тумблер идёт существующим путём, а не заводит второй."""
 
+    def setUp(self) -> None:
+        # Живой TUN не должен влиять на тумблер: set_zapret при работающем
+        # tun2socks отказывает и уходит в ветку с иконкой, которой в тестах нет.
+        patcher = mock.patch("bypass_tray.tun.status",
+                             return_value={"running": False})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_turn_on_starts(self) -> None:
         tray = _tray(False)
         self.assertTrue(tray.set_zapret(True))
@@ -119,6 +127,14 @@ class SetZapretTests(unittest.TestCase):
 class GuardManualOffTests(unittest.TestCase):
     """Ручное выключение — намерение, а не сбой."""
 
+    def setUp(self) -> None:
+        # Отчёт health смотрит на TUN: фиксируем «tun не запущен», чтобы
+        # живой tun2socks не менял ожидаемое состояние.
+        patcher = mock.patch("bypass_tray.tun.status",
+                             return_value={"running": False})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_manual_off_is_silent(self) -> None:
         with mock.patch.object(guard, "_log_throttled") as log:
             self.assertEqual(
@@ -132,8 +148,13 @@ class GuardManualOffTests(unittest.TestCase):
         log.assert_called_once_with(guard.ZAPRET_WARN)
 
     def test_health_softens_manual_off(self) -> None:
-        item = health._check_zapret(
-            {"zapret": {"running": False, "dir": "C:/Zapret"}}, user_off=True)
+        # Реально поднятый TUN не должен превращать ожидаемый off в другое
+        # состояние: проверку детерминируем явным «tun не запущен».
+        with mock.patch("bypass_tray.tun.status",
+                        return_value={"running": False}):
+            item = health._check_zapret(
+                {"zapret": {"running": False, "dir": "C:/Zapret"}},
+                user_off=True)
         self.assertEqual(item["state"], "off")
         self.assertEqual(health.level([item]), "ok")
 

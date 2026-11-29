@@ -148,8 +148,11 @@ class ZapretCheckTests(unittest.TestCase):
     PROXY = {"running": True, "port": 10818, "routing_mode": "all"}
 
     def test_all_mode_is_warning_not_failure(self) -> None:
-        item = health._check_zapret(self.STOPPED, {"routing_mode": "all"},
-                                    self.PROXY)
+        # Живой TUN на машине не должен менять ожидание: при нём zapret — off.
+        with mock.patch("bypass_tray.tun.status",
+                        return_value={"running": False}):
+            item = health._check_zapret(self.STOPPED, {"routing_mode": "all"},
+                                        self.PROXY)
         self.assertEqual(item["state"], "warn")
         self.assertIn("через VPN", item["detail"])
         # Плюс остальные проверки в порядке — уровень не «сбой».
@@ -162,14 +165,18 @@ class ZapretCheckTests(unittest.TestCase):
 
     def test_all_mode_without_proxy_is_still_failure(self) -> None:
         # VPN не поднят: резерва нет, сбой настоящий.
-        item = health._check_zapret(self.STOPPED, {"routing_mode": "all"},
-                                    {"running": False})
+        with mock.patch("bypass_tray.tun.status",
+                        return_value={"running": False}):
+            item = health._check_zapret(self.STOPPED, {"routing_mode": "all"},
+                                        {"running": False})
         self.assertEqual(item["state"], "bad")
 
     def test_blocked_mode_unchanged(self) -> None:
-        item = health._check_zapret(
-            self.STOPPED, {"routing_mode": "blocked"},
-            {"running": True, "port": 10818, "routing_mode": "blocked"})
+        with mock.patch("bypass_tray.tun.status",
+                        return_value={"running": False}):
+            item = health._check_zapret(
+                self.STOPPED, {"routing_mode": "blocked"},
+                {"running": True, "port": 10818, "routing_mode": "blocked"})
         self.assertEqual(item["state"], "bad")
 
 

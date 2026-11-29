@@ -17,8 +17,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 from . import (
-    activity, blocked, components, config, droute, health, presets, routes,
-    scheduled_task, status, transfer, xray,
+    actions, activity, blocked, components, config, droute, health, presets,
+    routes, scheduled_task, status, transfer, tun, xray,
 )
 from .theme import SPACE, Theme
 from .widgets import (
@@ -1012,6 +1012,163 @@ class SettingsPage(tk.Frame):
                         text="Удаление запущено…", fg=self.theme.text_dim)
             except Exception:  # noqa: BLE001
                 pass
+
+    # ---- игра (WARNO) через VPN -------------------------------------------
+    def _build_game(self, parent: tk.Misc) -> None:
+        section = self._section(parent, "Игра (WARNO) через VPN")
+        cfg = dict(self.controller.cfg or {})
+        self._label(
+            section,
+            "Пара Droute ставится в каталоги игры, и её TCP+UDP идут через "
+            "VPN (SOCKS 127.0.0.1:<порт>). На Discord это не влияет. "
+            "Ставить и снимать можно только при закрытой игре.", caption=True)
+        row = tk.Frame(section, bg=self.theme.card)
+        row.pack(fill="x", pady=(SPACE["sm"], 0))
+        row.columnconfigure(0, weight=1)
+        tk.Label(row, text="Включить", bg=self.theme.card, fg=self.theme.text,
+                 font=self.theme.body(), anchor="w").grid(
+            row=0, column=0, sticky="w")
+        self.game_toggle = ToggleSwitch(
+            row, self.theme, bool(cfg.get("droute_game_enabled", False)),
+            command=self._set_game)
+        self.game_toggle.grid(row=0, column=1, sticky="e",
+                              padx=(SPACE["md"], 0))
+        self.game_status = tk.Label(
+            section, text="", bg=self.theme.card, fg=self.theme.text_dim,
+            font=self.theme.caption(), anchor="w", justify="left",
+            wraplength=self.WIDTH - 160)
+        self.game_status.pack(fill="x", pady=(SPACE["xs"], 0))
+        buttons = tk.Frame(section, bg=self.theme.card)
+        buttons.pack(fill="x", pady=(SPACE["sm"], 0))
+        self.game_update_button = PillButton(
+            buttons, self.theme, "Обновить файлы", self._update_game_files,
+            kind="secondary", height=CONTROL_HEIGHT,
+            tooltip="Переложить пару Droute из кэша в каталоги игры")
+        self.game_update_button.pack(side="left")
+        self._refresh_game_status()
+
+    def _refresh_game_status(self) -> None:
+        label = getattr(self, "game_status", None)
+        if label is None:
+            return
+        try:
+            dirs = actions.game_build_dirs(dict(self.controller.cfg or {}))
+        except Exception:  # noqa: BLE001
+            dirs = []
+        if not dirs:
+            text = "WARNO не найдена — задайте путь в game_exe"
+            color = self.theme.warn
+        else:
+            installed = [item for item in dirs if droute.installed_into(item)]
+            versions = sorted({version for version in
+                               (droute.installed_version_in(item)
+                                for item in installed) if version})
+            if installed:
+                suffix = f" · {', '.join(versions)}" if versions else ""
+                text = (f"Установлено в {len(installed)} из {len(dirs)}"
+                        f" каталог(ов){suffix}")
+                color = (self.theme.ok if len(installed) == len(dirs)
+                         else self.theme.warn)
+            else:
+                text = f"Не установлено · каталогов найдено: {len(dirs)}"
+                color = self.theme.text_dim
+        label.configure(text=text, fg=color)
+
+    def _set_game(self, value: bool) -> None:
+        apply = getattr(self.controller, "set_game_enabled", None)
+        if callable(apply):
+            try:
+                apply(bool(value))
+                if getattr(self, "game_status", None) is not None:
+                    self.game_status.configure(
+                        text="Выполняется…", fg=self.theme.text_dim)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _update_game_files(self) -> None:
+        apply = getattr(self.controller, "update_game_files", None)
+        if callable(apply):
+            try:
+                apply()
+                if getattr(self, "game_status", None) is not None:
+                    self.game_status.configure(
+                        text="Обновление запущено…", fg=self.theme.text_dim)
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ---- полный туннель (TUN) ---------------------------------------------
+    def _build_tun(self, parent: tk.Misc) -> None:
+        section = self._section(parent, "Для игр: всё через TUN")
+        cfg = dict(self.controller.cfg or {})
+        self._label(
+            section,
+            "Игровой режим: весь трафик, включая игры (WARNO и другие), "
+            "идёт через tun2socks → Xray (SOCKS5 "
+            f"127.0.0.1:{cfg.get('xray_port') or 10818}) — и TCP, и UDP. "
+            "Требует прав администратора; при включении выключаются zapret "
+            "и системный прокси — маршрутами занимается TUN.", caption=True)
+        row = tk.Frame(section, bg=self.theme.card)
+        row.pack(fill="x", pady=(SPACE["sm"], 0))
+        row.columnconfigure(0, weight=1)
+        tk.Label(row, text="Включить", bg=self.theme.card, fg=self.theme.text,
+                 font=self.theme.body(), anchor="w").grid(
+            row=0, column=0, sticky="w")
+        self.tun_toggle = ToggleSwitch(
+            row, self.theme, bool(cfg.get("tun_enabled", False)),
+            command=self._set_tun)
+        self.tun_toggle.grid(row=0, column=1, sticky="e",
+                             padx=(SPACE["md"], 0))
+        self.tun_status = tk.Label(
+            section, text="", bg=self.theme.card, fg=self.theme.text_dim,
+            font=self.theme.caption(), anchor="w", justify="left",
+            wraplength=self.WIDTH - 160)
+        self.tun_status.pack(fill="x", pady=(SPACE["xs"], 0))
+        self._label(
+            section,
+            "Без прав администратора туннель не поднимется: перезапустите "
+            "приложение от имени администратора. Пока TUN работает, zapret "
+            "не включается — WinDivert конфликтует с драйвером wintun.",
+            caption=True)
+        self._refresh_tun_status()
+
+    def _refresh_tun_status(self) -> None:
+        label = getattr(self, "tun_status", None)
+        if label is None:
+            return
+        try:
+            state = tun.status()
+        except Exception:  # noqa: BLE001
+            state = {}
+        cfg = dict(self.controller.cfg or {})
+        admin = "админ: да" if state.get("admin") else "админ: нет"
+        if state.get("running"):
+            text = (f"Активен · адаптер {state.get('adapter')} · {admin}")
+            color = self.theme.ok
+        elif cfg.get("tun_enabled") or state.get("enabled"):
+            text = f"Включён, но tun2socks не работает · {admin}"
+            color = self.theme.warn
+        else:
+            text = f"Выключен · {admin}"
+            color = self.theme.text_dim
+        label.configure(text=text, fg=color)
+
+    def _set_tun(self, value: bool) -> None:
+        apply = getattr(self.controller, "set_tun_enabled", None)
+        if not callable(apply):
+            return
+        try:
+            accepted = apply(bool(value))
+        except Exception:  # noqa: BLE001
+            accepted = False
+        if not accepted:
+            # Права не дали или действие занято: тумблер возвращаем назад.
+            toggle = getattr(self, "tun_toggle", None)
+            if toggle is not None:
+                toggle.set(not bool(value))
+            return
+        if getattr(self, "tun_status", None) is not None:
+            self.tun_status.configure(text="Выполняется…",
+                                      fg=self.theme.text_dim)
 
     def _build_dashboard(self, parent: tk.Misc) -> None:
         """Секция «Дашборд»: состав проверок, порядок строк и видимость."""

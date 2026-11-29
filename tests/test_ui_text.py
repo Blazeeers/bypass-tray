@@ -12,6 +12,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -50,6 +51,71 @@ class PluralTests(unittest.TestCase):
         self.assertEqual(ui._domain_word(1), "домен")
         self.assertEqual(ui._domain_word(3), "домена")
         self.assertEqual(ui._domain_word(11), "доменов")
+
+
+class TroubleCountTests(unittest.TestCase):
+    """Плитка «Сервисы»: off — не тревога, шумят только warn и bad."""
+
+    def test_off_is_not_trouble(self):
+        self.assertEqual(ui.count_trouble(["ok", "off", "off"]), 0)
+        self.assertEqual(ui.count_trouble([]), 0)
+
+    def test_warn_and_bad_are_trouble(self):
+        self.assertEqual(ui.count_trouble(["ok", "warn", "bad", "off"]), 2)
+
+    def test_unknown_state_is_not_trouble(self):
+        self.assertEqual(ui.count_trouble(["ok", "—", ""]), 0)
+
+
+class AppUpdateCardTests(unittest.TestCase):
+    """Карточка «Обновление программы»: при релизе — кнопка «Обновить»."""
+
+    class Button:
+        def __init__(self) -> None:
+            self.text = ""
+            self.enabled = True
+
+        def set_text(self, value: str) -> None:
+            self.text = value
+
+        def set_enabled(self, value: bool) -> None:
+            self.enabled = bool(value)
+
+    class Label:
+        def __init__(self) -> None:
+            self.text = ""
+
+        def configure(self, **kwargs) -> None:
+            self.text = str(kwargs.get("text") or "")
+
+    def render(self, available: bool = True, running: bool = False):
+        panel = ui.Panel.__new__(ui.Panel)
+        panel.controller = SimpleNamespace(
+            updates_report={"app": {"outdated": available,
+                                     "latest": "v0.12.0",
+                                     "installed": "0.11.0"}},
+            updates_running=running,
+            busy={},
+        )
+        panel._app_update_card = object()
+        panel._app_update_visible = True
+        panel._app_update_key = None
+        panel._app_update_button = self.Button()
+        panel._app_update_link = self.Button()
+        panel._app_update_facts = self.Label()
+        panel._tiles_frame = None
+        panel._render_app_update()
+        return panel
+
+    def test_outdated_shows_update_button(self) -> None:
+        panel = self.render()
+        self.assertEqual(panel._app_update_button.text, "Обновить")
+        self.assertTrue(panel._app_update_button.enabled)
+
+    def test_running_disables_button(self) -> None:
+        panel = self.render(running=True)
+        self.assertEqual(panel._app_update_button.text, "Обновление…")
+        self.assertFalse(panel._app_update_button.enabled)
 
 
 class StabilityCardTests(unittest.TestCase):

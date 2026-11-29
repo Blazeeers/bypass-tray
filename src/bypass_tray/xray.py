@@ -59,9 +59,16 @@ SUPPORTED_SCHEMES = ("vless", "vmess", "trojan", "ss")
 PROBE_TIMEOUT = 5.0
 SEARCH_BUDGET = 25.0
 
-#: Живость проверяется запросом через поднятый туннель, а не TCP-коннектом:
-#: у мёртвого сервера порт 443 открыт, но REALITY-хендшейк обрывается.
-TUNNEL_VERIFY_TARGET = "api.telegram.org"
+#: Живость проверяется большой передачей через поднятый туннель, а не TCP-коннектом
+#: и не чтением пары байт: у мёртвого сервера порт 443 открыт, а РКН рвёт
+#: соединение после первых ~16 КБ. Эндпоинт Cloudflare отдаёт ровно 256 КБ.
+VERIFY_HOST = "speed.cloudflare.com"
+VERIFY_PATH = "/__down?bytes=262144"
+#: Сколько байт обязаны получить, чтобы считать туннель живым (128 КБ —
+#: заметно больше порога обрыва и вдвое меньше тела ответа).
+VERIFY_MIN_BYTES = 131072
+VERIFY_CHUNK = 65536
+TUNNEL_VERIFY_TARGET = VERIFY_HOST
 TUNNEL_VERIFY_TIMEOUT = 8.0
 #: Сколько кандидатов проверяем за один вызов переключения (суммарно на оба
 #: прохода). Каждый — перезапуск ядра и запрос через туннель, поэтому длинный
@@ -755,8 +762,9 @@ def parse_link(link: str) -> dict:
 def probe_server(server: dict, timeout: float = 5.0) -> int:
     """TCP-доступность сервера. Возвращает задержку в мс или -1.
 
-    Это только предварительный фильтр: открытый порт не значит, что
-    REALITY-хендшейк проходит. Живость подтверждает ``probe_tunnel``.
+    Это только быстрый первичный фильтр для ранжирования: открытый порт не
+    значит, что REALITY-хендшейк проходит и что трафик течёт. Финальное
+    «жив» даёт глубокая проверка ``verify`` (передача 128 КБ через туннель).
     """
     started = time.perf_counter()
     try:
@@ -764,6 +772,32 @@ def probe_server(server: dict, timeout: float = 5.0) -> int:
             return round((time.perf_counter() - started) * 1000)
     except OSError:
         return -1
+
+
+_RU_FLAG = "\U0001F1F7\U0001F1FA"  # 🇷🇺
+#: Подстроки в имени сервера. «рф» — только как часть имени, не где угодно:
+#: имя пишет владелец подписки, и «Россия»/«Russia» там встречаются целиком.
+_RU_NAME_MARKERS = ("росси", "russia", "рф")
+
+
+def is_russian_server(server: dict | None) -> bool:
+    """Российский ли сервер: флаг/имя или домен ``.ru``/``ru-…``.
+
+    Нужен, чтобы автопереключение не уводило трафик на РФ-шлюз: заблокированное
+    через него не откроется. ``ru`` в домене считается только отдельной меткой
+    (TLD) или началом хоста ``ru-``, иначе «brussels» попал бы в РФ.
+    """
+    if not isinstance(server, dict):
+        return False
+    name = str(server.get("name") or "")
+    if _RU_FLAG in name or any(marker in name.lower() for marker in _RU_NAME_MARKERS):
+        return True
+    host = str(server.get("host") or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    if host == "ru" or host.endswith(".ru"):
+        return True
+    return host.startswith("ru-")
 
 
 def rank_servers(links: list[str], limit: int | None = None,
@@ -787,7 +821,8 @@ def rank_servers(links: list[str], limit: int | None = None,
         latency = probe_server(server, timeout=min(PROBE_TIMEOUT, remaining))
         server["latency"] = latency
         servers.append(server)
-    alive = [s for s in servers if s["latency"] >= 0]
+    alive = [s for s in servers
+             if s["latency"] >= 0 and not is_russian_server(s)]
     alive.sort(key=lambda s: s["latency"])
     if limit:
         alive = alive[:limit]
@@ -796,13 +831,48 @@ def rank_servers(links: list[str], limit: int | None = None,
 
 def pick_server(links: list[str] | None = None,
                 time_budget: float = SEARCH_BUDGET) -> dict | None:
-    """Возвращает самый быстрый из доступных серверов.
+    """Возвращает самый быстрый из доступных зарубежных серверов.
 
     Без явного списка берёт свои конфиги и подписку (``collect_links``).
+    Российские серверы ``rank_servers`` уже отбросил: пустой результат здесь
+    значит «зарубежных нет», а не «подставим РФ молча».
     """
     links = links if links is not None else collect_links()
     alive = rank_servers(links, time_budget=time_budget)
     return alive[0] if alive else None
+
+
+def pick_foreign_server(cfg: dict | None = None) -> dict | None:
+    """Самый быстрый зарубежный сервер из кэша — без сетевых проб.
+
+    Кэш ``cached_servers`` уже хранит задержки прошлого сканирования. Гонять
+    сорок серверов в UI-потоке нельзя: это держало бы ``_LOCK`` минутами.
+    Нет кэша, нет живых или только российские — ``None``: подставлять РФ
+    молча нельзя, вызывающий решает сам (в TUN это лишь запись в журнал).
+    """
+    best: dict | None = None
+    best_latency = 0.0
+    for row in cached_servers():
+        if is_russian_server(row):
+            continue
+        try:
+            latency = float(row.get("latency"))
+        except (TypeError, ValueError):
+            continue
+        if latency < 0 or (best is not None and latency >= best_latency):
+            continue
+        link = str(row.get("link") or "")
+        if not link:
+            continue
+        try:
+            server = parse_link(link)
+        except Exception:  # noqa: BLE001
+            continue
+        if is_russian_server(server):
+            continue
+        server["latency"] = int(latency)
+        best, best_latency = server, latency
+    return best
 
 
 # ---- конфиг и запуск ------------------------------------------------------
@@ -1011,7 +1081,9 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
                  priority_proxy_domains: list[str] | None = None,
                  droute_port: int = 10819,
                  discord_via_proxy: bool = False,
-                 stream_fallback: bool = False) -> dict:
+                 stream_fallback: bool = False,
+                 game_via_proxy: bool = False,
+                 tun_enabled: bool = False) -> dict:
     """Конфиг Xray: локальный прокси + маршрутизация.
 
     Маршрут по умолчанию задаёт **первый outbound** — catch-all правила в
@@ -1032,7 +1104,11 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
 
     ``stream_via_proxy`` уводит в прокси только YouTube, ``discord_via_proxy`` —
     только Discord. ``stream_fallback`` — резервный режим (zapret не работает):
-    тогда в прокси идут обе группы.
+    тогда в прокси идут обе группы. ``game_via_proxy`` — игровой режим: inbound
+    ``droute`` идёт в прокси безусловно (игра WARNO подменяет ``version.dll``,
+    чтобы её TCP+UDP шли через SOCKS). ``tun_enabled`` — полный туннель: DNS
+    из TUN (порт 53) уходит в outbound ``dns``, то есть в DoH-секцию Xray, а
+    не прямым UDP-запросом мимо VPN.
 
     Preset перебивает РФ-direct (среди заблокированных есть российские
     домены), но пользовательские правила и YouTube/Discord остаются выше.
@@ -1051,12 +1127,21 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
     from . import routes
 
     mode = config.normalise_routing_mode(routing_mode)
+    if tun_enabled:
+        # Полный туннель: маршрут по умолчанию обязан быть proxy. В режиме
+        # blocked первый outbound — direct, и под TUN (0.0.0.0/0) собственный
+        # direct-выход Xray снова попадает в перехват и зацикливается.
+        mode = "all"
 
     rules_map = routes.normalise_routes(user_routes or {})
     user_direct = [name for name, info in rules_map.items()
                    if info["route"] == "direct"]
     user_proxy = [name for name, info in rules_map.items()
                   if info["route"] == "proxy"]
+    if tun_enabled:
+        # Пользовательские direct-правила под TUN тоже зациклились бы —
+        # в полном туннеле всё, кроме private, идёт через proxy.
+        user_direct = []
     # «Через кого» для proxy-правил со своим сервером: тег по домену плюс
     # отдельные outbounds. Пусто — всё через текущий сервер, как раньше.
     proxy_tags, extra_outbounds, warnings = _proxy_targets(
@@ -1067,6 +1152,7 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
     # утягивать за собой Discord. Резервный режим отправляет в прокси обе группы.
     youtube_proxied = bool(stream_via_proxy or stream_fallback)
     discord_proxied = bool(discord_via_proxy or stream_fallback)
+    game_proxied = bool(game_via_proxy)
     if youtube_proxied:
         proxy_domains += YOUTUBE_STREAM_DOMAINS
     if discord_proxied:
@@ -1117,11 +1203,19 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
     if priority_set:
         proxy_keys = [d for d in proxy_keys if d not in priority_set]
     rules = [{
-        # Droute (Discord) — отдельный SOCKS-inbound. При выключенном
+        # Droute (Discord/игра) — отдельный SOCKS-inbound. При выключенном
         # пользователем zapret его TCP+UDP идут в туннель, иначе напрямую.
         # В резервном режиме — тоже в туннель, как и доменный маршрут Discord.
+        # Игровой режим WARNO не ждёт zapret: в прокси всегда.
         "type": "field", "inboundTag": ["droute"],
-        "outboundTag": "proxy" if discord_proxied else "direct",
+        "outboundTag": "proxy" if (discord_proxied or game_proxied) else "direct",
+    }, {
+        # Проверка живости качает с VERIFY_HOST через локальный прокси. В
+        # обычном режиме маршрут по умолчанию — direct, и без этого правила
+        # verify мерил бы прямой канал (и врал). В TUN правило лишь дублирует
+        # default proxy, но гарантирует тот же путь при смене списков.
+        "type": "field", "outboundTag": "proxy",
+        "domain": [_domain_rule(VERIFY_HOST)],
     }]
     if user_direct:
         rules.append({
@@ -1172,13 +1266,24 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
         "type": "field", "outboundTag": "proxy",
         "ip": ["geoip:telegram"],
     })
-    rules += [
-        # Российские сервисы и локальная сеть — всегда напрямую.
-        {"type": "field", "outboundTag": "direct",
-         "domain": ["geosite:category-ru", "geosite:private"]},
-        {"type": "field", "outboundTag": "direct",
-         "ip": ["geoip:ru", "geoip:private"]},
-    ]
+    if tun_enabled:
+        # Полный туннель: напрямую оставляем ТОЛЬКО приватные адреса (LAN,
+        # loopback). Российские ресурсы идут через VPN — иначе их direct-выход
+        # снова попадёт в перехват TUN и зациклится.
+        rules += [
+            {"type": "field", "outboundTag": "direct",
+             "domain": ["geosite:private"]},
+            {"type": "field", "outboundTag": "direct",
+             "ip": ["geoip:private"]},
+        ]
+    else:
+        rules += [
+            # Российские сервисы и локальная сеть — всегда напрямую.
+            {"type": "field", "outboundTag": "direct",
+             "domain": ["geosite:category-ru", "geosite:private"]},
+            {"type": "field", "outboundTag": "direct",
+             "ip": ["geoip:ru", "geoip:private"]},
+        ]
     # Общий proxy-список: встроенные домены, доп. домены и аудит. Стоит после
     # РФ-правил (как и раньше), приоритетные оверрайды уже ушли выше.
     rules.append({
@@ -1230,10 +1335,15 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
             server, mode,
             [extra_outbounds[tag] for tag in sorted(extra_outbounds)]),
         "routing": {
-            "domainStrategy": "IPIfNonMatch",
+            # В TUN — AsIs: Xray не резолвит сам, DNS приложения идёт UDP
+            # через прокси, иначе локальный DoH снова зациклится в TUN.
+            "domainStrategy": "AsIs" if tun_enabled else "IPIfNonMatch",
             "rules": rules,
         },
     }
+    # В полном туннеле DNS-запросы приложений (UDP 53 через адаптер TUN)
+    # уходят в SOCKS5 как обычный UDP → proxy, резолвит уже VPN-сервер.
+    # Отдельное DoH-правило/outbound не нужно и только зациклило бы трафик.
     return BuiltConfig(built, warnings=warnings)
 
 
@@ -1675,6 +1785,9 @@ def _start(cfg: dict | None = None, extra_domains: list[str] | None = None,
         droute_port = int(cfg.get("droute_socks_port") or 10819)
     except (TypeError, ValueError):
         droute_port = 10819
+    # Игровой режим WARNO: пара Droute лежит в каталоге игры, inbound droute
+    # обязан идти в туннель независимо от zapret.
+    game_via_proxy = bool(cfg.get("droute_game_enabled"))
     if is_running():
         info = status()
         try:
@@ -1758,7 +1871,9 @@ def _start(cfg: dict | None = None, extra_domains: list[str] | None = None,
                          priority_proxy_domains=priority_proxy,
                          droute_port=droute_port,
                          discord_via_proxy=bool(discord_via_proxy),
-                         stream_fallback=fallback)
+                         stream_fallback=fallback,
+                         game_via_proxy=game_via_proxy,
+                         tun_enabled=bool(cfg.get("tun_enabled")))
     for warning in built.warnings:
         _warn_once(warning, warning)
     payload = json.dumps(built, ensure_ascii=False, indent=2)
@@ -1949,6 +2064,84 @@ def scan_servers(timeout: float = 5.0) -> list[dict]:
     return rows
 
 
+def servers_at() -> float:
+    """Время последнего успешного обновления списка серверов (0 — нет файла)."""
+    try:
+        data = json.loads(servers_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0.0
+    try:
+        return float((data or {}).get("at") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def refresh_servers(cfg: dict | None = None,
+                    timeout: float = PROBE_TIMEOUT) -> dict:
+    """Скачивает подписку и пересобирает ``xray-servers.json``.
+
+    Проверка — только TCP (``probe_server``), без тяжёлого ``verify``: это
+    обновление списка, а не выбор рабочего сервера. При сетевой ошибке или
+    если не разобралась ни одна ссылка файл не трогается: старый список
+    остаётся, ``ok`` False. Активный сервер (``xray-state.json``) не
+    переписывается — выбор пользователя сохраняется.
+    """
+    cfg = cfg if cfg is not None else config.load_config()
+    url = (cfg or {}).get("xray_subscription") or DEFAULT_SUBSCRIPTION
+    links = list(user_links(cfg))
+    if url:
+        try:
+            links += fetch_subscription(url)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "count": 0,
+                    "error": f"подписка не скачалась: {type(exc).__name__}"}
+    unique: list[str] = []
+    seen: set[str] = set()
+    for link in links:
+        text = str(link or "")
+        if text and text not in seen:
+            seen.add(text)
+            unique.append(text)
+    if not unique:
+        return {"ok": False, "count": 0,
+                "error": "нет подписки и своих конфигов"}
+
+    parsed: list[dict] = []
+    for link in unique:
+        try:
+            parsed.append(parse_link(link))
+        except Exception:  # noqa: BLE001
+            continue
+    if not parsed:
+        return {"ok": False, "count": 0, "error": "ссылки не разобраны"}
+
+    deadline = time.monotonic() + SEARCH_BUDGET
+    rows: list[dict] = []
+    for server in parsed:
+        remaining = deadline - time.monotonic()
+        if remaining < 0.5:
+            break
+        latency = probe_server(
+            server, timeout=min(float(timeout), max(0.5, remaining)))
+        if latency < 0 or is_russian_server(server):
+            continue
+        rows.append({"name": server["name"], "host": server["host"],
+                     "port": server["port"], "latency": latency,
+                     "link": server["link"]})
+    if not rows:
+        return {"ok": False, "count": 0,
+                "error": "ни один сервер не ответил"}
+    rows.sort(key=lambda row: float(row.get("latency") or 9999))
+    # Активный сервер, если он есть в новом списке, остаётся в нём как есть:
+    # xray-state.json не переписываем, поэтому выбор не сбрасывается.
+    config.atomic_write(
+        servers_path(),
+        json.dumps({"at": time.time(), "servers": rows},
+                   ensure_ascii=False, indent=2),
+    )
+    return {"ok": True, "count": len(rows), "error": ""}
+
+
 def cached_servers() -> list[dict]:
     """Сохранённый список серверов (без обращения к сети).
 
@@ -1965,43 +2158,73 @@ def cached_servers() -> list[dict]:
     return [row for row in rows if isinstance(row, dict)]
 
 
-def verify(target: str = "www.instagram.com", timeout: float = 10.0) -> dict:
-    """Проверяет, что трафик реально проходит через прокси.
+def verify(target: str = VERIFY_HOST, timeout: float = 10.0) -> dict:
+    """Проверяет туннель большой передачей через локальный прокси.
 
-    Запрос идёт на заблокированный сайт, то есть обязательно через сервер, —
-    так проверяется именно туннель, а не просто «порт открыт».
+    Запрос идёт к ``speed.cloudflare.com/__down?bytes=262144`` (256 КБ) через
+    сервер. Раньше читались 512 байт, и обрыв «после первых 16 КБ» проходил как
+    успех; теперь успех — накопить не меньше ``VERIFY_MIN_BYTES``. Если статус
+    >=500, соединение оборвалось или дедлайн вышел раньше — ``ok`` False и
+    ``error="transfer interrupted"`` с числом реально полученных байт.
 
-    Успех — любой HTTP-ответ ниже 500. Код 4xx не ошибка туннеля: TLS до
-    цели уже состоялся, а ``api.telegram.org/`` на корень штатно отдаёт 404.
-    Прежнее условие 200–399 объявляло рабочий туннель мёртвым, и трей
-    переключал живые серверы по кругу.
+    ``target`` — host для проверки; по умолчанию ``VERIFY_HOST``. Сигнатура
+    сохранена для прежних вызовов, передающих своё имя хоста.
     """
     import http.client
     import ssl
 
-    if not is_running():
-        return {"ok": False, "error": "не подключён"}
-    port = int(status().get("port") or DEFAULT_PORT)
     started = time.perf_counter()
+    result: dict = {"ok": False, "status": 0, "ms": 0, "bytes": 0}
+    if not is_running():
+        result["error"] = "не подключён"
+        result["ms"] = round((time.perf_counter() - started) * 1000)
+        return result
+    port = int(status().get("port") or DEFAULT_PORT)
+    host = str(target or VERIFY_HOST).strip() or VERIFY_HOST
+    deadline = time.monotonic() + max(0.5, float(timeout))
     connection = None
+    received = 0
     try:
         connection = http.client.HTTPSConnection(
-            "127.0.0.1", port, timeout=timeout, context=ssl.create_default_context())
-        connection.set_tunnel(target, 443)
-        connection.request("GET", "/", headers={"User-Agent": "Mozilla/5.0"})
+            "127.0.0.1", port, timeout=max(0.5, deadline - time.monotonic()),
+            context=ssl.create_default_context())
+        connection.set_tunnel(host, 443)
+        connection.request("GET", VERIFY_PATH,
+                           headers={"User-Agent": "Mozilla/5.0",
+                                    "Accept": "*/*"})
         response = connection.getresponse()
-        response.read(512)
-        return {"ok": 0 < response.status < 500, "status": response.status,
-                "ms": round((time.perf_counter() - started) * 1000)}
+        http_status = int(getattr(response, "status", 0) or 0)
+        result["status"] = http_status
+        if http_status >= 500:
+            result["error"] = f"HTTP {http_status}"
+            return result
+        while received < VERIFY_MIN_BYTES:
+            if time.monotonic() >= deadline:
+                result["error"] = "transfer interrupted"
+                return result
+            chunk = response.read(VERIFY_CHUNK)
+            if not chunk:
+                break
+            received += len(chunk)
+        result["bytes"] = received
+        if received < VERIFY_MIN_BYTES:
+            result["error"] = "transfer interrupted"
+            return result
+        result["ok"] = True
+        return result
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": type(exc).__name__,
-                "ms": round((time.perf_counter() - started) * 1000)}
+        result["bytes"] = received
+        # Обрыв после первых байт — та самая «мёртвая после 16 КБ» ссылка.
+        result["error"] = ("transfer interrupted" if received
+                           else type(exc).__name__)
+        return result
     finally:
         if connection is not None:
             try:
                 connection.close()
             except Exception:  # noqa: BLE001
                 pass
+        result["ms"] = round((time.perf_counter() - started) * 1000)
 
 
 def _apply_verified(server: dict, cfg: dict | None = None,
@@ -2089,10 +2312,16 @@ def _switch_candidates(rows: list[dict], exclude: set[str], cfg: dict | None,
     Возвращает результат первого живого сервера, опознание всех, кого успели
     применить, и сколько кандидатов реально проверено: это общий бюджет.
     """
-    candidates = [r for r in rows if not (_server_row_ids(r) & exclude)]
+    candidates = [r for r in rows
+                  if not (_server_row_ids(r) & exclude)
+                  and not is_russian_server(r)]
     if not candidates:
-        # Все серверы уже подвели: не оставляем пользователя без попытки.
-        candidates = list(rows)
+        # Все подходящие подвели: повторяем зарубежные, но РФ не берём —
+        # через российский шлюз заблокированное всё равно не откроется.
+        candidates = [r for r in rows if not is_russian_server(r)]
+    if not candidates:
+        return ({"ok": False, "error": "нет доступных зарубежных серверов"},
+                set(), 0)
     candidates.sort(key=lambda r: float(r.get("latency") or 9999))
     attempted: set[str] = set()
     used = 0
@@ -2113,15 +2342,28 @@ def _switch_candidates(rows: list[dict], exclude: set[str], cfg: dict | None,
     return last, attempted, used
 
 
+def _no_verified_server(result: dict, used: int) -> dict:
+    """Итог перебора: все кандидаты применены, но передачу не прошёл ни один."""
+    if result.get("ok") or not used:
+        return result
+    result = dict(result)
+    result["ok"] = False
+    result["error"] = "нет сервера, проходящего проверку передачи"
+    return result
+
+
 def _switch_server(exclude: set[str] | None = None, cfg: dict | None = None,
                    limit: int = SWITCH_VERIFY_LIMIT, rescan: bool = True,
                    timeout: float = TUNNEL_VERIFY_TIMEOUT) -> dict:
     """Тело ``switch_server``: ``limit`` кандидатов суммарно на оба прохода.
 
     Сервер считается подходящим только после запроса через туннель: открытый
-    TCP-порт у мёртвого сервера ничего не доказывает. Перебор идёт по
-    задержке; если бюджет не исчерпан и список кэша не подошёл — один раз
-    перечитываем подписку (``scan_servers``), вдруг он устарел.
+    TCP-порт у мёртвого сервера ничего не доказывает, а РКН рвёт передачу
+    после первых ~16 КБ. Перебор идёт по задержке и продолжается на следующем
+    кандидате, если глубокая проверка провалилась; если не прошёл никто —
+    честная ошибка «нет сервера, проходящего проверку передачи». Если бюджет
+    не исчерпан и список кэша не подошёл — один раз перечитываем подписку
+    (``scan_servers``), вдруг он устарел.
     """
     exclude = set(exclude or ())
     limit = max(1, int(limit))
@@ -2136,7 +2378,7 @@ def _switch_server(exclude: set[str] | None = None, cfg: dict | None = None,
     result, attempted, used = _switch_candidates(
         rows, exclude, cfg, limit, timeout)
     if result.get("ok") or scanned or not rescan or used >= limit:
-        return result
+        return _no_verified_server(result, used)
     try:
         fresh = scan_servers()
     except Exception as exc:  # noqa: BLE001
@@ -2147,10 +2389,10 @@ def _switch_server(exclude: set[str] | None = None, cfg: dict | None = None,
     # Уже проверенных в этом вызове не гоняем повторно.
     fresh = [r for r in fresh if not (_server_row_ids(r) & (exclude | attempted))]
     if not fresh:
-        return result
-    retried, _, _ = _switch_candidates(
+        return _no_verified_server(result, used)
+    retried, _, used_retry = _switch_candidates(
         fresh, exclude | attempted, cfg, limit - used, timeout)
-    return retried
+    return _no_verified_server(retried, used + used_retry)
 
 
 # ---- системный прокси -----------------------------------------------------

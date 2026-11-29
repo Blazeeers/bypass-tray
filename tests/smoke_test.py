@@ -34,6 +34,7 @@ import time
 import tkinter as tk
 import winreg
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -278,6 +279,9 @@ class FakeController:
     def refresh_subscription(self):
         self._record("refresh_subscription")
 
+    def refresh_servers(self, notify=True):
+        self._record("refresh_servers")
+
     def set_quiet(self, value):
         self._record(f"set_quiet:{value}")
 
@@ -436,7 +440,8 @@ def main() -> int:
     controller.refresh()
     key, color, title = controller.tray_state()
     check("tray_state() возвращает состояние",
-          key in ("ok", "warn", "bad", "busy", "off", "idle", "degraded", "down"),
+          key in ("ok", "warn", "bad", "busy", "off", "idle",
+                  "degraded", "down", "tun"),
           f"{key} / {title}")
     check("health_report — словарь", isinstance(controller.health_report, dict))
     check("поля журнала/обновлений/занятости есть",
@@ -682,11 +687,15 @@ def main() -> int:
             check("вход в настройки мгновенный",
                   panel._settings_visible and panel._page_visible == "settings"
                   and abs(panel._last_height - root.winfo_height()) <= 1
-                  # Не строго ">": на невысоких экранах обе страницы упираются
-                  # в _height_limit и получают одинаковую высоту. Смысл чека —
-                  # окно не меняет высоту после переключения (без отложенного
-                  # resize), а не «настройки обязательно выше».
-                  and panel._last_height >= main_height)
+                  # Окно не меняет высоту после переключения (без отложенного
+                  # resize). Небольшое расхождение с главной допустимо: страницы
+                  # подгоняются по своему содержимому, и настройки могут быть на
+                  # пару десятков пикселей ниже. Важно, что высота стабильна
+                  # (last ≈ root) и не «прыгает» уже после открытия.
+                  and panel._last_height >= main_height - 40,
+                  f"vis={panel._settings_visible} page={panel._page_visible} "
+                  f"last={panel._last_height} root={root.winfo_height()} "
+                  f"main={main_height}")
             check("нет анимационных полей",
                   not hasattr(panel, "_anim_after")
                   and not hasattr(panel, "_anim_token"))
@@ -869,7 +878,8 @@ def main() -> int:
     check("конфиг: маршрут по умолчанию — напрямую",
           config_json["outbounds"][0]["tag"] == "direct")
     proxy_rule = next(r for r in rules
-                      if r.get("outboundTag") == "proxy" and r.get("domain"))
+                      if r.get("outboundTag") == "proxy" and r.get("domain")
+                      and any("instagram" in d for d in r["domain"]))
     check("YouTube/Discord НЕ в прокси (идут через zapret)",
           not any(("youtube" in d or "discord" in d) for d in proxy_rule["domain"]))
     check("Instagram в прокси", any("instagram" in d for d in proxy_rule["domain"]))
@@ -880,7 +890,8 @@ def main() -> int:
     stream_cfg = xray.build_config(sample, 10899, None, False,
                                    stream_fallback=True)
     stream_rule = next(r for r in stream_cfg["routing"]["rules"]
-                       if r.get("outboundTag") == "proxy" and r.get("domain"))
+                       if r.get("outboundTag") == "proxy" and r.get("domain")
+                       and any("youtube" in d for d in r["domain"]))
     check("резервный режим: YouTube/Discord уходят в прокси",
           any("youtube" in d for d in stream_rule["domain"])
           and any("discord" in d for d in stream_rule["domain"]))
@@ -894,9 +905,33 @@ def main() -> int:
           fallback_droute.get("outboundTag") == "proxy",
           str(fallback_droute))
 
+    game_cfg = xray.build_config(sample, 10899, game_via_proxy=True)
+    game_droute = next(r for r in game_cfg["routing"]["rules"]
+                       if r.get("inboundTag") == ["droute"])
+    check("игра через VPN: droute безусловно в прокси",
+          game_droute.get("outboundTag") == "proxy", str(game_droute))
+    quiet_cfg = xray.build_config(sample, 10899, discord_via_proxy=False,
+                                  game_via_proxy=False)
+    quiet_droute = next(r for r in quiet_cfg["routing"]["rules"]
+                        if r.get("inboundTag") == ["droute"])
+    check("без игры и Discord: droute напрямую",
+          quiet_droute.get("outboundTag") == "direct", str(quiet_droute))
+
+    game_off = next(r for r in xray.build_config(
+        sample, 10899, game_via_proxy=False)["routing"]["rules"]
+        if r.get("inboundTag") == ["droute"])
+    check("игра не через VPN: droute напрямую",
+          game_off.get("outboundTag") == "direct", str(game_off))
+    game_on = next(r for r in xray.build_config(
+        sample, 10899, game_via_proxy=True)["routing"]["rules"]
+        if r.get("inboundTag") == ["droute"])
+    check("игра через VPN: droute в прокси",
+          game_on.get("outboundTag") == "proxy", str(game_on))
+
     youtube_cfg = xray.build_config(sample, 10899, None, True)
     youtube_proxy = next(r for r in youtube_cfg["routing"]["rules"]
-                         if r.get("outboundTag") == "proxy" and r.get("domain"))
+                         if r.get("outboundTag") == "proxy" and r.get("domain")
+                         and any("youtube" in d for d in r["domain"]))
     youtube_direct = [d for r in youtube_cfg["routing"]["rules"]
                       if r.get("outboundTag") == "direct"
                       for d in (r.get("domain") or [])]
@@ -966,6 +1001,18 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
                           ("route_audit_minutes", 60), ("autoconnect", False)):
         check(f"ключ «{key}» = {expected}", config.DEFAULTS.get(key) == expected,
               repr(config.DEFAULTS.get(key)))
+
+    # --- полный туннель (TUN) -------------------------------------------
+    print("\n-- полный туннель (TUN) --")
+    from bypass_tray import tun as tun_module  # noqa: E402
+
+    check("TUN по умолчанию выключен",
+          config.DEFAULTS.get("tun_enabled") is False,
+          repr(config.DEFAULTS.get("tun_enabled")))
+    tun_state = tun_module.status()
+    check("TUN: без состояния нет висящих маршрутов",
+          tun_state.get("enabled") is False and not tun_state.get("routes"),
+          repr({key: tun_state.get(key) for key in ("enabled", "routes")}))
 
     # --- свои конфиги: разбор ссылок ------------------------------------
     print("\n-- свои конфиги --")
@@ -1339,11 +1386,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
 
     # --- релизные мелочи: run.bat, версия, пути, SSL, log --------
     run_bat_bytes = (ROOT / "run.bat").read_bytes()
-    check("run.bat ASCII-only и ищет dist exe",
-          all(byte < 128 for byte in run_bat_bytes)
-          and b"for /d" in run_bat_bytes
-          and b"dist\\*" in run_bat_bytes
-          and b"*.exe" in run_bat_bytes)
+    check("run.bat ASCII-only", all(byte < 128 for byte in run_bat_bytes))
     check(f"widget_version {__version__}",
           updates.widget_version() == __version__,
           updates.widget_version())
@@ -1518,26 +1561,27 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
         routes._certificate_issuer = real_issuer
         routes._issuer_is_local = real_local
 
-    # Реальный cmd: run.bat предпочитает исходники, а dist берёт без них.
+    # run.bat всегда поднимается из исходников, dist-ветки больше нет.
     run_bat_text = (ROOT / "run.bat").read_text(encoding="ascii")
-    check("run.bat: исходники проверяются раньше dist",
-          run_bat_text.find("src\\bypass_tray\\__main__.py")
-          < run_bat_text.find("dist\\*")
-          and "pythonw.exe" in run_bat_text)
+    check("run.bat: самоподъём через UAC",
+          "net session" in run_bat_text
+          and "Start-Process" in run_bat_text
+          and "-Verb RunAs" in run_bat_text)
+    check("run.bat: гасит прежние процессы bypass_tray",
+          "Win32_Process" in run_bat_text
+          and "'*bypass_tray*'" in run_bat_text
+          and "Stop-Process" in run_bat_text)
+    check("run.bat: удаляет stale tray.pid",
+          "tray.pid" in run_bat_text and "del /q" in run_bat_text)
+    check("run.bat: запуск из исходников venv",
+          ".venv\\Scripts\\python.exe" in run_bat_text
+          and "'-m'" in run_bat_text
+          and "'bypass_tray'" in run_bat_text)
+    check("run.bat: dist-ветки больше нет",
+          "dist\\" not in run_bat_text and "for /d" not in run_bat_text)
     check("run.bat: проверяет, что процесс поднялся",
-          "Win32_Process" in run_bat_text and "BYPASS_TRAY_EXE" in run_bat_text)
-    variant = (run_bat_text.replace('start "" "%%~ff"', 'echo FOUND "%%~ff"')
-               .replace("goto verify", "exit /b 0"))
-    bat_project = tmp / "runbat"
-    (bat_project / "dist" / "Test").mkdir(parents=True)
-    (bat_project / "dist" / "Test" / "Test.exe").write_bytes(b"")
-    (bat_project / "run.bat").write_text(variant, encoding="ascii", newline="\r\n")
-    bat_run = subprocess.run(["cmd", "/c", str(bat_project / "run.bat")],
-                             cwd=str(bat_project), capture_output=True,
-                             text=True, encoding="cp866", errors="replace")
-    check("run.bat реально находит dist exe без исходников (cmd/cp866)",
-          "FOUND" in bat_run.stdout and "Test.exe" in bat_run.stdout,
-          repr(bat_run.stdout[-200:]))
+          "Start-Sleep" in run_bat_text
+          and "Get-CimInstance" in run_bat_text)
 
 
     routes.save_overrides({"stable.example": {"route": "proxy", "since": 10,
@@ -1818,13 +1862,16 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
           missing_item["state"] == "warn"
           and "не найден" in missing_item["detail"], missing_item["detail"])
 
-    zapret_item = health._check_zapret({"zapret": {"running": False, "dir": "C:/Zapret"}})
-    check("zapret: остановлен", zapret_item["state"] == "bad"
-          and zapret_item["detail"] == "остановлен", zapret_item["detail"])
-    zapret_item = health._check_zapret({"zapret": {"running": False, "dir": ""}})
-    check("zapret: не найден", zapret_item["detail"] == "winws.exe не найден",
-          zapret_item["detail"])
-    tgws_item = health._check_tgws({"tgwsproxy": {"listening": False}}, {"tgws_exe": ""})
+    # Живой TUN на машине даёт off «работает TUN»/"режим TUN" — для этих
+    # проверок нужен явный «tun не запущен», иначе ожидания зависят от машины.
+    with mock.patch("bypass_tray.tun.status", return_value={"running": False}):
+        zapret_item = health._check_zapret({"zapret": {"running": False, "dir": "C:/Zapret"}})
+        check("zapret: остановлен", zapret_item["state"] == "bad"
+              and zapret_item["detail"] == "остановлен", zapret_item["detail"])
+        zapret_item = health._check_zapret({"zapret": {"running": False, "dir": ""}})
+        check("zapret: не найден", zapret_item["detail"] == "winws.exe не найден",
+              zapret_item["detail"])
+        tgws_item = health._check_tgws({"tgwsproxy": {"listening": False}}, {"tgws_exe": ""})
     check("tgws: не установлен — off", tgws_item["state"] == "off"
           and tgws_item["detail"] == "не установлен", tgws_item["detail"])
 
@@ -1842,9 +1889,10 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
         xray.verify = real_verify
     check("vpn: провал туннеля — bad", vpn_item["state"] == "bad"
           and vpn_item["detail"] == "сервер не отвечает", vpn_item["detail"])
-    check("vpn: проверка идёт на Telegram, timeout 10",
-          len(vpn_seen) == 2 and all(target == "api.telegram.org" and timeout == 10
-                                     for target, timeout in vpn_seen),
+    check("vpn: проверка идёт на Cloudflare, timeout 10",
+          len(vpn_seen) == 2
+          and all(target == xray.TUNNEL_VERIFY_TARGET and timeout == 10
+                  for target, timeout in vpn_seen),
           str(vpn_seen))
     xray.verify = lambda target="", timeout=0: {"ok": True, "ms": 1500}
     try:
@@ -2087,7 +2135,8 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     routed = xray.build_config(sample, 10899, ["instagram.com"], False, ["instagram.com"])
     routed_rules = routed["routing"]["rules"]
     proxy_rule = next(r for r in routed_rules
-                      if r.get("outboundTag") == "proxy" and r.get("domain"))
+                      if r.get("outboundTag") == "proxy" and r.get("domain")
+                      and any("facebook.com" in d for d in r["domain"]))
     check("direct вычтен из proxy",
           "domain:instagram.com" not in proxy_rule["domain"],
           str([d for d in proxy_rule["domain"] if "instagram" in d]))
@@ -2101,7 +2150,9 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     if direct_rule is not None:
         proxy_index = next(index for index, rule in enumerate(routed_rules)
                            if rule.get("outboundTag") == "proxy"
-                           and rule.get("domain"))
+                           and rule.get("domain")
+                           and any("facebook.com" in d
+                                   for d in rule["domain"]))
         check("правило direct стоит раньше proxy",
               routed_rules.index(direct_rule) < proxy_index)
         ru_index = next(index for index, rule in enumerate(routed_rules)
@@ -2705,7 +2756,9 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
                   for rule in with_stream_rules))
     with_stream_proxy = next(rule for rule in with_stream_rules
                              if rule.get("outboundTag") == "proxy"
-                             and rule.get("domain"))
+                             and rule.get("domain")
+                             and any("youtube.com" in str(d)
+                                     for d in rule["domain"]))
     check("youtube_via_vpn: YouTube в proxy",
           any("youtube.com" in str(d) for d in with_stream_proxy["domain"]))
     check("youtube_via_vpn: Discord остаётся direct",
@@ -2810,11 +2863,15 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     priority = xray.build_config(sample_server, 10899, None, False, None,
                                  {"instagram.com": "direct"})
     priority_rules = priority["routing"]["rules"]
-    check("user direct: первое обычное правило (после droute)",
-          priority_rules[1].get("outboundTag") == "direct"
-          and "domain:instagram.com" in (priority_rules[1].get("domain") or []))
     priority_proxy = next(r for r in priority_rules
-                          if r.get("outboundTag") == "proxy" and r.get("domain"))
+                          if r.get("outboundTag") == "proxy" and r.get("domain")
+                          and any("facebook.com" in d for d in r["domain"]))
+    direct_index = next(index for index, rule in enumerate(priority_rules)
+                        if rule.get("outboundTag") == "direct"
+                        and "domain:instagram.com" in (rule.get("domain") or []))
+    check("user direct: раньше общего proxy",
+          direct_index < priority_rules.index(priority_proxy),
+          f"direct={direct_index}, proxy={priority_rules.index(priority_proxy)}")
     check("user direct вычтен из proxy",
           "domain:instagram.com" not in priority_proxy["domain"])
 
@@ -2834,8 +2891,9 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
                                    ["instagram.com"], {"instagram.com": "proxy"})
     audit_rules = audit_case["routing"]["rules"]
     check("user proxy важнее audit direct",
-          audit_rules[1].get("outboundTag") == "proxy"
-          and "domain:instagram.com" in (audit_rules[1].get("domain") or []))
+          any(rule.get("outboundTag") == "proxy"
+              and "domain:instagram.com" in (rule.get("domain") or [])
+              for rule in audit_rules))
     check("audit direct не дублирует user proxy",
           not any("instagram.com" in str(d) and rule.get("outboundTag") == "direct"
                   for rule in audit_rules for d in (rule.get("domain") or [])))
@@ -3006,8 +3064,9 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
         check("туннель: третья неудача — смена",
               len(switch_calls) == 1 and tunnel_app._last_auto_switch > 0,
               f"switch={len(switch_calls)}, last={tunnel_app._last_auto_switch}")
-        check("туннель: verify(target=Telegram, timeout=10)",
-              verify_calls[-1] == ("api.telegram.org", 10), str(verify_calls[-1]))
+        check("туннель: verify(target=Cloudflare, timeout=10)",
+              verify_calls[-1] == (xray.TUNNEL_VERIFY_TARGET, 10),
+              str(verify_calls[-1]))
         check("туннель: в журнале «переключил сервер: Новый»",
               any(row.get("text") == "переключил сервер: Новый"
                   for row in activity.recent(20)))

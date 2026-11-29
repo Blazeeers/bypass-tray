@@ -19,7 +19,7 @@ from tkinter import messagebox
 
 from PIL import ImageTk
 
-from . import config, diagnose, history, icons, routes
+from . import config, diagnose, history, icons, routes, tun
 from .secrets import redact_text
 from .settings_ui import SettingsPage
 from .theme import SPACE, TYPE, Theme, resolve_dark
@@ -195,6 +195,17 @@ def _services_brief(count: int) -> str:
         return "всё в порядке"
     word = _plural(count, "требует", "требуют", "требуют")
     return f"{count} {word} внимания"
+
+
+def count_trouble(states) -> int:
+    """Сколько пунктов реально требуют внимания: только ``warn`` и ``bad``.
+
+    ``off`` — намеренно выключенный компонент (не нужен в текущем режиме,
+    выключен вручную, не установлен). В «X из Y» он не входит в ok, но
+    тревогой не считается: иначе плитка и сводка краснели бы в TUN, где
+    zapret и tg-ws-proxy выключены по делу.
+    """
+    return sum(1 for state in states if str(state) in ("warn", "bad"))
 
 
 def coverage_text(system_proxy: bool, bypass: list[str]) -> str:
@@ -900,6 +911,7 @@ class Panel:
         self._vpn_card = self._card_box(pad=SPACE["md"])
         self._build_vpn(self._vpn_card.inner)
         self._build_services()
+        self._build_game_tun()
         self._activity_card = self._card_box(pad=SPACE["md"])
         self._build_activity(self._activity_card.inner)
         self._build_actions()
@@ -1033,11 +1045,12 @@ class Panel:
 
     # ---- карточка «Обновление программы» -----------------------------------
     def _build_app_update(self) -> None:
-        """Свежий релиз программы: строка версии и ссылка на страницу.
+        """Свежий релиз программы: версия, кнопка «Обновить» и страница релиза.
 
         Карточка собирается всегда, но показывается только когда релиз
         новее установленного: пустая отнимала бы высоту у тесной панели.
-        Сам exe не подменяем — открываем страницу релиза.
+        «Обновить» скачивает архив и перезапускает трей; ссылка на страницу
+        остаётся вторичным путём (и запасным при ошибке).
         """
         theme = self._theme
         card = self._card_box()
@@ -1049,10 +1062,15 @@ class Panel:
             font=theme.title(), anchor="w")
         self._app_update_title.pack(side="left", fill="x", expand=True)
         self._app_update_button = PillButton(
-            top, theme, "Открыть страницу релиза", self._open_release,
-            kind="primary", min_width=200, height=ROW_CONTROL_HEIGHT,
-            tooltip="Открыть страницу нового релиза в браузере")
+            top, theme, "Обновить", self._update_app,
+            kind="primary", min_width=110, height=ROW_CONTROL_HEIGHT,
+            tooltip="Скачать новую версию и перезапустить трей")
         self._app_update_button.pack(side="right", padx=(SPACE["md"], 0))
+        self._app_update_link = PillButton(
+            top, theme, "Страница релиза", self._open_release,
+            kind="ghost", min_width=130, height=ROW_CONTROL_HEIGHT,
+            tooltip="Открыть страницу нового релиза в браузере")
+        self._app_update_link.pack(side="right")
         self._app_update_facts = tk.Label(
             inner, text="", bg=theme.card, fg=theme.text_dim,
             font=theme.caption(), anchor="w", justify="left",
@@ -1062,6 +1080,21 @@ class Panel:
         # ``_card_box`` уже упаковал карточку: первый рендер её спрячет,
         # если свежего релиза нет.
         self._app_update_visible = True
+
+    def _update_app(self, *_args) -> None:
+        """Кнопка «Обновить»: запускает самообновление или говорит, что занято."""
+        controller = self.controller
+        busy = getattr(controller, "busy", {}) or {}
+        if bool(getattr(controller, "updates_running", False)) or bool(busy.get("updates")):
+            self._flash_note(str(busy.get("updates") or "обновление уже идёт"))
+            return
+        action = getattr(controller, "update_app", None)
+        if not callable(action):
+            self._flash_note("обновление программы недоступно")
+            return
+        self._call(action)
+        self._flash_note("скачиваю обновление…")
+        self._render_app_update()
 
     def _open_release(self, *_args) -> None:
         """Открывает страницу релиза: через контроллер, если он умеет."""
@@ -1103,6 +1136,13 @@ class Panel:
         facts = f"Доступна версия {latest}"
         if installed:
             facts += f" · установлена {installed}"
+        controller = self.controller
+        busy_here = bool(getattr(controller, "updates_running", False)) or bool(
+            (getattr(controller, "busy", {}) or {}).get("updates"))
+        button = getattr(self, "_app_update_button", None)
+        if button is not None:
+            button.set_text("Обновление…" if busy_here else "Обновить")
+            button.set_enabled(not busy_here)
         key = (latest, installed)
         if not self._app_update_visible:
             # Показ на прежнее место — над плитками.
@@ -1221,6 +1261,7 @@ class Panel:
         records = checked_records(getattr(self.controller, "cfg", {}) or {})
         total = len(records)
         ok_count = 0
+        states: list[str] = []
         for record in records:
             key = str(record.get("id") or "")
             item = items.get(key)
@@ -1228,10 +1269,11 @@ class Panel:
                 state = str(item.get("state") or "off")
             else:
                 state = self._service_fallback(key, status)[0]
+            states.append(state)
             if state == "ok":
                 ok_count += 1
         if checked and total:
-            trouble = total - ok_count
+            trouble = count_trouble(states)
             self._set_tile(
                 "services", f"{ok_count} из {total}",
                 theme.text if not trouble else theme.warn,
@@ -1566,9 +1608,9 @@ class Panel:
         self._vpn["pick"].pack(side="left")
         self._vpn["refresh"] = PillButton(
             buttons, theme, "Обновить список",
-            lambda: self._call(self.controller.load_servers, True),
+            lambda: self._call(self.controller.refresh_servers, True),
             kind="secondary", height=ROW_CONTROL_HEIGHT, pad_x=SPACE["md"],
-            tooltip="Перечитать список серверов из подписки",
+            tooltip="Скачать подписку заново и обновить список серверов",
         )
         self._vpn["refresh"].pack(side="left", padx=(SPACE["sm"], 0))
 
@@ -1693,6 +1735,110 @@ class Panel:
                 cell.track(widget)
         grid.bind("<Configure>", self._sync_service_columns)
         self._sync_service_columns()
+
+    # -- карточка «Для игр: всё через TUN» ----------------------------------
+    def _build_game_tun(self) -> None:
+        """Игровой туннель: отдельная карточка сразу под сервисами."""
+        theme = self._theme
+        card = self._card_box(pad=SPACE["md"])
+        self._game_tun_card = card
+        head = tk.Frame(card.inner, bg=theme.card)
+        head.pack(fill="x")
+        tk.Label(head, text="Для игр, недоступных в РФ", bg=theme.card,
+                 fg=theme.text, font=theme.title(), anchor="w").pack(side="left")
+        cfg = dict(getattr(self.controller, "cfg", {}) or {})
+        port = cfg.get("xray_port") or 10818
+        tk.Label(
+            card.inner,
+            text=("Включи, если игра не может подключиться к серверам из РФ "
+                  "(например, WARNO — «код 78»): её трафик, включая UDP, пойдёт "
+                  f"через туннель Xray (127.0.0.1:{port}). "
+                  "Важно: это режим на весь компьютер — пока он включён, через VPN "
+                  "идёт весь трафик, а не только игра. Требует прав администратора; "
+                  "zapret и системный прокси на это время выключаются."),
+            bg=theme.card, fg=theme.text_dim, font=theme.caption(),
+            anchor="w", justify="left",
+            wraplength=WINDOW_W - 3 * SPACE["xl"],
+        ).pack(fill="x", pady=(SPACE["xs"], SPACE["sm"]))
+        row = tk.Frame(card.inner, bg=theme.card)
+        row.pack(fill="x")
+        row.columnconfigure(0, weight=1)
+        tk.Label(row, text="Включить общий tun", bg=theme.card, fg=theme.text,
+                 font=theme.body(), anchor="w").grid(row=0, column=0, sticky="w")
+        try:
+            running = bool(tun.status().get("running"))
+        except Exception:  # noqa: BLE001
+            running = False
+        self._game_tun_switch = ToggleSwitch(
+            row, theme, running, command=self._set_game_tun,
+            tooltip="Включить/выключить общий TUN (весь трафик через VPN) "
+                    "для игр, недоступных в РФ")
+        self._game_tun_switch.grid(row=0, column=1, sticky="e",
+                                   padx=(SPACE["md"], 0))
+        self._game_tun_status = tk.Label(
+            card.inner, text="", bg=theme.card, fg=theme.text_dim,
+            font=theme.caption(), anchor="w", justify="left")
+        self._game_tun_status.pack(fill="x", pady=(SPACE["xs"], 0))
+        self._refresh_game_tun()
+
+    def _set_game_tun(self, value: bool) -> None:
+        apply = getattr(self.controller, "set_tun_enabled", None)
+        if not callable(apply):
+            return
+        try:
+            accepted = bool(apply(bool(value)))
+        except Exception:  # noqa: BLE001
+            accepted = False
+        if not accepted:
+            switch = getattr(self, "_game_tun_switch", None)
+            if switch is not None:
+                try:
+                    switch.set(not bool(value))
+                except Exception:  # noqa: BLE001
+                    pass
+            self._ui_note = (
+                "Полный туннель требует прав администратора: перезапустите "
+                "приложение от имени администратора.", time.time() + 8)
+            return
+        self._refresh_game_tun(text="Выполняется…")
+
+    def _refresh_game_tun(self, text: str | None = None) -> None:
+        label = getattr(self, "_game_tun_status", None)
+        if label is None:
+            return
+        theme = self._theme
+        if text is not None:
+            label.configure(text=text, fg=theme.text_dim)
+            return
+        try:
+            state = tun.status()
+        except Exception:  # noqa: BLE001
+            state = {}
+        admin = "админ: да" if state.get("admin") else "админ: нет"
+        if state.get("running"):
+            label.configure(
+                text=f"Включён · адаптер {state.get('adapter')} · {admin}",
+                fg=theme.ok)
+        elif state.get("enabled"):
+            label.configure(text=f"Включён, но туннель не работает · {admin}",
+                            fg=theme.warn)
+        else:
+            label.configure(text=f"Выключен · {admin}", fg=theme.text_dim)
+
+    def _render_game_tun(self) -> None:
+        try:
+            state = tun.status()
+        except Exception:  # noqa: BLE001
+            state = {}
+        switch = getattr(self, "_game_tun_switch", None)
+        if switch is not None:
+            want = bool(state.get("running") or state.get("enabled"))
+            try:
+                if bool(switch.get()) != want:
+                    switch.set(want)
+            except Exception:  # noqa: BLE001
+                pass
+        self._refresh_game_tun()
 
     @staticmethod
     def _services_key(records: list[dict]) -> tuple:
@@ -1880,7 +2026,7 @@ class Panel:
              "Проверить, какие сайты идут напрямую, а какие через VPN, "
              "и применить изменения"),
             ("subscription", "Обновить подписку", "download",
-             self.controller.refresh_subscription, "ghost",
+             self.controller.refresh_servers, "ghost",
              "Скачать заново список серверов по ссылке подписки"),
         )
         for index, (key, text, icon_name, command, kind, tip) in enumerate(specs):
@@ -1919,6 +2065,7 @@ class Panel:
         self._render_tiles(proxy, items, status, summary)
         self._render_vpn(proxy, busy)
         self._render_services(items, status, busy)
+        self._render_game_tun()
         self._render_activity()
         self._render_header_update()
         self._render_footer(status, busy)
@@ -2025,6 +2172,8 @@ class Panel:
         if pick is not None:
             pick.set_enabled(not servers_busy)
         if refresh_button is not None:
+            refresh_button.set_text(
+                "Обновление…" if busy.get("servers") else "Обновить список")
             refresh_button.set_enabled(not servers_busy)
 
     def _render_servers(self, force: bool = False) -> None:

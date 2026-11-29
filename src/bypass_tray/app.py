@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -15,7 +17,7 @@ except ImportError:  # pragma: no cover
 from . import (
     actions, activity, autostart, config, diagnose, droute, guard, health, history,
     icons, networks, routes, scheduled_task, secrets, status, strategy, telegram,
-    updates, xray,
+    tun, updates, xray,
 )
 from .theme import STATE_COLORS
 from .ui import Panel, clean_server_name, report_level
@@ -33,6 +35,11 @@ TGWS_RESTART_COOLDOWN = 60.0
 #: Резервный маршрут по health-проверке (zapret запущен, но видео мёртвое):
 #: перезапуск Xray рвёт соединения, поэтому не чаще раза в 15 минут.
 FALLBACK_HEALTH_COOLDOWN = 900.0
+
+#: Список серверов обновляем раз в сутки; неудачную попытку повторяем не чаще
+#: раза в час, чтобы не долбить подписку при сетевом сбое.
+SERVER_REFRESH_HOURS = 24.0
+SERVER_RETRY_SECONDS = 3600.0
 
 #: Подписи пунктов для подсказки иконки (как в панели).
 _LEVEL_LABELS = {
@@ -85,6 +92,9 @@ class TrayApp:
         self._zapret_off_pending = self._zapret_user_off
         self._droute_checked = False
         self._droute_warned = False
+        self._game_checked = False
+        self._game_warned = False
+        self._tun_checked = False
         # Мы уже сказали «упал»: вернуть ok, когда процесс снова слушает.
         self._tgws_down = False
         # Маршрут Telegram применяется один раз после старта, когда стихнут
@@ -393,7 +403,7 @@ class TrayApp:
 
         def worker() -> None:
             try:
-                result = xray.verify(target="api.telegram.org", timeout=10)
+                result = xray.verify(target=xray.TUNNEL_VERIFY_TARGET, timeout=10)
             except Exception:  # noqa: BLE001
                 result = {"ok": False}
             finally:
@@ -1119,6 +1129,77 @@ class TrayApp:
         threading.Thread(target=worker, daemon=True, name="update-all").start()
         return True
 
+    # ---- обновление самой программы ------------------------------------------
+    def app_update_status(self) -> dict:
+        """Есть ли новый релиз программы: ``{available, current, latest}``."""
+        block = (self.updates_report or {}).get("app") or {}
+        return {
+            "available": bool(block.get("outdated")),
+            "current": updates.widget_version(),
+            "latest": str(block.get("latest") or ""),
+        }
+
+    def update_app(self) -> bool:
+        """Скачивает и применяет новый релиз, затем перезапускает трей (в фоне).
+
+        Настройки и серверы в ``%APPDATA%\\bypass-tray`` не трогаются: архив
+        накладывается на рабочее дерево, а перезапуск делает ``restart.ps1``.
+        Выход штатный — тот же ``stop()``, что у пункта «Выход».
+        """
+        if self.updates_running:
+            return False
+        self.updates_running = True
+        self.busy["updates"] = "обновление программы…"
+        self._signature = None
+        self.update_icon()
+
+        def progress(stage: str, text: str, percent: int) -> None:
+            self.busy["updates"] = text or "обновление программы…"
+
+        def worker() -> None:
+            restart = False
+            try:
+                result = updates.apply_app_update(progress)
+                if result.get("ok"):
+                    version = str(result.get("latest") or "")
+                    activity.log("программа обновлена: " + (version or "новая версия"),
+                                 kind="ok")
+                    self.notify("Обновлено, перезапуск…")
+                    helper = updates.write_restart_helper()
+                    subprocess.Popen(
+                        ["powershell", "-NoProfile", "-ExecutionPolicy",
+                         "Bypass", "-File", str(helper),
+                         "-ProcessId", str(os.getpid())],
+                        creationflags=(subprocess.DETACHED_PROCESS
+                                       | subprocess.CREATE_NEW_PROCESS_GROUP),
+                        close_fds=True,
+                    )
+                    restart = True
+                else:
+                    message = ("Обновление не удалось: "
+                               + str(result.get("error") or "?"))
+                    activity.log(message, kind="warn")
+                    self.notify(message)
+            except Exception as exc:  # noqa: BLE001
+                message = f"Обновление не удалось: {type(exc).__name__}"
+                activity.log(message, kind="warn")
+                self.notify(message)
+            finally:
+                self.updates_running = False
+                self.busy.pop("updates", None)
+                self._signature = None
+                self.update_icon()
+                if restart:
+                    # Штатный выход: helper ждёт этот pid и запускает run.bat.
+                    try:
+                        self.stop()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        threading.Thread(target=worker, daemon=True,
+                         name="update-app").start()
+        return True
+
     # ---- маршруты и подписка ----------------------------------------------
     def audit_routes(self) -> bool:
         """Аудит маршрутов: оверрайды сохраняются, живой туннель не рвётся."""
@@ -1269,6 +1350,77 @@ class TrayApp:
 
         threading.Thread(target=worker, daemon=True, name="subscription").start()
         return True
+
+    def refresh_servers(self, notify: bool = True) -> bool:
+        """Обновляет список серверов из подписки (в фоне).
+
+        В отличие от ``load_servers``, который лишь перечитывает кэш, здесь
+        подписка скачивается заново. Ошибка сети/разбора не затирает старый
+        ``xray-servers.json``; активный сервер не сбрасывается.
+        """
+        if self._servers_loading or self.busy.get("servers"):
+            return False
+        self._servers_loading = True
+        self.busy["servers"] = "обновляю список серверов…"
+        self._signature = None
+        self.update_icon()
+
+        def worker() -> None:
+            ok = False
+            try:
+                # last_try фиксируем до запроса: неудача тоже считается
+                # попыткой и не повторяется чаще раза в час.
+                self.state["servers_last_try"] = time.time()
+                result = xray.refresh_servers(self.cfg)
+                if result.get("ok"):
+                    rows = xray.cached_servers()
+                    self.servers = rows
+                    count = int(result.get("count") or len(rows))
+                    activity.log(f"список серверов обновлён: {count}", kind="ok")
+                    if notify:
+                        self.notify(f"Серверы обновлены: {count}")
+                    ok = True
+                else:
+                    message = ("список серверов не обновлён: "
+                               + str(result.get("error") or "?"))
+                    activity.log(message, kind="warn")
+                    if notify:
+                        self.notify(message)
+            except Exception as exc:  # noqa: BLE001
+                message = f"список серверов не обновлён: {type(exc).__name__}"
+                activity.log(message, kind="warn")
+                if notify:
+                    self.notify(message)
+            finally:
+                self._servers_loading = False
+                self.busy.pop("servers", None)
+                config.save_state(self.state)
+                self._signature = None
+                self.refresh_activity()
+                self.update_icon()
+                if ok:
+                    self.refresh()
+
+        threading.Thread(target=worker, daemon=True,
+                         name="servers-refresh").start()
+        return True
+
+    def _maybe_refresh_servers(self) -> None:
+        """Раз в сутки обновляет список серверов; при ошибке — не чаще часа."""
+        if self._servers_loading or self.busy.get("servers"):
+            return
+        now = time.time()
+        age = now - xray.servers_at()
+        if age < SERVER_REFRESH_HOURS * 3600:
+            return
+        try:
+            last_try = float(self.state.get("servers_last_try") or 0.0)
+        except (TypeError, ValueError):
+            last_try = 0.0
+        if last_try and now - last_try < SERVER_RETRY_SECONDS:
+            return
+        # Фоновый запуск без тоста: это плановая операция, не действие.
+        self.refresh_servers(notify=False)
 
     def pick_best_server(self) -> bool:
         """Подбирает и включает лучший сервер."""
@@ -1506,6 +1658,438 @@ class TrayApp:
             return
         threading.Thread(target=self._droute_startup_check, daemon=True,
                          name="droute-startup").start()
+
+    # ---- игра (WARNO) через Droute -----------------------------------------
+    def _game_dirs(self) -> list[Path]:
+        """Каталоги боевого WARNO.exe; пусто — игра не найдена."""
+        try:
+            return actions.game_build_dirs(self.cfg)
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _game_backup(self) -> dict:
+        """Бэкап прежних значений реестра Droute, снятый при включении."""
+        try:
+            value = config.load_state().get("droute_game_backup")
+        except Exception:  # noqa: BLE001
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def _save_game_backup(self, backup: dict) -> None:
+        try:
+            state = config.load_state()
+            state["droute_game_backup"] = backup if isinstance(backup, dict) else {}
+            config.save_state(state)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _rebuild_xray_for_game(self) -> bool:
+        """Пересобирает Xray: флаг ``droute_game_enabled`` читает ``_start``."""
+        if not isinstance(getattr(self, "proxy", None), dict):
+            return False
+        if self.proxy.get("busy") or not self.proxy.get("running"):
+            return False
+        try:
+            result = xray.restart(self.cfg)
+        except Exception as exc:  # noqa: BLE001
+            activity.log(f"Xray не пересобрался для игры: {exc}", kind="warn")
+            self.refresh_activity()
+            return False
+        if not result.get("ok"):
+            activity.log(
+                "Xray не пересобрался для игры: "
+                + str(result.get("error") or "?"), kind="warn")
+            self.refresh_activity()
+            return False
+        try:
+            self.proxy = {**self.proxy, **xray.status()}
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    def _install_game_pair(self, dirs: list[Path], port: int) -> dict:
+        """Кладёт пару Droute в каждый каталог игры; при сбое убирает всё."""
+        source = droute.ensure_pair_source(port, self._droute_branch())
+        if not source.get("ok"):
+            return {"ok": False,
+                    "error": str(source.get("error") or "нет пары Droute")}
+        pair_dir = str(source.get("dir") or "") or None
+        failed: list[str] = []
+        for directory in dirs:
+            result = droute.install_into(directory, pair_dir)
+            if not result.get("ok"):
+                failed.append(f"{directory}: {result.get('error')}")
+        if failed:
+            # Половинчатая пара не даёт игре запуститься — убираем целиком.
+            for directory in dirs:
+                droute.uninstall_from(directory)
+            return {"ok": False, "error": "; ".join(failed)}
+        return {"ok": True, "version": str(source.get("version") or "")}
+
+    def set_game_enabled(self, value: bool) -> bool:
+        """Тумблер «игра через VPN»: пара Droute в игру + правило proxy."""
+        value = bool(value)
+        self._signature = None
+        port = self._droute_port()
+        if value and not self.proxy.get("running"):
+            # Без живого туннеля файлы в игру не кладём: игра пойдёт в мёртвый
+            # SOCKS и зависнет на коннектах.
+            text = "игра через VPN: сначала подключите VPN"
+            activity.log(text, kind="warn")
+            self.refresh_activity()
+            self.notify(text)
+            return False
+        dirs = self._game_dirs()
+        if value and not dirs:
+            text = ("игра через VPN: WARNO не найдена — задайте путь "
+                    "в настройках (game_exe)")
+            activity.log(text, kind="warn")
+            self.refresh_activity()
+            self.notify(text)
+            return False
+
+        def action() -> dict:
+            if value:
+                return self._enable_game(port, dirs)
+            return self._disable_game(dirs, port)
+
+        text = ("включаю игру через VPN…" if value
+                else "выключаю игру через VPN…")
+        return self._run_action_busy("droute_game", text, action)
+
+    def _enable_game(self, port: int, dirs: list[Path]) -> dict:
+        """Ставит пару в игру, пишет реестр Droute и пересобирает Xray."""
+        actions.stop_game()
+        installed = self._install_game_pair(dirs, port)
+        if not installed.get("ok"):
+            activity.log("игра через VPN: " + str(installed.get("error") or "?"),
+                         kind="warn")
+            self.refresh_activity()
+            return installed
+        settings = droute.write_settings("127.0.0.1", port)
+        if not settings.get("ok"):
+            for directory in dirs:
+                droute.uninstall_from(directory)
+            activity.log(
+                "игра через VPN: реестр не записан — "
+                + str(settings.get("error") or "?"), kind="warn")
+            self.refresh_activity()
+            return {"ok": False, "error": str(settings.get("error") or "")}
+        self._save_game_backup(settings.get("backup") or {})
+        self.cfg["droute_game_enabled"] = True
+        config.save_config(self.cfg)
+        rebuilt = self._rebuild_xray_for_game()
+        text = (f"игра через VPN: пара Droute в {len(dirs)} каталог(ах), "
+                f"порт {port}")
+        if not rebuilt:
+            text += " (Xray пересоберётся при следующем подключении)"
+        activity.log(text, kind="ok")
+        self.refresh_activity()
+        self._signature = None
+        return {"ok": True, "version": installed.get("version", "")}
+
+    def _disable_game(self, dirs: list[Path], port: int) -> dict:
+        """Убирает пару из игры и возвращает прежние настройки Droute."""
+        actions.stop_game()
+        for directory in dirs:
+            droute.uninstall_from(directory)
+        restored = droute.restore_settings(self._game_backup() or None)
+        self._save_game_backup({})
+        self.cfg["droute_game_enabled"] = False
+        config.save_config(self.cfg)
+        rebuilt = self._rebuild_xray_for_game()
+        text = "игра через VPN: выключено"
+        if not restored.get("ok"):
+            text += (" (реестр не восстановлен: "
+                     + str(restored.get("error") or "?") + ")")
+        elif not rebuilt:
+            text += " (Xray пересоберётся при следующем подключении)"
+        activity.log(text, kind="info" if restored.get("ok") else "warn")
+        self.refresh_activity()
+        self._signature = None
+        return {"ok": bool(restored.get("ok"))}
+
+    def update_game_files(self) -> bool:
+        """Ручное обновление пары Droute в каталогах игры."""
+        dirs = self._game_dirs()
+        if not dirs:
+            text = "игра через VPN: WARNO не найдена"
+            activity.log(text, kind="warn")
+            self.refresh_activity()
+            self.notify(text)
+            return False
+
+        def action() -> dict:
+            actions.stop_game()
+            result = self._install_game_pair(dirs, self._droute_port())
+            if result.get("ok"):
+                version = str(result.get("version") or "")
+                activity.log("игра через VPN: файлы обновлены"
+                             + (f" ({version})" if version else ""), kind="ok")
+            else:
+                activity.log(
+                    "игра через VPN: обновление не удалось — "
+                    + str(result.get("error") or "?"), kind="warn")
+            self.refresh_activity()
+            self._signature = None
+            return result
+
+        return self._run_action_busy("droute_game", "обновляю файлы игры…",
+                                     action)
+
+    def _game_startup_check(self) -> None:
+        """Тихая проверка при старте: пара на месте и порт тот, что нужен."""
+        dirs = self._game_dirs()
+        if not dirs:
+            return
+        port = self._droute_port()
+        missing = [directory for directory in dirs
+                   if not droute.installed_into(directory)]
+        try:
+            port_ok = droute.settings_port() == port
+        except Exception:  # noqa: BLE001
+            port_ok = False
+        if not missing and port_ok:
+            return
+        if missing:
+            cached = droute.cached_pair()
+            if cached is None:
+                if not self._game_warned:
+                    self._game_warned = True
+                    activity.log("игра через VPN: кэш Droute пропал — "
+                                 "включите режим заново", kind="warn")
+                    self.refresh_activity()
+                return
+            restored = 0
+            for directory in missing:
+                if droute.install_into(directory, cached).get("ok"):
+                    restored += 1
+            if restored:
+                activity.log(
+                    f"игра через VPN: файлы восстановлены в {restored} "
+                    "каталог(ах)", kind="info")
+                self.refresh_activity()
+                self._signature = None
+        if not port_ok:
+            result = droute.write_settings("127.0.0.1", port)
+            if result.get("ok"):
+                if not self._game_backup():
+                    self._save_game_backup(result.get("backup") or {})
+                activity.log(f"игра через VPN: порт Droute → {port}",
+                             kind="info")
+                self.refresh_activity()
+
+    def _maybe_game_startup(self) -> None:
+        if self._game_checked:
+            return
+        if self.busy.get("droute_game"):
+            # Ручное действие идёт — не трогаем файлы параллельно.
+            return
+        self._game_checked = True
+        if not (self.cfg or {}).get("droute_game_enabled"):
+            return
+        threading.Thread(target=self._game_startup_check, daemon=True,
+                         name="game-startup").start()
+
+    # ---- полный туннель (TUN) ----------------------------------------------
+    def _tun_snapshot(self) -> dict:
+        """Что было с zapret и системным прокси до включения TUN."""
+        try:
+            value = config.load_state().get("tun_snapshot")
+        except Exception:  # noqa: BLE001
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def _save_tun_snapshot(self, snapshot: dict) -> None:
+        try:
+            state = config.load_state()
+            state["tun_snapshot"] = snapshot if isinstance(snapshot, dict) else {}
+            config.save_state(state)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _restore_tun_snapshot(self, snapshot: dict) -> None:
+        """Возвращает системный прокси и zapret, какими они были до TUN."""
+        if not snapshot:
+            return
+        try:
+            port = int(snapshot.get("proxy_port")
+                       or self.cfg.get("xray_port") or xray.DEFAULT_PORT)
+        except (TypeError, ValueError):
+            port = xray.DEFAULT_PORT
+        if snapshot.get("proxy"):
+            try:
+                if not xray.system_proxy_enabled():
+                    xray.set_system_proxy(True, port)
+            except Exception as exc:  # noqa: BLE001
+                activity.log(f"TUN: системный прокси не восстановлен: {exc}",
+                             kind="warn")
+        if snapshot.get("zapret"):
+            try:
+                self.refresh()
+                if not (self.status.get("zapret") or {}).get("running"):
+                    if (self.status.get("zapret") or {}).get("as_service"):
+                        actions.control_service("start")
+                    else:
+                        actions.start_zapret(self.cfg)
+                    activity.log("TUN: zapret снова запущен", kind="info")
+            except Exception as exc:  # noqa: BLE001
+                activity.log(f"TUN: zapret не восстановлен: {exc}", kind="warn")
+
+    def set_tun_enabled(self, enabled: bool) -> bool:
+        """Тумблер «Полный туннель»: порядок старта/стопа и откат.
+
+        Включение: остановить zapret (WinDivert конфликтует с wintun) →
+        снять системный прокси → поднять Xray с правилом DNS из TUN →
+        запустить tun2socks. Любая неудача возвращает прокси и zapret.
+        Выключение: снять TUN, затем вернуть прокси/zapret из снимка.
+        """
+        enabled = bool(enabled)
+        if self.busy.get("tun"):
+            return False
+        active = bool(tun.status().get("running"))
+        if enabled == active:
+            # Состояние уже нужное: только запоминаем намерение.
+            if bool(self.cfg.get("tun_enabled")) != enabled:
+                self.cfg["tun_enabled"] = enabled
+                config.save_config(self.cfg)
+            return True
+        if enabled and not status.is_admin():
+            text = ("Полный туннель требует прав администратора. "
+                    "Перезапустите bypass-tray от имени администратора.")
+            activity.log(text, kind="warn")
+            self.refresh_activity()
+            self.notify(text)
+            return False
+        snapshot = {
+            "zapret": bool((self.status.get("zapret") or {}).get("running")),
+            "proxy": bool(xray.system_proxy_enabled()),
+            "proxy_port": int(self.proxy.get("port")
+                              or self.cfg.get("xray_port")
+                              or xray.DEFAULT_PORT),
+        }
+
+        def action() -> dict:
+            if enabled:
+                return self._enable_tun(snapshot)
+            return self._disable_tun()
+
+        text = ("включаю полный туннель…" if enabled
+                else "выключаю полный туннель…")
+        return self._run_action_busy("tun", text, action)
+
+    def _enable_tun(self, snapshot: dict) -> dict:
+        """Тело включения TUN — выполняется в фоновом потоке."""
+        try:
+            actions.stop_zapret(self.cfg)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"не остановить zapret: {exc}") from exc
+        try:
+            xray.set_system_proxy(False, int(snapshot.get("proxy_port")
+                                             or xray.DEFAULT_PORT))
+        except Exception as exc:  # noqa: BLE001
+            activity.log(f"TUN: системный прокси не снят: {exc}", kind="warn")
+        # Правило «порт 53 → dns» собирается по cfg, поэтому флаг ставим до
+        # запуска ядра; в файл он попадёт только после успеха.
+        self.cfg["tun_enabled"] = True
+        # Российский сервер в полном туннеле бессмысленен: РФ-ресурсы и так
+        # идут через VPN, а заблокированные — через РФ-шлюз. Берём самый
+        # быстрый зарубежный из кэша, без сетевых проб в UI-потоке.
+        try:
+            current = xray.saved_server()
+        except Exception:  # noqa: BLE001
+            current = None
+        if current and xray.is_russian_server(current):
+            foreign = xray.pick_foreign_server(self.cfg)
+            if foreign:
+                try:
+                    switched = xray.switch_to(foreign, self.cfg)
+                except Exception as exc:  # noqa: BLE001
+                    activity.log(f"TUN: зарубежный сервер не выбран: {exc}",
+                                 kind="warn")
+                else:
+                    if switched.get("ok"):
+                        activity.log(
+                            "TUN: российский сервер заменён на "
+                            + str(foreign.get("name") or foreign.get("host")),
+                            kind="info")
+                    else:
+                        activity.log(
+                            "TUN: зарубежный сервер не поднялся: "
+                            + str(switched.get("error") or "?"), kind="warn")
+            else:
+                activity.log("TUN: зарубежного сервера в кэше нет", kind="warn")
+        if xray.is_running():
+            result = xray.restart(self.cfg)
+        else:
+            result = xray.start(self.cfg)
+        if not result.get("ok"):
+            self.cfg["tun_enabled"] = False
+            self._restore_tun_snapshot(snapshot)
+            raise RuntimeError("Xray не запустился: "
+                               + str(result.get("error") or "?"))
+        try:
+            self.proxy = {**self.proxy, **xray.status()}
+        except Exception:  # noqa: BLE001
+            pass
+        started = tun.start(self.cfg)
+        if not started.get("ok"):
+            self.cfg["tun_enabled"] = False
+            self._restore_tun_snapshot(snapshot)
+            raise RuntimeError(str(started.get("error") or "TUN не включился"))
+        self._save_tun_snapshot(snapshot)
+        if not config.save_config(self.cfg):
+            activity.log("TUN включён, но флаг не сохранён в config.json",
+                         kind="warn")
+        activity.log("полный туннель включён: zapret и системный прокси "
+                     "сняты", kind="ok")
+        self.refresh_activity()
+        self._signature = None
+        # Сразу пересобираем отчёт: в режиме TUN zapret и tgws намеренно
+        # выключены, и старый вердикт в панели не должен пугать «требует
+        # внимания». Без этого панель показывала бы снимок до включения.
+        self._reset_health()
+        self.run_health()
+        return started
+
+    def _disable_tun(self) -> dict:
+        """Тело выключения: снять TUN и вернуть прежние прокси/zapret."""
+        result = tun.stop()
+        snapshot = self._tun_snapshot()
+        self._restore_tun_snapshot(snapshot)
+        self._save_tun_snapshot({})
+        self.cfg["tun_enabled"] = False
+        if not config.save_config(self.cfg):
+            activity.log("TUN выключен, но флаг не сохранён в config.json",
+                         kind="warn")
+        activity.log("полный туннель выключен", kind="info")
+        self.refresh_activity()
+        self._signature = None
+        # Перепроверяем сервисы под обычный режим: снимок из TUN больше не
+        # соответствует реальности (zapret/прокси снова включены).
+        self._reset_health()
+        self.run_health()
+        return result
+
+    def _maybe_tun_startup(self) -> None:
+        """Один раз после старта поднимает TUN, если он включён в конфиге."""
+        if self._tun_checked:
+            return
+        if self.busy.get("tun"):
+            return
+        self._tun_checked = True
+        if not (self.cfg or {}).get("tun_enabled"):
+            return
+        if tun.status().get("running"):
+            return
+        if not status.is_admin():
+            text = ("TUN включён в настройках, но приложение запущено без прав "
+                    "администратора — туннель не поднят")
+            activity.log(text, kind="warn")
+            self.refresh_activity()
+            self._notify_throttled("tun-admin", text, hours=6.0)
+            return
+        self.set_tun_enabled(True)
 
     def is_autostart(self) -> bool:
         try:
@@ -1900,6 +2484,13 @@ class TrayApp:
         иначе переключатель спорил бы с тем, что видно в строке сервиса.
         """
         enabled = bool(enabled)
+        if enabled and tun.status().get("running"):
+            text = ("zapret не включается, пока работает полный туннель (TUN): "
+                    "WinDivert конфликтует с wintun")
+            activity.log(text, kind="warn")
+            self.refresh_activity()
+            self.notify(text)
+            return False
         if enabled == bool((self.status.get("zapret") or {}).get("running")):
             return True
         return self.start_zapret() if enabled else self.stop_zapret()
@@ -2252,6 +2843,17 @@ class TrayApp:
             # с RuntimeError, поэтому берём снимок значений.
             title = next((str(text) for text in list(self.busy.values()) if text),
                          "проверяю…")
+        # Игровой полный туннель показываем отдельной иконкой: по ней сразу
+        # видно, что весь трафик идёт через VPN, а не обычный split.
+        if not busy and self.proxy.get("running"):
+            try:
+                tun_state = tun.status()
+            except Exception:  # noqa: BLE001
+                tun_state = {}
+            if tun_state.get("running"):
+                key, color = "tun", STATE_COLORS["tun"]
+                adapter = tun_state.get("adapter") or tun.ADAPTER_NAME
+                title = f"Общий TUN для игр · {adapter}"
         # szTip Windows — около 127 символов, префикс «bypass-tray · » тоже там.
         return key, color, title[:110]
 
@@ -2294,6 +2896,8 @@ class TrayApp:
             self._prev_verdict,
             bool(self.cfg.get("quiet_icon")),
             bool(self.cfg.get("youtube_via_vpn")),
+            bool(self.cfg.get("tun_enabled")),
+            bool(tun.status().get("running")),
         )
 
     # ---- обновления --------------------------------------------------------
@@ -2343,7 +2947,7 @@ class TrayApp:
         state = self.status or {}
         zapret = state.get("zapret") or {}
         zapret_text = "запущен" if zapret.get("running") else "выключен"
-        # Свежий релиз программы: отдельный пункт меню, без подмены exe.
+        # Свежий релиз программы: отдельный пункт меню и кнопка в панели.
         app_block = (self.updates_report or {}).get("app") or {}
         version = (str(app_block.get("latest") or "")
                    if app_block.get("outdated") else "")
@@ -2352,6 +2956,14 @@ class TrayApp:
             zapret_text = f"{zapret_text} · {strategy}"
         tgws = state.get("tgwsproxy") or {}
         tgws_text = f"слушает :{tgws.get('port', 1443)}" if tgws.get("listening") else "не слушает"
+        tun_state = tun.status()
+        tun_running = bool(tun_state.get("running"))
+        if tun_running:
+            tun_text = f"включён · {tun_state.get('adapter') or tun.ADAPTER_NAME}"
+        elif self.cfg.get("tun_enabled"):
+            tun_text = "включён в настройках, не работает"
+        else:
+            tun_text = "выключен"
         bats = zapret.get("bats") or []
         service_mode = bool(zapret.get("as_service"))
 
@@ -2413,9 +3025,18 @@ class TrayApp:
             pystray.MenuItem(f"zapret: {zapret_text}", None, enabled=False),
             pystray.MenuItem(f"tg-ws-proxy: {tgws_text}", None, enabled=False),
             pystray.MenuItem(f"Прокси Xray: {proxy_text}", None, enabled=False),
+            pystray.MenuItem(f"Общий TUN для игр: {tun_text}", None,
+                             enabled=False),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Открыть панель", lambda icon, item: self.panel.open(), default=True),
             pystray.MenuItem("Настройки…", lambda icon, item: self.panel.show_settings()),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Общий TUN для игр: "
+                + ("выключить" if tun_running else "включить"),
+                lambda icon, item: self.set_tun_enabled(not tun_running),
+                enabled=not self.busy.get("tun"),
+            ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("zapret", pystray.Menu(*zapret_items)),
             pystray.MenuItem("Стратегия zapret", pystray.Menu(*strategy_items)),
@@ -2446,12 +3067,17 @@ class TrayApp:
             pystray.MenuItem("tg-ws-proxy: запустить", lambda icon, item: self.start_tgws()),
             pystray.MenuItem("tg-ws-proxy: остановить", lambda icon, item: self.stop_tgws()),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Обновить список серверов",
+                             lambda icon, item: self.refresh_servers()),
             pystray.MenuItem("Проверить обновления",
                              lambda icon, item: self.check_all(notify=True)),
             *([pystray.MenuItem("Обновить всё",
                                 lambda icon, item: self.update_everything())]
               if (self.updates_report.get("outdated")
                   or self.updates_report.get("missing")) else []),
+            *([pystray.MenuItem("Обновить программу",
+                                lambda icon, item: self.update_app())]
+              if version else []),
             *([pystray.MenuItem(
                     f"Открыть страницу релиза {version}",
                     lambda icon, item: self.open_release())]
@@ -2668,11 +3294,14 @@ class TrayApp:
             try:
                 self.refresh()
                 self._maybe_droute_startup()
+                self._maybe_game_startup()
+                self._maybe_tun_startup()
                 self.check_proxy_health()
                 self._maybe_apply_telegram()
                 # Во время обновления/лечения не трогаем режим потока и не
                 # лечим повторно: иначе можно оборвать чужой перезапуск Xray.
                 if not self.busy and not self.updates_running:
+                    self._maybe_refresh_servers()
                     self.check_stream_fallback()
                     self._maybe_zapret_off_routes()
                     self._maybe_guard()

@@ -5,11 +5,15 @@ from __future__ import annotations
 import concurrent.futures
 import ctypes
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 from . import actions, activity, blocked, components, config, droute, status, xray
@@ -23,6 +27,31 @@ REPOS = {
 #: Репозиторий самой программы: релизы ``v*`` собирает GitHub Actions.
 APP_REPO = "Blazeeers/bypass-tray"
 APP_RELEASES_URL = f"https://github.com/{APP_REPO}/releases/latest"
+
+#: Корень рабочего дерева (F:\Plugins\bypass-tray): сюда накладывается архив.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+#: Где живут временные файлы обновления. Никогда не %APPDATA%: настройки и
+#: серверы пользователя обновление не трогает.
+#: Домены, откуда разрешено качать обновление (https обязателен).
+ALLOWED_UPDATE_HOSTS = {
+    "github.com", "codeload.github.com", "api.github.com",
+    "objects.githubusercontent.com",
+}
+#: Предел и на скачанный архив, и на распакованный объём (защита от бомбы).
+MAX_UPDATE_BYTES = 60 * 1024 * 1024
+
+#: Каталоги/файлы, которые обновление не трогает никогда.
+PRESERVE = {
+    ".git", ".venv", "bin", "data", "dist", "dist_old", "build", "build_new",
+    ".github",
+}
+#: Что из архива вообще разрешено накладывать на рабочее дерево.
+ALLOWED_TOP = {
+    "src", "run.bat", "install.bat", "setup.bat", "build.bat",
+    "pyproject.toml", "third_party.md", "agents.md", "docs", "packaging",
+    "license", "license.txt",
+}
 
 #: Человеческие названия для уведомлений и журнала.
 LABELS = {
@@ -659,6 +688,302 @@ def update_all(cfg: dict, state: dict, progress=None) -> dict:
     done = list(result["installed"]) + list(result["updated"])
     activity.log("обновил компоненты: " + (", ".join(done) if done else "нет изменений"))
     result["ok"] = not result["errors"]
+    return result
+
+
+# ---- обновление самой программы -------------------------------------------
+
+def update_dir() -> Path:
+    """Каталог временных файлов обновления под ``%LOCALAPPDATA%``."""
+    base = os.environ.get("LOCALAPPDATA")
+    root = Path(base) if base else Path.home() / "AppData" / "Local"
+    directory = root / "bypass-tray" / "update"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def app_latest_tag() -> tuple[str, str]:
+    """Последний тег программы и ошибка сети — обёртка над ``_latest_tag``."""
+    return _latest_tag(APP_REPO)
+
+
+def _safe_url(url: str) -> str:
+    """Проверяет схему и домен; возвращает URL или бросает ``ValueError``."""
+    parts = urllib.parse.urlsplit(str(url or ""))
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host:
+        raise ValueError("разрешены только https-ссылки GitHub")
+    if host not in ALLOWED_UPDATE_HOSTS and not host.endswith(
+            ".githubusercontent.com"):
+        raise ValueError(f"домен не разрешён: {host}")
+    return str(url)
+
+
+def _fetch_json(url: str) -> dict:
+    request = urllib.request.Request(
+        _safe_url(url),
+        headers={"Accept": "application/vnd.github+json",
+                 "User-Agent": "bypass-tray"},
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read())
+
+
+def _download_file(url: str, path: Path) -> int:
+    """Скачивает URL в файл с проверкой домена и предельного размера."""
+    request = urllib.request.Request(
+        _safe_url(url), headers={"User-Agent": "bypass-tray"})
+    total = 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        _safe_url(response.geturl())
+        with path.open("wb") as handle:
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPDATE_BYTES:
+                    raise ValueError("архив больше 60 МБ")
+                handle.write(chunk)
+    return total
+
+
+def download_source(tag: str, dest_dir: Path | None = None) -> Path:
+    """Скачивает zip релиза: asset, иначе source-архив по тегу.
+
+    ``urllib`` берёт системный прокси (в том числе наш 127.0.0.1:10818),
+    поэтому GitHub открывается и там, где прямой доступ перекрыт.
+    """
+    tag = str(tag or "").strip()
+    if not re.fullmatch(r"[\w.\-]+", tag):
+        raise ValueError("некорректный тег релиза")
+    dest = Path(dest_dir) if dest_dir is not None else update_dir()
+    dest.mkdir(parents=True, exist_ok=True)
+    target = dest / "download.zip"
+    asset_url = ""
+    try:
+        data = _fetch_json(
+            f"https://api.github.com/repos/{APP_REPO}/releases/latest")
+        if str(data.get("tag_name") or "") == tag:
+            for asset in data.get("assets") or []:
+                name = str((asset or {}).get("name") or "").lower()
+                url = str((asset or {}).get("browser_download_url") or "")
+                if name.endswith(".zip") and url:
+                    asset_url = url
+                    break
+    except Exception:  # noqa: BLE001
+        # Нет ответа про assets — source-архив по тегу тоже подходит.
+        asset_url = ""
+    url = asset_url or (
+        f"https://codeload.github.com/{APP_REPO}/zip/refs/tags/{tag}")
+    _download_file(url, target)
+    return target
+
+
+def _member_parts(name: str) -> tuple[str, ...] | None:
+    """Безопасные части пути из zip; ``None`` — путь опасен или пуст."""
+    text = str(name or "").replace("\\", "/")
+    if not text or text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+        return None
+    parts = tuple(part for part in text.split("/") if part)
+    if not parts or any(part == ".." for part in parts):
+        return None
+    return parts
+
+
+def extract_zip(zip_path: Path, dest_dir: Path) -> Path:
+    """Распаковывает архив и возвращает его единственный корневой каталог.
+
+    Защита: абсолютные пути и ``..`` отклоняются, суммарный распакованный
+    размер ограничен ``MAX_UPDATE_BYTES`` (zip-бомба), архив обязан содержать
+    ровно один корневой каталог и не иметь файлов в корне.
+    """
+    dest = Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path) as archive:
+        entries = archive.infolist()
+        total = sum(int(info.file_size) for info in entries)
+        if total > MAX_UPDATE_BYTES:
+            raise ValueError("распакованный архив больше 60 МБ")
+        roots: set[str] = set()
+        plan: list[tuple[zipfile.ZipInfo, tuple[str, ...]]] = []
+        for info in entries:
+            parts = _member_parts(info.filename)
+            if parts is None:
+                raise ValueError(f"небезопасный путь в архиве: {info.filename}")
+            if len(parts) == 1:
+                raise ValueError("в архиве нет корневого каталога")
+            roots.add(parts[0])
+            plan.append((info, parts))
+        if len(roots) != 1:
+            raise ValueError("в архиве должен быть один корневой каталог")
+        for info, parts in plan:
+            if info.is_dir():
+                continue
+            target = dest.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(info) as source, target.open("wb") as handle:
+                shutil.copyfileobj(source, handle)
+    return dest / roots.pop()
+
+
+def _allowed_entry(rel: Path) -> bool:
+    """Можно ли накладывать этот файл из архива."""
+    first = rel.parts[0].lower() if rel.parts else ""
+    if first in ALLOWED_TOP:
+        return True
+    if first.startswith("readme") or first.startswith("changelog"):
+        return True
+    return first.startswith("requirements") and first.endswith(".txt")
+
+
+def _preserved(rel: Path) -> bool:
+    """Файл/каталог, который обновление не трогает (локальное состояние)."""
+    parts = [part.lower() for part in rel.parts]
+    if parts and parts[0] in PRESERVE:
+        return True
+    if "__pycache__" in parts:
+        return True
+    name = rel.name.lower()
+    return name.endswith(".log") or ".bak" in name
+
+
+def _backup(project: Path, backup_dir: Path) -> None:
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    if (project / "src").is_dir():
+        shutil.copytree(project / "src", backup_dir / "src",
+                        dirs_exist_ok=True)
+    for name in ("run.bat", "pyproject.toml"):
+        source = project / name
+        if source.is_file():
+            shutil.copy2(source, backup_dir / name)
+
+
+def _rollback(project: Path, backup_dir: Path) -> None:
+    if (backup_dir / "src").is_dir():
+        shutil.rmtree(project / "src", ignore_errors=True)
+        shutil.copytree(backup_dir / "src", project / "src",
+                        dirs_exist_ok=True)
+    for name in ("run.bat", "pyproject.toml"):
+        source = backup_dir / name
+        if source.is_file():
+            shutil.copy2(source, project / name)
+
+
+def _compile_src(project: Path) -> tuple[bool, str]:
+    """Прогоняет ``compileall`` по новому src: синтаксис обязан быть целым."""
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "compileall", "-q", str(project / "src")],
+            capture_output=True, text=True, timeout=180)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {exc}"
+    if done.returncode == 0:
+        return True, ""
+    text = (done.stderr or done.stdout or "").strip()
+    return False, text[-400:] or f"compileall: код {done.returncode}"
+
+
+def apply_from_dir(source_dir: Path, project: Path | None = None,
+                   progress=None) -> dict:
+    """Накладывает распакованный архив на рабочее дерево с бэкапом.
+
+    PRESERVE-каталоги и временные файлы не копируются, чужие локальные файлы
+    не удаляются (overlay). Перед копированием ``src``/``run.bat``/
+    ``pyproject.toml`` уходят в бэкап. Ошибка компиляции откатывает бэкап.
+    """
+    source = Path(source_dir)
+    root = Path(project) if project is not None else PROJECT_ROOT
+    say = progress or (lambda *args: None)
+
+    def fail(message: str, backup: Path | None = None) -> dict:
+        return {"ok": False, "error": message,
+                "backup": str(backup) if backup else ""}
+
+    if not (source / "src" / "bypass_tray" / "__init__.py").is_file():
+        return fail("в архиве нет src/bypass_tray/__init__.py")
+    backup = update_dir() / f"backup-{int(time.time())}"
+    try:
+        say("backup", "сохраняю текущую версию…", 5)
+        _backup(root, backup)
+        say("apply", "накладываю файлы…", 15)
+        copied = 0
+        for path in source.rglob("*"):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(source)
+            if not _allowed_entry(rel) or _preserved(rel):
+                continue
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+            copied += 1
+        if not (root / "src" / "bypass_tray" / "__init__.py").is_file():
+            _rollback(root, backup)
+            return fail("после копирования нет src/bypass_tray/__init__.py",
+                        backup)
+        say("check", "проверяю синтаксис…", 40)
+        good, error = _compile_src(root)
+        if not good:
+            _rollback(root, backup)
+            return fail(f"compileall: {error}", backup)
+        say("done", "готово", 100)
+        return {"ok": True, "files": copied, "backup": str(backup),
+                "error": ""}
+    except Exception as exc:  # noqa: BLE001
+        _rollback(root, backup)
+        return fail(f"{type(exc).__name__}: {exc}", backup)
+
+
+def write_restart_helper(pid: int | None = None,
+                         project: Path | None = None) -> Path:
+    """Пишет ``restart.ps1``: дождаться выхода трея и снова запустить run.bat.
+
+    Параметр называется ``-ProcessId``: ``$Pid`` в PowerShell — автоматическая
+    переменная только для чтения, и ``param([int]$Pid)`` падает при запуске.
+    """
+    root = Path(project) if project is not None else PROJECT_ROOT
+
+    def quote(value: Path | str) -> str:
+        return "'" + str(value).replace("'", "''") + "'"
+
+    path = update_dir() / "restart.ps1"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    script = (
+        "param([int]$ProcessId)\n"
+        "$ErrorActionPreference = 'SilentlyContinue'\n"
+        f"Wait-Process -Id $ProcessId -Timeout 30\n"
+        "Start-Sleep -Seconds 2\n"
+        f"Start-Process -FilePath {quote(root / 'run.bat')} "
+        f"-WorkingDirectory {quote(root)}\n"
+    )
+    path.write_text(script, encoding="utf-8")
+    return path
+
+
+def apply_app_update(progress=None) -> dict:
+    """Скачивает и применяет свежий релиз программы (без перезапуска)."""
+    say = progress or (lambda *args: None)
+    tag, error = app_latest_tag()
+    if not tag:
+        return {"ok": False, "error": error or "нет связи с GitHub"}
+    if not _is_outdated(widget_version(), tag):
+        return {"ok": False, "error": "уже актуально", "latest": tag}
+    say("download", "скачиваю новую версию…", 5)
+    try:
+        archive = download_source(tag)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"скачивание: {exc}", "latest": tag}
+    say("extract", "распаковываю…", 30)
+    work = update_dir() / "extract"
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        unpacked = extract_zip(archive, work)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"распаковка: {exc}", "latest": tag}
+    result = apply_from_dir(unpacked, progress=progress)
+    result["latest"] = tag
     return result
 
 

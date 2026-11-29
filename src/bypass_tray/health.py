@@ -689,6 +689,24 @@ def _check_telegram(proxy_port: int | None, timeout: float) -> dict:
                  result["ms"])
 
 
+def _tun_active(cfg: dict | None) -> bool:
+    """Активен ли режим TUN: по флагу в конфиге или по живому tun2socks.
+
+    Флаг ``tun_enabled`` ставится до старта ядра и снимается только при
+    выключении, поэтому в момент проверки движок может быть ещё не поднят
+    (или уже лёг). Схема маршрутов от этого не меняется: zapret и tg-ws-proxy
+    в полном туннеле не нужны, и «warn» здесь был бы ложной тревогой.
+    """
+    if bool((cfg or {}).get("tun_enabled")):
+        return True
+    from . import tun
+
+    try:
+        return bool(tun.status().get("running"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _check_zapret(status_state: dict, cfg: dict | None = None,
                   proxy: dict | None = None, user_off: bool = False) -> dict:
     """Состояние zapret. Без работающего zapret при VPN-резерве — warn.
@@ -702,6 +720,10 @@ def _check_zapret(status_state: dict, cfg: dict | None = None,
     if zapret.get("running"):
         detail = str(zapret.get("strategy") or "стратегия не определена")
         return _item("zapret", "zapret", "ok", detail, 0)
+    if _tun_active(cfg):
+        # TUN заменил zapret намеренно: маршрутами занимается туннель.
+        return _item("zapret", "zapret", "off",
+                     "выключен: работает TUN", 0)
     if user_off:
         return _item("zapret", "zapret", "off", "выключен вручную", 0)
     cfg = cfg or {}
@@ -720,6 +742,10 @@ def _check_zapret(status_state: dict, cfg: dict | None = None,
 
 
 def _check_tgws(status_state: dict, cfg: dict) -> dict:
+    if _tun_active(cfg):
+        # В полном туннеле Telegram идёт через TUN; отдельный MTProto не нужен.
+        return _item("tgwsproxy", "tg-ws-proxy", "off",
+                     "не нужен: режим TUN", 0)
     info = (status_state or {}).get("tgwsproxy") or {}
     try:
         port = int(info.get("port") or cfg.get("tgws_port") or 1443)
@@ -738,13 +764,45 @@ def _check_tgws(status_state: dict, cfg: dict) -> dict:
     return _item("tgwsproxy", "tg-ws-proxy", "bad", f"порт {port} закрыт", 0)
 
 
+def _check_tun(cfg: dict) -> dict:
+    """Полный туннель: включён в конфиге — адаптер и маршрут должны быть.
+
+    Проверка ничего не поднимает: мёртвый tun2socks лечит надзиратель
+    (``guard._heal_tun``), а здесь только честный статус.
+    """
+    from . import tun
+
+    if not (cfg or {}).get("tun_enabled"):
+        return _item("tun", "Полный туннель", "off", "выключен", 0)
+    try:
+        state = tun.status()
+    except Exception:  # noqa: BLE001
+        state = {}
+    if not state.get("running"):
+        return _item("tun", "Полный туннель", "bad",
+                     "tun2socks не запущен", 0)
+    try:
+        if not tun.adapter_present():
+            return _item("tun", "Полный туннель", "bad",
+                         "адаптер bypass-tray не найден", 0)
+        if not tun.has_default_route():
+            return _item("tun", "Полный туннель", "bad",
+                         "нет маршрута 0.0.0.0/0 через адаптер", 0)
+    except Exception:  # noqa: BLE001
+        return _item("tun", "Полный туннель", "warn",
+                     "не удалось проверить адаптер", 0)
+    return _item("tun", "Полный туннель", "ok",
+                 "адаптер и маршрут на месте", 0)
+
+
 def _check_vpn(proxy: dict, timeout: float = 10.0,
                deadline: float | None = None) -> dict:
     """VPN проверяется настоящим запросом через туннель, а не портом.
 
-    Открытый порт ничего не говорит: сервер может быть мёртв. ``verify`` идёт
-    на заблокированный сайт (Telegram стабильнее Instagram), то есть
-    обязательно через сервер. ``timeout`` — предел одной попытки, ``deadline``
+    Открытый порт ничего не говорит: сервер может быть мёртв. ``verify``
+    качает через прокси 256 КБ с быстрого эндпоинта Cloudflare и требует
+    не меньше 128 КБ: так ловится и мёртвый REALITY, и обрыв на первых 16 КБ.
+    ``timeout`` — предел одной попытки, ``deadline``
     (``time.monotonic``) — общий на весь ``collect``: если бюджет кончился,
     честнее сказать «не успели», чем объявить живой сервер мёртвым и зря
     переключить его.
@@ -761,7 +819,7 @@ def _check_vpn(proxy: dict, timeout: float = 10.0,
             from . import xray as xray_module
 
             result = xray_module.verify(
-                target="api.telegram.org",
+                target=xray_module.TUNNEL_VERIFY_TARGET,
                 timeout=max(0.5, min(float(timeout), left)),
             )
         except Exception:  # noqa: BLE001
@@ -920,6 +978,8 @@ def _check_builtin(record: dict, cfg: dict, proxy: dict, proxy_port: int | None,
         item = _check_tgws(status_state, cfg)
     elif probe == "vpn":
         item = _check_vpn(proxy, timeout, deadline)
+    elif probe == "tun":
+        item = _check_tun(cfg)
     else:
         return _custom_item(record, "off", "проба не найдена", 0)
     # ``id`` из конфига стабилен (по нему живёт история), заголовок пользователь

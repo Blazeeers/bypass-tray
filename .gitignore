@@ -9,6 +9,7 @@ dist/
 dist_*/
 .idea/
 .vscode/
+*.log
 Thumbs.db
 Desktop.ini
 # Ядро Xray теперь лежит в профиле пользователя (%LOCALAPPDATA%\bypass-tray\bin),

@@ -207,6 +207,14 @@ class DrouteManagerTests(unittest.TestCase):
         (newest / "droute.dll").unlink()
         self.assertFalse(droute.installed(base))
 
+    def test_latest_accepts_dotted_versions(self) -> None:
+        # Реальные каталоги Discord: app-1.0.9270, а не app-9270.
+        base = self.make_base()
+        self.make_app(base, "1.0.9188")
+        newest = self.make_app(base, "1.0.9270")
+        self.assertEqual(droute.latest_app_dir(base), newest)
+        self.assertTrue(droute.installed(base))
+
     def test_install_command_and_callbacks(self) -> None:
         base = self.make_base()
         self.make_app(base, 1, with_dlls=False)

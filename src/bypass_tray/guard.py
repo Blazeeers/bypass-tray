@@ -22,13 +22,16 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import actions, activity, config, networks, routes, status
+from . import actions, activity, config, networks, routes, status, tun
 
 ZAPRET_WARN = "zapret остановлен — запустите вручную"
 #: Одно и то же предупреждение — не чаще раза в час.
 _REPEAT_SECONDS = 3600
 #: Сколько ждать открытия порта после запуска tg-ws-proxy.
 _TGWS_PORT_WAIT = 3.0
+#: Автоперезапуск TUN: пауза между попытками, чтобы не уйти в цикл.
+_TUN_RESTART_AT = 0.0
+_TUN_RESTART_COOLDOWN = 15.0
 #: Эскалация: до пяти разных серверов. После каждого провала пауза растёт
 #: 15 → 30 → 60 минут: живой сервер может не ответить один раз, а гонять
 #: серверы по кругу нельзя — это рвёт уже установленные соединения.
@@ -134,9 +137,55 @@ def _heal_zapret(status_state: dict, user_off: bool = False) -> list[dict]:
         # Пользователь выключил zapret тумблером: это намеренное состояние,
         # а не сбой. Иначе предупреждение спорило бы с его выбором.
         return []
+    try:
+        if tun.status().get("running"):
+            # Полный туннель заменяет zapret: это не поломка обхода.
+            return []
+    except Exception:  # noqa: BLE001
+        pass
     # UAC из фона не поднимаем: winws стартует только от администратора.
     _log_throttled(ZAPRET_WARN)
     return [_action("warn", ZAPRET_WARN)]
+
+
+def _heal_tun(cfg: dict) -> list[dict]:
+    """TUN включён, а tun2socks умер: чистим маршруты и поднимаем заново.
+
+    tun2socks теряет соединение при смене сети или выходе из сна, поэтому
+    вместо простого снятия маршрутов пробуем перезапустить туннель. Слишком
+    частые попытки тормозим паузой, чтобы не крутить перезапуск в цикле.
+    """
+    global _TUN_RESTART_AT
+    if not (cfg or {}).get("tun_enabled"):
+        return []
+    try:
+        state = tun.status()
+    except Exception:  # noqa: BLE001
+        return []
+    if state.get("running") or not state.get("enabled"):
+        return []
+    now = time.time()
+    if now - _TUN_RESTART_AT < _TUN_RESTART_COOLDOWN:
+        return []
+    _TUN_RESTART_AT = now
+    try:
+        tun.stop()
+    except Exception as exc:  # noqa: BLE001
+        text = f"TUN: не удалось снять маршруты: {exc}"
+        _log_throttled(text)
+        return [_action("warn", text)]
+    try:
+        started = tun.start(cfg)
+    except Exception as exc:  # noqa: BLE001
+        started = {"ok": False, "error": str(exc)}
+    if started.get("ok"):
+        text = "TUN: tun2socks упал — туннель поднят заново"
+        _log_throttled(text)
+        return [_action("ok", text)]
+    text = ("TUN: tun2socks упал, перезапуск не удался: "
+            + str(started.get("error") or "?"))
+    _log_throttled(text)
+    return [_action("warn", text)]
 
 
 def _vpn_backoff() -> float:
@@ -365,6 +414,8 @@ def heal(cfg: dict, status_state: dict, proxy: dict,
     done: list[dict] = []
     for step in (
         lambda: _heal_tgws(cfg or {}, status_state),
+        # TUN чистится раньше проверок VPN: мёртвый tun2socks ломает сеть.
+        lambda: _heal_tun(cfg or {}),
         # VPN — по уже собранному отчёту: сервер мёртв, значит нужен другой.
         lambda: _heal_vpn(cfg or {}, proxy, health),
         lambda: _heal_zapret(status_state, zapret_off),

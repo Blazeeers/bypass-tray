@@ -134,7 +134,7 @@ HEALTH_VIA = ("auto", "proxy", "direct")
 HEALTH_LEVELS = ("critical", "minor")
 #: Встроенные пробы, которые допустимы в поле ``probe``.
 HEALTH_BUILTIN_PROBES = ("zapret", "youtube", "discord", "deepseek",
-                         "telegram", "tgwsproxy", "vpn")
+                         "telegram", "tgwsproxy", "vpn", "tun")
 #: Встроенные проверки, отказ которых считается критичным.
 HEALTH_CRITICAL_BUILTINS = ("zapret", "youtube", "discord", "deepseek", "vpn")
 #: Предел своих проверок: больше — уже не дашборд, а мониторинг.
@@ -435,6 +435,22 @@ DEFAULTS: dict = {
     "droute_branch": "stable",
     # Локальный SOCKS5-inbound для Droute (Discord, TCP+UDP).
     "droute_socks_port": 10819,
+    # Игровой режим WARNO: пара Droute ставится в каталоги игры, и весь
+    # inbound droute идёт в туннель (TCP+UDP) даже при включённом zapret.
+    "droute_game_enabled": False,
+    # Путь к игре: файл WARNO.exe или каталог. Пусто — поиск по библиотекам
+    # Steam (steamapps\common\WARNO\Data\PC\*\WARNO.exe).
+    "game_exe": "",
+    # --- полный туннель (TUN) ---
+    # Весь трафик через адаптер tun2socks → SOCKS5 Xray. Требует прав
+    # администратора и выключает zapret: WinDivert и wintun конфликтуют.
+    "tun_enabled": False,
+    # Движок: имя компонента («tun2socks» — bin\tun2socks.exe) или путь.
+    "tun_engine": "tun2socks",
+    # DNS TUN-адаптера: ставится через netsh, иначе запросы утекают мимо.
+    "tun_dns": "1.1.1.1",
+    # Подсети, которым нельзя идти в TUN (в дополнение к адресу сервера).
+    "tun_bypass_subnets": [],
     # Сколько часов журнала показывать в панели.
     "activity_hours": 3,
     # Встроенный список заблокированных доменов Re:filter (data/geosite-refilter.dat).
@@ -485,6 +501,48 @@ def normalise_telegram_mode(value) -> str:
     """Маршрут Telegram; без ключа и при мусоре — ``xray``."""
     mode = str(value).strip().lower() if isinstance(value, str) else ""
     return mode if mode in TELEGRAM_MODES else "xray"
+
+
+def normalise_tun_enabled(value) -> bool:
+    """Включён ли TUN. Мусор (строки, None) — выключен, а не True."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return False
+
+
+def normalise_tun_engine(value) -> str:
+    """Движок TUN: имя компонента или путь; пусто — «tun2socks»."""
+    text = value.strip() if isinstance(value, str) else ""
+    return text[:300] or "tun2socks"
+
+
+def normalise_tun_dns(value) -> str:
+    """DNS TUN-адаптера; пусто и мусор — 1.1.1.1."""
+    text = value.strip() if isinstance(value, str) else ""
+    return text[:64] or "1.1.1.1"
+
+
+def normalise_tun_bypass(value) -> list[str]:
+    """Подсети-исключения: список непустых строк без повторов.
+
+    Одна строка тоже принимается: в ручном config.json её пишут как есть.
+    """
+    if isinstance(value, str):
+        items = [value]
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        return []
+    result: list[str] = []
+    for raw in items:
+        if not isinstance(raw, str):
+            continue
+        text = raw.strip()[:64]
+        if text and text not in result:
+            result.append(text)
+    return result
 
 
 def _home(*parts: str) -> Path:
@@ -691,6 +749,13 @@ def load_config() -> dict:
     # Как и routing_mode: отсутствие ключа — "xray" без перезаписи файла,
     # неизвестное значение сводится к "xray" и сохраняется нормализованным.
     cfg["telegram_mode"] = normalise_telegram_mode(cfg.get("telegram_mode"))
+    # TUN: типы приводятся здесь, чтобы ручной config.json с мусором не
+    # включал туннель и не ломал аргументы netsh.
+    cfg["tun_enabled"] = normalise_tun_enabled(cfg.get("tun_enabled"))
+    cfg["tun_engine"] = normalise_tun_engine(cfg.get("tun_engine"))
+    cfg["tun_dns"] = normalise_tun_dns(cfg.get("tun_dns"))
+    cfg["tun_bypass_subnets"] = normalise_tun_bypass(
+        cfg.get("tun_bypass_subnets"))
     # Старый конфиг без ключа: если tg-ws-proxy уже работает сам по себе,
     # сохраняем привычный маршрут — иначе первое обновление погасило бы 1443.
     # Тесты подменяют каталог данных и миграцию не запускают: опрос процессов

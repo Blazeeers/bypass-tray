@@ -32,6 +32,9 @@ STATE_GLYPHS = {
     "tgws": "letter:T",
     "proxy": "letter:X",
     "idle": "clock",
+    # Игровой полный туннель (TUN): своя иконка, чтобы режим не путать
+    # с обычным VPN-состоянием.
+    "tun": "letter:G",
 }
 
 _FONT_CANDIDATES = ("segoeuib.ttf", "segoeui.ttf", "arialbd.ttf", "arial.ttf")

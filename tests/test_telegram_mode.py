@@ -334,9 +334,12 @@ class TrayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "TgWsProxy_windows.exe"
             exe.write_bytes(b"MZ")
-            item = health._check_tgws(
-                {"tgwsproxy": {"listening": False}},
-                {"tgws_exe": str(exe), "telegram_mode": "xray"})
+            # Живой TUN на машине не должен подменять ожидаемый off на «режим TUN».
+            with mock.patch("bypass_tray.tun.status",
+                            return_value={"running": False}):
+                item = health._check_tgws(
+                    {"tgwsproxy": {"listening": False}},
+                    {"tgws_exe": str(exe), "telegram_mode": "xray"})
         self.assertEqual(item["state"], "off")
         self.assertIn("Xray", item["detail"])
 
@@ -344,9 +347,11 @@ class TrayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "TgWsProxy_windows.exe"
             exe.write_bytes(b"MZ")
-            item = health._check_tgws(
-                {"tgwsproxy": {"listening": False}},
-                {"tgws_exe": str(exe), "telegram_mode": "tgws"})
+            with mock.patch("bypass_tray.tun.status",
+                            return_value={"running": False}):
+                item = health._check_tgws(
+                    {"tgwsproxy": {"listening": False}},
+                    {"tgws_exe": str(exe), "telegram_mode": "tgws"})
         self.assertEqual(item["state"], "bad")
 
 

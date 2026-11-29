@@ -338,6 +338,212 @@ def restart_discord(via_proxy: bool, port: int) -> dict:
     return {"ok": True, "action": "restarted", "via_proxy": bool(via_proxy)}
 
 
+# ---- Steam и игра (WARNO) --------------------------------------------------
+
+
+def _registry_string(key_path: str, value: str) -> str:
+    """Строковое значение HKCU; ищем и в 32-битном представлении реестра."""
+    if not sys.platform.startswith("win"):
+        return ""
+    try:
+        import winreg
+    except ImportError:
+        return ""
+    views = [0]
+    view32 = getattr(winreg, "KEY_WOW64_32KEY", 0)
+    if view32:
+        views.append(view32)
+    for view in views:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0,
+                                winreg.KEY_READ | view) as key:
+                data, _kind = winreg.QueryValueEx(key, value)
+        except OSError:
+            continue
+        text = str(data or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def steam_path() -> Path | None:
+    """Корень Steam из ``HKCU\\Software\\Valve\\Steam\\SteamPath``."""
+    text = _registry_string(r"Software\Valve\Steam", "SteamPath")
+    if not text:
+        return None
+    path = Path(text)
+    return path if path.is_dir() else None
+
+
+def _vdf_paths(text: str) -> list[Path]:
+    """Каталоги библиотек из ``libraryfolders.vdf`` (строки ``"path"``)."""
+    paths: list[Path] = []
+    for raw in re.findall(r'"path"\s+"([^"]+)"', text or ""):
+        paths.append(Path(raw.replace("\\\\", "\\")))
+    return paths
+
+
+def steam_libraries() -> list[Path]:
+    """Каталоги ``steamapps\\common`` всех библиотек Steam.
+
+    Корень Steam — из реестра, дополнительные библиотеки — из
+    ``libraryfolders.vdf``. Нет Steam или файл битый — пустой список, без
+    исключений: поиск игры не должен ронять панель.
+    """
+    root = steam_path()
+    if root is None:
+        return []
+    roots = [root]
+    vdf = root / "steamapps" / "libraryfolders.vdf"
+    try:
+        text = vdf.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    if text:
+        roots += _vdf_paths(text)
+    found: list[Path] = []
+    seen: set[str] = set()
+    for item in roots:
+        common = Path(item) / "steamapps" / "common"
+        key = str(common).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if common.is_dir():
+                found.append(common)
+        except OSError:
+            continue
+    return found
+
+
+def _safe_glob(directory: Path, pattern: str) -> list[Path]:
+    try:
+        return sorted(Path(directory).glob(pattern))
+    except OSError:
+        return []
+
+
+def game_build_dirs(cfg: dict | None = None) -> list[Path]:
+    """Каталоги с живым ``WARNO.exe``: корень игры, затем ``Data\\PC\\<build>``.
+
+    ``cfg["game_exe"]`` — файл или каталог: проверяется первым. Дальше ищем
+    во всех библиотеках Steam. Steam запускает ``WARNO.exe`` из корня игры
+    (имя вида ``...\\WARNO``): там же лежит код текущего билда, а
+    ``Data\\PC\\<build>`` — старые версии со своими exe. Поэтому корень идёт
+    первым, старые сборки остаются для на случай запуска из них.
+    """
+    found: list[Path] = []
+    override = str((cfg or {}).get("game_exe") or "").strip()
+    if override:
+        path = Path(override)
+        if path.suffix.lower() == ".exe" and path.is_file():
+            found.append(path.parent)
+        elif path.is_dir():
+            if (path / "WARNO.exe").is_file():
+                found.append(path)
+            else:
+                found += [exe.parent
+                          for exe in _safe_glob(path, "**/WARNO.exe")]
+    for common in steam_libraries():
+        # Корень игры — живой exe Steam; его старые сборки идут сразу за ним.
+        for exe in _safe_glob(common, "*/WARNO.exe"):
+            game = exe.parent
+            found.append(game)
+            found += [old.parent for old in _safe_glob(
+                game / "Data" / "PC", "*/WARNO.exe")]
+        # Игра без корневого exe: остаются только каталоги старых сборок.
+        found += [exe.parent for exe in _safe_glob(
+            common / "WARNO" / "Data" / "PC", "*/WARNO.exe")]
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for directory in found:
+        key = str(directory).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(directory)
+    return unique
+
+
+def game_pids() -> list[int]:
+    """PID процессов игры WARNO."""
+    if psutil is None:
+        return []
+    names = ("warno", "warno.exe")
+    found: list[int] = []
+    try:
+        for proc in psutil.process_iter(["name"]):
+            name = str((proc.info or {}).get("name") or "").lower()
+            if name in names:
+                found.append(int(proc.pid))
+    except Exception:  # noqa: BLE001
+        return found
+    return found
+
+
+def stop_game(timeout: float = 8.0) -> dict:
+    """Завершает игру (мягко, затем принудительно) — перед заменой DLL."""
+    if not sys.platform.startswith("win") or psutil is None:
+        return {"ok": False, "action": "unsupported"}
+    pids = game_pids()
+    alive: list = []
+    for pid in pids:
+        try:
+            process = psutil.Process(pid)
+            process.terminate()
+            alive.append(process)
+        except Exception:  # noqa: BLE001
+            continue
+    deadline = time.time() + max(0.0, float(timeout))
+    while alive and time.time() < deadline:
+        pending = []
+        for process in alive:
+            try:
+                if process.is_running() and process.status() != "zombie":
+                    pending.append(process)
+            except Exception:  # noqa: BLE001
+                continue
+        alive = pending
+        if alive:
+            time.sleep(0.2)
+    for process in alive:
+        try:
+            process.kill()
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True, "action": "stopped", "stopped": len(pids)}
+
+
+def game_uses_proxy(port: int = 10819) -> bool:
+    """Есть ли у игры established-соединение с ``127.0.0.1:<port>``."""
+    if psutil is None:
+        return False
+    pids = set(game_pids())
+    if not pids:
+        return False
+    try:
+        wanted = int(port)
+    except (TypeError, ValueError):
+        return False
+    try:
+        connections = psutil.net_connections(kind="tcp")
+    except Exception:  # noqa: BLE001
+        return False
+    for conn in connections or []:
+        try:
+            if conn.pid not in pids:
+                continue
+            if conn.status != psutil.CONN_ESTABLISHED:
+                continue
+            for addr in (conn.raddr, conn.laddr):
+                if addr and str(addr[0]) == "127.0.0.1" and int(addr[1]) == wanted:
+                    return True
+        except (AttributeError, TypeError, ValueError, IndexError):
+            continue
+    return False
+
+
 # ---- запуск с повышением прав --------------------------------------------
 
 

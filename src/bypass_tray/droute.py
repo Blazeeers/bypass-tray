@@ -19,9 +19,17 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from . import config
+
 API_URL = "https://api.github.com/repos/snowluwu/droute/releases/latest"
 UA = "bypass-tray"
 BRANCHES = ("stable", "canary", "ptb")
+#: Пара файлов Droute — ставится и удаляется только вместе: без droute.dll
+#: патченный version.dll не даёт процессу загрузиться.
+PAIR_FILES = ("version.dll", "droute.dll")
+#: Исполняемый файл игры в её боевом каталоге (проверка адресата установки).
+GAME_EXE_NAME = "WARNO.exe"
+_ROOT_KEY = r"Software\droute"
 _BRANCH_DIRS = {
     "stable": "Discord",
     "canary": "DiscordCanary",
@@ -80,10 +88,18 @@ def discord_branch(base: Path | str) -> str:
     return ""
 
 
+def _version_key(suffix: str) -> tuple[int, ...] | None:
+    """Числовой ключ версии из имени ``app-*``: ``99`` и ``1.0.9270``."""
+    parts = suffix.split(".")
+    if not parts or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
 def latest_app_dir(base: Path | str) -> Path | None:
     """Самый новый ``app-*`` в каталоге Discord."""
     directory = Path(base)
-    candidates: list[tuple[int, Path]] = []
+    candidates: list[tuple[tuple[int, ...], Path]] = []
     try:
         entries = list(directory.glob("app-*"))
     except OSError:
@@ -91,9 +107,11 @@ def latest_app_dir(base: Path | str) -> Path | None:
     for entry in entries:
         if not entry.is_dir():
             continue
-        suffix = entry.name[4:]
-        if suffix.isdigit():
-            candidates.append((int(suffix), entry))
+        # Discord называет каталоги ``app-1.0.9270``; старые тестовые —
+        # ``app-99``. Оба вида сравниваются по числовым частям версии.
+        key = _version_key(entry.name[4:])
+        if key is not None:
+            candidates.append((key, entry))
     return max(candidates, key=lambda item: item[0])[1] if candidates else None
 
 
@@ -419,3 +437,314 @@ def available_version() -> str:
     """Тег последнего релиза Droute; пусто — нет связи."""
     tag, _url = download_url()
     return tag
+
+
+# ---- игровой режим: реестр, кэш пары и каталог игры ------------------------
+
+
+def _winreg_module():
+    """``winreg`` или ``None`` вне Windows."""
+    if not _is_windows():
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+    return winreg
+
+
+def _root_key_exists() -> bool:
+    """Есть ли корень ``HKCU\\Software\\droute``."""
+    winreg = _winreg_module()
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _ROOT_KEY):
+            return True
+    except OSError:
+        return False
+
+
+def _read_root_value(name: str) -> tuple | None:
+    """``(значение, тип)`` из корня ключа Droute; ``None`` — значения нет."""
+    winreg = _winreg_module()
+    if winreg is None:
+        return None
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _ROOT_KEY) as key:
+            value, kind = winreg.QueryValueEx(key, name)
+    except OSError:
+        return None
+    return value, int(kind)
+
+
+def _write_root_value(name: str, value, kind: int) -> None:
+    """Пишет значение в корень ключа Droute; ошибки ОС — наружу."""
+    winreg = _winreg_module()
+    if winreg is None:
+        raise OSError("winreg недоступен")
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _ROOT_KEY, 0,
+                            winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        winreg.SetValueEx(key, name, 0, kind, value)
+
+
+def _delete_root_value(name: str) -> None:
+    """Удаляет значение; отсутствие значения — не ошибка."""
+    winreg = _winreg_module()
+    if winreg is None:
+        return
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, _ROOT_KEY, 0,
+                             winreg.KEY_SET_VALUE)
+    except OSError:
+        return
+    try:
+        winreg.DeleteValue(key, name)
+    except OSError:
+        pass
+    finally:
+        key.Close()
+
+
+def _root_key_empty() -> bool:
+    """Нет ли в корне ключа ни одного значения."""
+    winreg = _winreg_module()
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _ROOT_KEY) as key:
+            try:
+                winreg.EnumValue(key, 0)
+            except OSError:
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _delete_root_key() -> None:
+    winreg = _winreg_module()
+    if winreg is None:
+        return
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, _ROOT_KEY)
+    except OSError:
+        pass
+
+
+def _value_kind(name: str) -> int:
+    """Тип реестра для настроек Droute: ``Port`` — DWORD, остальное — SZ."""
+    winreg = _winreg_module()
+    if winreg is None:
+        return 1
+    return winreg.REG_DWORD if name == "Port" else winreg.REG_SZ
+
+
+def write_settings(host: str = "127.0.0.1", port: int = 10819) -> dict:
+    """Прописывает ``Host``/``Port`` в ``HKCU\\Software\\droute``.
+
+    Droute читает настройки только из корня ключа; без ``Port`` droute.dll
+    берёт умолчание 1080, и соединения игры умирают. Возвращает бэкап
+    прежних значений (``backup``) — его принимает ``restore_settings``.
+    """
+    if not _is_windows():
+        return {"ok": False, "error": "только Windows", "backup": {}}
+    backup = {"key_exists": _root_key_exists(), "values": {}}
+    for name in ("Host", "Port"):
+        previous = _read_root_value(name)
+        if previous is not None:
+            backup["values"][name] = [previous[0], previous[1]]
+    try:
+        host = str(host or "127.0.0.1")
+        port = int(port)
+        _write_root_value("Host", host, _value_kind("Host"))
+        _write_root_value("Port", port, _value_kind("Port"))
+    except (OSError, TypeError, ValueError) as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                "backup": backup}
+    return {"ok": True, "error": "", "host": host, "port": port,
+            "backup": backup}
+
+
+def restore_settings(backup: dict | None = None) -> dict:
+    """Возвращает прежние ``Host``/``Port``; без бэкапа — удаляет оба.
+
+    Ключ, которого до нас не было, снимается только если других значений в
+    нём не осталось: чужие настройки Droute (``LogLevel`` и т.п.) не трогаем.
+    """
+    if not _is_windows():
+        return {"ok": False, "error": "только Windows"}
+    data = backup if isinstance(backup, dict) else {}
+    saved = data.get("values")
+    saved = saved if isinstance(saved, dict) else {}
+    existed = bool(data.get("key_exists"))
+    try:
+        for name in ("Host", "Port"):
+            entry = saved.get(name)
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                _write_root_value(name, entry[0], int(entry[1]))
+            else:
+                _delete_root_value(name)
+        if not existed and _root_key_empty():
+            _delete_root_key()
+    except (OSError, TypeError, ValueError) as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "error": ""}
+
+
+def settings_port() -> int | None:
+    """``Port`` из корня ключа Droute; ``None`` — не задан или не число."""
+    value = _read_root_value("Port")
+    return _parse_port(value[0]) if value is not None else None
+
+
+def cache_dir() -> Path:
+    """Каталог кэша пары Droute внутри конфига приложения."""
+    return config.config_dir() / "droute"
+
+
+def cached_pair() -> Path | None:
+    """Каталог кэша, если в нём лежит вся пара; иначе ``None``."""
+    directory = cache_dir()
+    try:
+        present = all((directory / name).is_file() for name in PAIR_FILES)
+    except OSError:
+        return None
+    return directory if present else None
+
+
+def cache_pair(src_dir: Path | str) -> dict:
+    """Копирует пару из ``src_dir`` в кэш приложения.
+
+    Игра не должна зависеть от Discord: его каталог при обновлении меняется,
+    а копия пары остаётся у нас.
+    """
+    source = Path(src_dir)
+    missing = [name for name in PAIR_FILES if not (source / name).is_file()]
+    if missing:
+        return {"ok": False, "dir": "", "version": "",
+                "error": "нет файлов: " + ", ".join(missing)}
+    target = cache_dir()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        for name in PAIR_FILES:
+            shutil.copy2(source / name, target / name)
+    except OSError as exc:
+        return {"ok": False, "dir": "", "version": "",
+                "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "dir": str(target), "error": "",
+            "version": _file_version(target / "droute.dll")}
+
+
+def install_into(target_dir: Path | str,
+                 pair_dir: Path | str | None = None) -> dict:
+    """Кладёт пару Droute в каталог игры (там обязан лежать ``WARNO.exe``).
+
+    Пара не должна оказаться половинчатой: сначала оба файла копируются под
+    временными именами, потом переименовываются, а при сбое убирается всё
+    положенное — один ``version.dll`` без ``droute.dll`` не даёт игре
+    запуститься.
+    """
+    target = Path(target_dir)
+    if not (target / GAME_EXE_NAME).is_file():
+        return {"ok": False, "version": "",
+                "error": f"нет {GAME_EXE_NAME} в {target}"}
+    source = Path(pair_dir) if pair_dir is not None else cached_pair()
+    if source is None:
+        return {"ok": False, "version": "", "error": "нет кэша пары Droute"}
+    staged: list[tuple[Path, Path]] = []
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        for name in PAIR_FILES:
+            temp = target / f"{name}.droute-tmp"
+            shutil.copy2(source / name, temp)
+            staged.append((temp, target / name))
+    except OSError as exc:
+        for temp, _final in staged:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+        return {"ok": False, "version": "",
+                "error": f"{type(exc).__name__}: {exc}"}
+    placed: list[Path] = []
+    try:
+        for temp, final in staged:
+            os.replace(temp, final)
+            placed.append(final)
+    except OSError as exc:
+        for final in placed:
+            try:
+                final.unlink()
+            except OSError:
+                pass
+        return {"ok": False, "version": "",
+                "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "error": "",
+            "version": _file_version(target / "droute.dll")}
+
+
+def uninstall_from(target_dir: Path | str) -> dict:
+    """Удаляет пару Droute из каталога игры."""
+    target = Path(target_dir)
+    removed: list[str] = []
+    errors: list[str] = []
+    for name in PAIR_FILES:
+        path = target / name
+        try:
+            if path.is_file():
+                path.unlink()
+                removed.append(name)
+        except OSError as exc:
+            errors.append(f"{name}: {type(exc).__name__}")
+    return {"ok": not errors, "removed": removed, "error": "; ".join(errors)}
+
+
+def installed_into(target_dir: Path | str) -> bool:
+    """Лежит ли в каталоге игры вся пара Droute."""
+    directory = Path(target_dir)
+    return all((directory / name).is_file() for name in PAIR_FILES)
+
+
+def installed_version_in(target_dir: Path | str) -> str:
+    """Версия ``droute.dll`` в каталоге игры; пусто — файла нет."""
+    return _file_version(Path(target_dir) / "droute.dll")
+
+
+def ensure_pair_source(port: int = 10819, branch: str = "stable") -> dict:
+    """Гарантирует пару в кэше: из Discord, иначе переустановкой Droute.
+
+    Без Discord и без кэша пару взять негде: ``droute.exe`` умеет ставить
+    только в каталог Discord, разбор его ресурсов мы не делаем — возвращаем
+    понятную ошибку, чтобы пользователь повторил установку вручную.
+    """
+    cached = cached_pair()
+    if cached is not None:
+        return {"ok": True, "action": "cached", "dir": str(cached), "error": "",
+                "version": _file_version(cached / "droute.dll")}
+    branch = _branch_name(branch)
+    base = _base_for_branch(branch)
+    if base is None:
+        return {"ok": False, "action": "discord_absent", "dir": "",
+                "version": "",
+                "error": "пары Droute нет: Discord не установлен — нужен "
+                         "ручной шаг (droute.exe --install)"}
+    app_dir = latest_app_dir(base)
+    if app_dir is not None and all(
+            (app_dir / name).is_file() for name in PAIR_FILES):
+        result = cache_pair(app_dir)
+        if result.get("ok"):
+            result["action"] = "cached"
+        return result
+    result = install(branch, port)
+    if not result.get("ok"):
+        return {"ok": False, "action": str(result.get("action") or "failed"),
+                "dir": "", "version": "",
+                "error": str(result.get("error") or "")}
+    app_dir = latest_app_dir(base)
+    if app_dir is None:
+        return {"ok": False, "action": "failed", "dir": "", "version": "",
+                "error": "каталог Discord app-* не найден"}
+    cached_result = cache_pair(app_dir)
+    cached_result.setdefault("action", "installed")
+    return cached_result
