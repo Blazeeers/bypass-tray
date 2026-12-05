@@ -26,6 +26,23 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def is_test_mode() -> bool:
+    """True в тестовом прогоне: окна не показываются на экране.
+
+    Тесты строят настоящие панели в Tk, но показывать их пользователю нельзя:
+    иначе при каждом прогоне поверх трея мелькает окно «Обходы». Режим
+    включается переменной ``BYPASS_TRAY_TEST=1`` (тесты и помощники) либо
+    самим запуском ``python -m unittest``: в ``sys.argv[0]`` тогда стоит
+    ``unittest/__main__.py``. В собранном приложении оба признака ложны.
+    """
+    value = os.environ.get("BYPASS_TRAY_TEST", "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    return any("unittest" in str(arg) for arg in getattr(sys, "argv", ()))
+
+
 def executable() -> str:
     """Путь к текущему исполняемому файлу (python или bypass-tray.exe)."""
     return sys.executable

@@ -21,6 +21,9 @@ sys.path.insert(0, str(ROOT))
 
 from bypass_tray import config, theme, ui  # noqa: E402
 from bypass_tray.settings_ui import SettingsPage  # noqa: E402
+from tests.helpers import enable_test_mode  # noqa: E402
+
+enable_test_mode()
 
 
 def _tk_available() -> bool:
@@ -28,6 +31,7 @@ def _tk_available() -> bool:
         import tkinter as tk
 
         root = tk.Tk()
+        root.withdraw()
         root.destroy()
         return True
     except Exception:  # noqa: BLE001
@@ -48,6 +52,7 @@ class ThemeRebuildTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(config.set_config_dir, None)
         self.root = tk.Tk()
+        self.root.withdraw()
         self.addCleanup(self.root.destroy)
         self.fake = FakeController()
         self.panel = ui.Panel(self.fake)

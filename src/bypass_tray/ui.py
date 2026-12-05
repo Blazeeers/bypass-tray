@@ -19,7 +19,7 @@ from tkinter import messagebox
 
 from PIL import ImageTk
 
-from . import config, diagnose, history, icons, routes, tun
+from . import config, diagnose, history, icons, routes, runtime, tun
 from .secrets import redact_text
 from .settings_ui import SettingsPage
 from .theme import SPACE, TYPE, Theme, resolve_dark
@@ -616,8 +616,11 @@ class Panel:
                 transparent = True
             except tk.TclError:
                 pass
-            root.deiconify()
-            root.lift()
+            # В тестовом режиме окно остаётся скрытым: прогон не должен
+            # показывать панель на экране.
+            if not runtime.is_test_mode():
+                root.deiconify()
+                root.lift()
             root.update_idletasks()
             # После map Canvas получает настоящую высоту — подгоняем ещё раз,
             # чтобы первая же видимая высота была окончательной.
@@ -747,6 +750,8 @@ class Panel:
         if root is None:
             return
         if command == "show":
+            if runtime.is_test_mode():
+                return
             root.deiconify()
             root.lift()
             root.attributes("-topmost", True)

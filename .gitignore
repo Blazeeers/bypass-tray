@@ -17,3 +17,8 @@ Desktop.ini
 bin/
 # Иконка .ico генерируется сборкой (packaging/make_icon.py).
 packaging/bypass-tray.ico
+# Пробы tools/: распаковки, скриншоты и логи пробников — не в репозиторий.
+tools/out/
+# Секреты окружения.
+*.env
+tools/bench-out/

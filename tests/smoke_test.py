@@ -1189,7 +1189,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     vmess_config = xray.build_config(vmess, 10899)
     check("build_config: vmess-сервер не падает",
           vmess_config["outbounds"][1]["protocol"] == "vmess"
-          and vmess_config["inbounds"][0]["port"] == 10899)
+          and 10899 in [ib["port"] for ib in vmess_config["inbounds"]])
 
     # Переключение берёт сервер из кеша по ссылке: vmess/trojan/ss там уже
     # есть, и разбор обязан идти через parse_link, а не parse_vless.
@@ -3379,7 +3379,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     real_blocked_update = updates.blocked.update
     # Тесты герметичны: теги GitHub и список Re:filter — заглушки,
     # иначе «Обновить всё» ходит в сеть и перезаписывает bin\geosite-refilter.dat.
-    updates._latest_tags = lambda: (
+    updates._latest_tags = lambda *a, **k: (
         {"zapret": "zapret-new", "tgwsproxy": "tgws-new", "xray": "xray-test"}, "")
     updates.blocked.update = lambda progress=None: {"ok": True, "size": 0}
     service_cfg = {"zapret_dir": r"C:\Custom\Zapret", "zapret_bat": "old.bat",
@@ -3425,7 +3425,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     target_calls = []
     tgws_calls = []
     updates.status.service_image_path = lambda: ""
-    updates._latest_tags = lambda: (
+    updates._latest_tags = lambda *a, **k: (
         {"zapret": "zapret-new", "tgwsproxy": "tgws-new", "xray": "xray-test"}, "")
     updates.blocked.update = lambda progress=None: {"ok": True, "size": 0}
     def fake_install_z(progress=None, target=None):
@@ -3478,6 +3478,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     real_service2 = updates.status.service_image_path
     real_check_all2 = updates.check_all
     real_update_all2 = updates.update_all
+    real_latest_zapret2 = updates.components.latest_zapret_release
     real_notify2 = up_app.notify
     install_calls: list[str] = []
 
@@ -3503,7 +3504,10 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     updates.status.service_image_path = lambda: ""
     updates.present_components = lambda cfg: {"zapret": False, "tgwsproxy": False,
                                               "xray": False, "refilter": False}
-    updates._latest_tags = lambda: (
+    # Релиз zapret теперь тянется с GitHub отдельно от _latest_tags: заглушка,
+    # иначе реальный тег перебивает версии из состояния и «актуальное» обновляется.
+    updates.components.latest_zapret_release = lambda *a, **k: None
+    updates._latest_tags = lambda *a, **k: (
         {"zapret": "v1", "tgwsproxy": "v1", "xray": "v1"}, "")
     updates._xray_version = lambda: ""
     clean_cfg = {"zapret_dir": "", "tgws_exe": ""}
@@ -3537,7 +3541,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
         install_calls.clear()
         updates.present_components = lambda cfg: {"zapret": True, "tgwsproxy": True,
                                                   "xray": True, "refilter": True}
-        updates._latest_tags = lambda: (
+        updates._latest_tags = lambda *a, **k: (
             {"zapret": "v1", "tgwsproxy": "v1", "xray": "xray-v1"}, "")
         up_to_date = {"installed": {"zapret": "v1", "tgws": "v1", "xray": "xray-v1"}}
         second = updates.update_all({"zapret_dir": "", "tgws_exe": ""}, up_to_date)
@@ -3562,7 +3566,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
         check("служба zapret: install_zapret не вызывался",
               "zapret" not in install_calls, str(install_calls))
 
-        updates._latest_tags = lambda: (
+        updates._latest_tags = lambda *a, **k: (
             {"zapret": "", "tgwsproxy": "", "xray": ""}, "URLError: нет сети")
         offline = updates.check_all(clean_cfg, {})
         check("офлайн: network_error заполнен",
@@ -3607,6 +3611,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
         updates.status.service_image_path = real_service2
         updates.check_all = real_check_all2
         updates.update_all = real_update_all2
+        updates.components.latest_zapret_release = real_latest_zapret2
         up_app.notify = real_notify2
 
     # --- настройки: маршруты сайтов -------------------------------------

@@ -159,8 +159,13 @@ class BuildConfigServerTests(unittest.TestCase):
         self.assertEqual(len(built.warnings), 1, built.warnings)
         self.assertIn("нет такого", built.warnings[0])
         # Тегов-сирот нет: каждое правило ссылается на существующий outbound.
+        # Исключение — служебное правило ``inboundTag: ["api"]``: тег ``api``
+        # в ``outbounds`` не нужен, это внутренний обработчик Xray (StatsService),
+        # а не прокси-маршрут, поэтому проверять его среди outbound-тегов нельзя.
         tags = set(_tags(built))
         for rule in built["routing"]["rules"]:
+            if rule.get("inboundTag") == ["api"]:
+                continue
             self.assertIn(str(rule.get("outboundTag")), tags, rule)
 
     def test_two_rules_one_server_single_outbound(self) -> None:

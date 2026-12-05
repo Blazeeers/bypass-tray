@@ -14,6 +14,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 
+from . import runtime
 from .theme import RADIUS, SPACE, Theme
 
 #: Высота элементов управления (кнопка, поле ввода), пиксели.
@@ -599,6 +600,9 @@ class Tooltip:
             x = widget.winfo_rootx() + widget.winfo_width() // 2 - 40
             y = widget.winfo_rooty() + widget.winfo_height() + 6
             window.geometry(f"+{max(0, x)}+{max(0, y)}")
+            if runtime.is_test_mode():
+                # Подсказка не должна всплывать поверх трея во время прогона.
+                window.withdraw()
             self._window = window
             Tooltip._visible = self
         except tk.TclError:
@@ -943,6 +947,9 @@ class Dropdown(tk.Canvas):
             y = max(0, self.winfo_rooty() - popup_h - 2)
         x = min(x, max(0, self.winfo_screenwidth() - popup_w - 4))
         popup.geometry(f"+{int(x)}+{int(y)}")
+        if runtime.is_test_mode():
+            # Выпадающий список в тестах создаётся, но на экран не выходит.
+            popup.withdraw()
         popup.bind("<Escape>", lambda _event: self._close())
         popup.bind("<FocusOut>", lambda _event: self._close())
         self._popup = popup

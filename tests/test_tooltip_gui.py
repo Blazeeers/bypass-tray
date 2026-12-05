@@ -7,11 +7,19 @@
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 import unittest
+from pathlib import Path
 
-from bypass_tray import theme
-from bypass_tray.widgets import Segmented, Tooltip
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from bypass_tray import theme  # noqa: E402
+from bypass_tray.widgets import Segmented, Tooltip  # noqa: E402
+from tests.helpers import enable_test_mode  # noqa: E402
+
+enable_test_mode()
 
 
 def _tk_available() -> bool:
@@ -19,6 +27,7 @@ def _tk_available() -> bool:
         root = tk.Tk()
     except tk.TclError:
         return False
+    root.withdraw()
     root.destroy()
     return True
 
