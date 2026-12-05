@@ -244,6 +244,15 @@
   color: var(--text);
   /* Карточка — не кнопка: клик ничего не делает, курсор обычный. */
   cursor: default;
+  /* Клэмп заголовка обязан резать, а не вылезать за рамку карточки. */
+  overflow: hidden;
+}
+
+/* Имя «Заблокированные сайты» на узкой колонке честно рвётся на две строки;
+   у остальных адресатов верхний отступ общий, здесь даём заголовку воздух,
+   чтобы он не лип к скруглению рамки. */
+.map-dest[data-dest="blocked"] {
+  padding-top: 10px;
 }
 
 /* Имя адресата — ровно одна строка: длинное имя режется многоточием.
@@ -553,7 +562,7 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
-    text-overflow: clip;
+    text-overflow: ellipsis;
     overflow-wrap: anywhere;
     white-space: normal;
   }
