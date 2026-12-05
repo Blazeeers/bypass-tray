@@ -22,7 +22,8 @@ from . import (
     tun, updates, xray,
 )
 from .theme import STATE_COLORS
-from .ui import Panel, clean_server_name, report_level
+from .ui import clean_server_name, report_level
+from .web_window import make_panel
 
 
 
@@ -66,9 +67,25 @@ _ACTION_TEXTS = {
     "stop_tgws": "останавливаю tg-ws-proxy…",
 }
 
+#: Предел записей в кэшах «о чём уже сказали». Ключи там — причины сбоев,
+#: число которых не растёт бесконечно; предел нужен на случай, если причина
+#: включает меняющееся имя сервера или адрес, и словарь копил бы их вечно.
+THROTTLE_LIMIT = 200
+
+
+def _trim_throttle(mapping: dict, limit: int = THROTTLE_LIMIT) -> None:
+    """Вытесняет самые давние записи: словарь хранит порядок добавления."""
+    while len(mapping) > limit:
+        mapping.pop(next(iter(mapping)))
+
+
 class TrayApp:
-    def __init__(self):
-        self.cfg = config.load_config()
+    def __init__(self, ui_engine: str | None = None):
+        # Конфиг читают UI-поток, задачи и API; заменяем его только под замком,
+        # чтобы снимок не поймал наполовину собранный dict.
+        self._cfg_lock = threading.RLock()
+        with self._cfg_lock:
+            self.cfg = config.load_config()
         self.state = config.load_state()
         self.status: dict = {}
         self.last_check = 0.0
@@ -104,7 +121,11 @@ class TrayApp:
         self._telegram_applied = False
         self._telegram_next_try = 0.0
         self._started_at = time.time()
-        self.panel = Panel(self)
+        # Движок UI: флаг командной строки важнее конфига. Недоступный
+        # WebView2 откатывает make_panel на Tk с причиной в web_fallback_reason.
+        self.ui_engine = config.normalise_ui_engine(
+            ui_engine if ui_engine is not None else self.cfg.get("ui_engine"))
+        self.panel = make_panel(self, self.ui_engine)
         self._icon = None
         self._signature = None
         self._checking = False
@@ -154,6 +175,8 @@ class TrayApp:
     # ---- прокси Xray -------------------------------------------------------
     def set_proxy(self, enable: bool) -> None:
         """Поднимает или гасит собственный прокси Xray."""
+        # Действие меняет состояние: кэшированный статус больше не верен.
+        status.invalidate()
         if self.proxy.get("busy"):
             return
         self._user_off = not enable
@@ -225,6 +248,7 @@ class TrayApp:
         сохраняет режим потока и extra из ``xray-state.json``. Флаги занятости
         снимаются в ``finally``, чтобы кнопка не залипла при исключении.
         """
+        status.invalidate()
         if self.proxy.get("busy") or self.busy.get("proxy"):
             return False
         self._reset_health()
@@ -283,6 +307,7 @@ class TrayApp:
         if last and last[1] == message and now - last[0] < hours * 3600:
             return
         self._notified[key] = (now, message)
+        _trim_throttle(self._notified)
         self.notify(message)
 
     def _log_throttled(self, key: str, message: str, hours: float = 1.0) -> None:
@@ -299,6 +324,7 @@ class TrayApp:
         if last and last[1] == message and now - last[0] < hours * 3600:
             return
         self._logged[key] = (now, message)
+        _trim_throttle(self._logged)
         activity.log(message, kind="warn")
 
     def load_servers(self, force: bool = False) -> None:
@@ -1559,6 +1585,7 @@ class TrayApp:
 
     def set_droute_enabled(self, value: bool) -> bool:
         """Тумблер Droute: установить/удалить и сохранить намерение."""
+        status.invalidate()
         value = bool(value)
         self._signature = None
         port = self._droute_port()
@@ -1964,6 +1991,7 @@ class TrayApp:
         запустить tun2socks. Любая неудача возвращает прокси и zapret.
         Выключение: снять TUN, затем вернуть прокси/zapret из снимка.
         """
+        status.invalidate()
         enabled = bool(enabled)
         if self.busy.get("tun"):
             return False
@@ -2560,6 +2588,7 @@ class TrayApp:
             self._after_zapret_stopped()
 
     def start_zapret(self) -> bool:
+        status.invalidate()
         if (self.status.get("zapret") or {}).get("as_service"):
             return self._run_action_busy("zapret", "запускаю службу…",
                                          actions.control_service, "start",
@@ -2569,6 +2598,7 @@ class TrayApp:
                                      after=lambda: self._confirm_zapret(True))
 
     def restart_zapret(self) -> bool:
+        status.invalidate()
         if (self.status.get("zapret") or {}).get("as_service"):
             return self._run_action_busy("zapret", "перезапускаю службу…",
                                          actions.control_service, "restart",
@@ -2579,6 +2609,7 @@ class TrayApp:
 
     def stop_zapret(self) -> bool:
         """Ручная остановка: флаг ставится, только если winws реально остановлен."""
+        status.invalidate()
         result: dict = {}
 
         def action() -> dict:
@@ -2599,6 +2630,9 @@ class TrayApp:
         Состояние берётся из статуса (реальный winws/служба), а не из конфига:
         иначе переключатель спорил бы с тем, что видно в строке сервиса.
         """
+        # Решение «уже включён/выключен» должно опираться на свежий статус,
+        # а не на снимок из TTL-кэша.
+        status.invalidate()
         enabled = bool(enabled)
         if enabled and tun.status().get("running"):
             text = ("zapret не включается, пока работает полный туннель (TUN): "
@@ -2653,6 +2687,8 @@ class TrayApp:
         При отказе конфиг не меняется: приложение остаётся на прежнем
         маршруте, а причина уходит в тост и журнал.
         """
+        # Переключение меняет процессы и системный прокси: кэш статуса неверен.
+        status.invalidate()
         mode = config.normalise_telegram_mode(mode)
         if self.busy.get("telegram") or self.proxy.get("busy"):
             return False
@@ -2938,7 +2974,8 @@ class TrayApp:
 
     # ---- статусы -----------------------------------------------------------
     def refresh(self) -> None:
-        self.status = status.collect(self.cfg)
+        # Свежесть раз в 5 с: кэш ``collect`` для частых опросов обходим.
+        self.status = status.collect(self.cfg, force=True)
         self.sync_proxy_state()
         if self.proxy.get("server"):
             self.server_selected = str(self.proxy.get("server") or "")
@@ -3246,6 +3283,13 @@ class TrayApp:
         )
 
     def set_strategy(self, name: str) -> None:
+        # Имя приходит из меню/конфига: пусть чужой путь отсекается здесь,
+        # а не превращается в запуск файла из постороннего каталога.
+        try:
+            actions.resolve_bat(self.cfg, name)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"стратегия не принята: {exc}") from exc
+        status.invalidate()
         self.cfg["zapret_bat"] = name
         config.save_config(self.cfg)
         self._signature = None
@@ -3414,7 +3458,34 @@ class TrayApp:
             timer.name = "autoconnect"
             self._autoconnect_timer = timer
             timer.start()
+        if getattr(self.panel, "is_web", False):
+            # pywebview требует webview.start() из главного потока: его цикл
+            # занимает main, а трей уходит в фоновый поток.
+            self._run_tray_in_thread()
+            self.panel.run()
+            # Цикл окна вернулся: окно закрыто на выходе приложения.
+            self._shutting_down = True
+            return
         self._icon.run()
+
+    def _run_tray_in_thread(self) -> None:
+        """Трей в фоновом потоке, пока main занят циклом WebView2.
+
+        pystray на Windows поднимает свой message-loop в вызывающем потоке;
+        если конкретная сборка так не умеет — переходим на ``run_detached``.
+        """
+        icon = self._icon
+
+        def worker() -> None:
+            try:
+                icon.run()
+            except Exception:  # noqa: BLE001
+                try:
+                    icon.run_detached()
+                except Exception:  # noqa: BLE001
+                    pass
+
+        threading.Thread(target=worker, daemon=True, name="tray").start()
 
     def _autoconnect(self) -> None:
         """Подключение при входе; если ядро уже живёт — только прокси."""
@@ -3465,6 +3536,24 @@ class TrayApp:
         # Сначала гасим отложенные действия: иначе автоподключение сработает
         # после остановки Xray и включит прокси на мёртвый порт.
         self._shutting_down = True
+        # API и задачи гасим первыми: новые вызовы из окна должны получить
+        # отказ, пока мы ещё не остановили Xray.
+        api = getattr(self, "api", None)
+        if api is not None:
+            shutdown = getattr(api, "shutdown", None)
+            if callable(shutdown):
+                try:
+                    shutdown()
+                except Exception:  # noqa: BLE001 - выход не должен падать
+                    pass
+        jobs = getattr(self, "jobs", None)
+        if jobs is not None:
+            shutdown = getattr(jobs, "shutdown", None)
+            if callable(shutdown):
+                try:
+                    shutdown()
+                except Exception:  # noqa: BLE001
+                    pass
         timer = self._autoconnect_timer
         if timer is not None:
             timer.cancel()

@@ -7,11 +7,16 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
 import time
 from pathlib import Path
+
+#: Имя мьютекса singleton по умолчанию. Без ``--config-dir`` оно не меняется:
+#: именно его держит работающий трей.
+DEFAULT_MUTEX = "Local\\Blazeeers.BypassTray.v2"
 
 
 def _print_json(payload: dict) -> None:
@@ -39,7 +44,8 @@ def enable_autostart() -> bool:
     return autostart.enable()
 
 
-def run_setup(autostart: bool = True) -> int:
+def run_setup(autostart: bool = True,
+              mutex_name: str = DEFAULT_MUTEX) -> int:
     """Установка в один шаг: компоненты, пути, автозапуск, запуск виджета."""
     from . import components, config
 
@@ -78,10 +84,12 @@ def run_setup(autostart: bool = True) -> int:
     print("Ссылку на подписку VPN укажите в «Настройки» → «VPN».")
     print("=" * 62)
 
-    return _run_tray()
+    return _run_tray(mutex_name=mutex_name)
 
 
-def _acquire_single_instance(kernel32=None, user32=None) -> tuple[object | None, bool]:
+def _acquire_single_instance(kernel32=None, user32=None,
+                             name: str = DEFAULT_MUTEX
+                             ) -> tuple[object | None, bool]:
     """Мьютекс — вспомогательный признак; окончательно решает PID-файл.
 
     ``first=False`` значит лишь, что объект с таким именем существует. Это
@@ -110,8 +118,8 @@ def _acquire_single_instance(kernel32=None, user32=None) -> tuple[object | None,
         # (в том числе парой «venv-лаунчер → базовый pythonw»).
         # Имя v2: у старого имени мог остаться унаследованный handle от
         # предыдущих версий («залипший» мьютекс), новый объект стартует чисто.
-        handle = kernel32.CreateMutexW(None, False,
-                                       "Local\\Blazeeers.BypassTray.v2")
+        # Свой каталог настроек (``--config-dir``) — своё имя, см. _mutex_name.
+        handle = kernel32.CreateMutexW(None, False, name)
         if not handle:
             # Провал создания — не признак занятости: не блокируем запуск.
             return None, True
@@ -134,6 +142,37 @@ def _release_single_instance(handle) -> None:
         ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
     except Exception:  # noqa: BLE001
         pass
+
+
+def _mutex_name(config_dir: Path | None) -> str:
+    """Имя мьютекса singleton: свой каталог настроек — своё имя.
+
+    Без своего каталога имя не меняется — иначе второй экземпляр перестал бы
+    замечать работающий трей. С ``--config-dir`` суффикс из пути даёт
+    отдельный экземпляр рядом с рабочим (для проверок и отладки).
+    """
+    if config_dir is None:
+        return DEFAULT_MUTEX
+    # Один каталог — одно имя, как бы он ни был записан: регистр букв в
+    # Windows не различает, относительный путь и ``..`` ведут туда же.
+    normalised = os.path.normcase(os.path.realpath(str(config_dir)))
+    digest = hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:12]
+    return f"{DEFAULT_MUTEX}.{digest}"
+
+
+def _apply_config_dir(raw: str) -> str:
+    """Переключает каталог настроек и возвращает имя мьютекса экземпляра.
+
+    Пустая строка — штатный каталог (%APPDATA%\\bypass-tray) и штатный
+    мьютекс. ``set_config_dir`` работает и в сборке PyInstaller: это подмена
+    внутри процесса, привязанная только к пути.
+    """
+    from . import config
+
+    if not raw:
+        return DEFAULT_MUTEX
+    config.set_config_dir(Path(raw).expanduser())
+    return _mutex_name(config.config_dir())
 
 
 def _tray_pid_path() -> Path:
@@ -182,21 +221,22 @@ def _clear_tray_pid(pid: int) -> None:
         pass
 
 
-def _run_tray() -> int:
+def _run_tray(ui_engine: str | None = None,
+              mutex_name: str = DEFAULT_MUTEX) -> int:
     """Запускает GUI-трей, не давая стартовать второму живому экземпляру."""
     from .app import TrayApp
 
     pid = _read_tray_pid()
     if _tray_pid_alive(pid):
         return 0
-    mutex, first = _acquire_single_instance()
+    mutex, first = _acquire_single_instance(name=mutex_name)
     if not first:
         # Настоящий второй экземпляр (или честный ERROR_ALREADY_EXISTS):
         # выходим тихо, без MessageBox.
         return 0
     _write_tray_pid(os.getpid())
     try:
-        TrayApp().start()
+        TrayApp(ui_engine=ui_engine).start()
     finally:
         _clear_tray_pid(os.getpid())
         _release_single_instance(mutex)
@@ -216,16 +256,11 @@ def _set_app_user_model_id() -> None:
         pass
 
 
-def main() -> int:
-    # console=False: sys.stdout/stderr = None, и первый print() упал бы.
-    from . import runtime
+def _build_parser() -> argparse.ArgumentParser:
+    """Аргументы командной строки.
 
-    runtime.ensure_streams()
-    # DPI-awareness пока НЕ включаем: панель сверстана в пиксельных константах
-    # (WINDOW_W, PAD, BODY_RATIO), и при 125-200% интерфейс стал бы мельче и
-    # теснее, чем растянутый Windows'ом. Нужна отдельная задача со scaling.
-    # runtime.enable_dpi_awareness()
-    _set_app_user_model_id()
+    Отдельной функцией — чтобы тесты проверяли разбор, не поднимая трей.
+    """
     parser = argparse.ArgumentParser(prog="bypass-tray")
     parser.add_argument("--status", action="store_true",
                         help="напечатать текущий статус в JSON и выйти (для тестов)")
@@ -266,12 +301,41 @@ def main() -> int:
                         help="откатить последнее изменение маршрутов и напечатать JSON")
     parser.add_argument("--updates", action="store_true",
                         help="напечатать JSON проверки обновлений и выйти")
-    args = parser.parse_args()
+    parser.add_argument("--config-dir", default="", metavar="PATH",
+                        help="каталог настроек вместо %%APPDATA%%\\bypass-tray; "
+                             "свой каталог — свой экземпляр трея (свой мьютекс)")
+    ui_group = parser.add_mutually_exclusive_group()
+    ui_group.add_argument("--ui-web", action="store_true",
+                          help="интерфейс WebView2 (перекрывает ui_engine из конфига)")
+    ui_group.add_argument("--ui-tk", action="store_true",
+                          help="интерфейс Tkinter (перекрывает ui_engine из конфига)")
+    return parser
 
-    from . import config, status
+
+def main() -> int:
+    # console=False: sys.stdout/stderr = None, и первый print() упал бы.
+    from . import runtime
+
+    runtime.ensure_streams()
+    # DPI-awareness пока НЕ включаем: панель сверстана в пиксельных константах
+    # (WINDOW_W, PAD, BODY_RATIO), и при 125-200% интерфейс стал бы мельче и
+    # теснее, чем растянутый Windows'ом. Нужна отдельная задача со scaling.
+    # runtime.enable_dpi_awareness()
+    _set_app_user_model_id()
+    args = _build_parser().parse_args()
+
+    from . import config
+
+    # Свой каталог настроек — свой мьютекс: иначе второй экземпляр молча
+    # выходит, как только работает основной трей. До остальных импортов:
+    # часть модулей лежит в pathlib-вычислениях на момент импорта.
+    mutex_name = _apply_config_dir(args.config_dir)
+
+    from . import status
 
     if args.setup:
-        return run_setup(autostart=not args.no_autostart)
+        return run_setup(autostart=not args.no_autostart, mutex_name=mutex_name)
+
 
     if args.export:
         from . import transfer
@@ -463,7 +527,23 @@ def main() -> int:
         write_progress()
         return 0
 
-    return _run_tray()
+    engine = _ui_engine_from_args(args)
+    if engine == "web":
+        # WebView2 ждёт DPI-осведомлённый процесс до webview.start(): иначе
+        # при масштабе 125–200% окно отрисуется мыльным.
+        runtime.enable_dpi_awareness()
+    return _run_tray(engine, mutex_name)
+
+
+def _ui_engine_from_args(args) -> str:
+    """Движок UI для запуска трея: флаг командной строки важнее конфига."""
+    from . import config
+
+    if getattr(args, "ui_web", False):
+        return "web"
+    if getattr(args, "ui_tk", False):
+        return "tk"
+    return config.normalise_ui_engine(config.load_config().get("ui_engine"))
 
 
 if __name__ == "__main__":

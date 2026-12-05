@@ -23,8 +23,10 @@ from .config import atomic_write, config_dir
 #: Окно хранения: сутки с запасом, чтобы сравнивать «вчера» и «сегодня».
 MAX_AGE_HOURS = 48
 #: Предел записей. Штатный темп (раз в 10 минут) даёт 288 в сутки; потолок
-#: нужен на случай ручных перепроверок, чтобы файл не рос без меры.
-MAX_ROWS = 2000
+#: нужен на случай ручных перепроверок, чтобы файл не рос без меры. Хвост
+#: режется и при чтении, и при записи: файл, раздутый прошлой версией, сам
+#: ужмётся до этого предела.
+MAX_ROWS = 500
 
 #: Тексты ``app.py``, которыми отмечается смена сервера (сравнение подстрокой).
 SERVER_SWITCH_MARKERS = (
@@ -78,7 +80,7 @@ def _read() -> list[dict]:
         return []
     if not isinstance(data, list):
         return []
-    return [row for row in data if isinstance(row, dict)]
+    return [row for row in data if isinstance(row, dict)][-MAX_ROWS:]
 
 
 def _write(rows: list[dict]) -> None:

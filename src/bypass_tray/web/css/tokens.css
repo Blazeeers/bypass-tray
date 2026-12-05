@@ -1,0 +1,99 @@
+:root {
+  /* Тёмная тема — по умолчанию. */
+  --bg: #121417;
+  --surface: #1A1D21;
+  --surface-2: #23272C;
+  --surface-3: #2C3138;
+  --border: #31363C;
+  --border-strong: #6B747D;
+  --text: #E8EAED;
+  --text-2: #A8B0B8;
+  --text-muted: #8B949E;
+  --accent: #6CB0FF;
+  --accent-contrast: #0B0D10;
+  --success: #3FB950;
+  --success-tint: #16311F;
+  --success-on-tint: #7EE787;
+  --on-solid: #0B0D10;
+  --warn: #E3B341;
+  --error: #F97066;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+
+  /* Типографика. */
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
+    "Helvetica Neue", Arial, sans-serif;
+  --text-base-size: 14px;
+  --text-base-line: 20px;
+  --text-caption-size: 12px;
+  --text-caption-line: 16px;
+  --text-subtitle-size: 20px;
+  --text-subtitle-line: 28px;
+  --text-title-size: 28px;
+  --text-title-line: 36px;
+
+  /* Отступы, радиусы, высоты контролов. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --radius-panel: 8px;
+  --radius-control: 4px;
+  --radius-button: 12px;
+  --control-h: 32px;
+  --button-lg-h: 44px;
+  --nav-h: 40px;
+  --sidebar-w: 232px;
+
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #F6F7F9;
+  --surface: #FFFFFF;
+  --surface-2: #F0F2F5;
+  --surface-3: #E7EAEE;
+  --border: #E3E6EA;
+  --border-strong: #7F8A95;
+  --text: #14181D;
+  --text-2: #4C555F;
+  --text-muted: #5C6670;
+  --accent: #0B62D6;
+  --accent-contrast: #FFFFFF;
+  --success: #1A7F37;
+  --success-tint: #E8F3EC;
+  --success-on-tint: #15682E;
+  --on-solid: #FFFFFF;
+  --warn: #8A5A00;
+  --error: #B42318;
+  --shadow: 0 10px 30px rgba(20, 24, 29, 0.12);
+
+  color-scheme: light;
+}
+
+/* Система светлая, а тему пользователь не выбирал: берём светлую палитру. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --bg: #F6F7F9;
+    --surface: #FFFFFF;
+    --surface-2: #F0F2F5;
+    --surface-3: #E7EAEE;
+    --border: #E3E6EA;
+    --border-strong: #7F8A95;
+    --text: #14181D;
+    --text-2: #4C555F;
+    --text-muted: #5C6670;
+    --accent: #0B62D6;
+    --accent-contrast: #FFFFFF;
+    --success: #1A7F37;
+    --success-tint: #E8F3EC;
+    --success-on-tint: #15682E;
+    --on-solid: #FFFFFF;
+    --warn: #8A5A00;
+    --error: #B42318;
+    --shadow: 0 10px 30px rgba(20, 24, 29, 0.12);
+
+    color-scheme: light;
+  }
+}

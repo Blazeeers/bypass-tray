@@ -188,6 +188,31 @@ class FileTests(unittest.TestCase):
         self.assertEqual(history.rows(24, now=NOW), [])
         self.assertIsNone(history.summary(24, now=NOW)["uptime_pct"])
 
+    def test_file_never_grows_past_limit(self) -> None:
+        # Предел проверяем на маленьком числе: логика та же, файл короче.
+        with mock.patch.object(history, "MAX_ROWS", 10):
+            for index in range(25):
+                history.append({"checked": NOW + index, "level": "ok",
+                                "verdict": "ok", "items": []})
+            data = history._read()
+        self.assertEqual(len(data), 10)
+        self.assertEqual(data[-1]["at"], NOW + 24)
+
+    def test_read_trims_oversized_file(self) -> None:
+        # Файл, раздутый прошлой версией (или с иным MAX_ROWS), при чтении
+        # отдаёт только хвост: дописывать его поверх уже безопасно.
+        extra = [_row(NOW + index, "ok") for index in range(20)]
+        history._write(extra)
+        with mock.patch.object(history, "MAX_ROWS", 5):
+            data = history._read()
+        self.assertEqual(len(data), 5)
+        self.assertEqual(data[-1]["at"], NOW + 19)
+        # И запись поверх такого файла держит предел, а не старый размах.
+        with mock.patch.object(history, "MAX_ROWS", 5):
+            history.append({"checked": NOW + 20, "level": "ok",
+                            "verdict": "ok", "items": []})
+        self.assertEqual(len(history._read()), 5)
+
 
 class CollectTests(unittest.TestCase):
     """``collect`` пишет историю, но не падает, если та сломалась."""
