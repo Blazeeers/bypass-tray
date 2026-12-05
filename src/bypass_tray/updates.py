@@ -110,15 +110,16 @@ def _latest_tag(repo: str) -> tuple[str, str]:
     return tag, ""
 
 
-def _latest_tags() -> tuple[dict, str]:
+def _latest_tags(skip: tuple[str, ...] = ()) -> tuple[dict, str]:
     """Теги всех репозиториев — параллельно, чтобы не ждать трижды.
 
     Второе значение — текст ошибки, если **ни один** репозиторий не ответил.
     Часовой сбой одного репозитория не делает офлайном всю проверку.
     Ключ ``app`` — последний релиз самой программы, чтобы панель и трей
-    могли сказать «Доступна версия X».
+    могли сказать «Доступна версия X». ``skip`` — компоненты, чей тег уже
+    взят из общего кэша (zapret), чтобы не дёргать GitHub дважды.
     """
-    repos = dict(REPOS)
+    repos = {name: repo for name, repo in REPOS.items() if name not in skip}
     repos["app"] = APP_REPO
     tags: dict[str, str] = {}
     failures: list[str] = []
@@ -349,7 +350,13 @@ def check_all(cfg: dict, state: dict) -> dict:
     ``outdated`` не означает «всё актуально». ``app`` — отдельный блок про
     версию самой программы.
     """
-    latest, network_error = _latest_tags()
+    latest, network_error = _latest_tags(skip=("zapret",))
+    try:
+        release = components.latest_zapret_release()
+    except Exception:  # noqa: BLE001
+        release = None
+    if release and release.get("tag"):
+        latest["zapret"] = str(release["tag"])
     installed = installed_versions(cfg, state)
     present = present_components(cfg)
     seen = state.setdefault("seen_versions", {})
@@ -457,7 +464,13 @@ def update_all(cfg: dict, state: dict, progress=None) -> dict:
     known = state.get("installed")
     known = dict(known) if isinstance(known, dict) else {}
     present = present_components(cfg)
-    latest, network_error = _latest_tags()
+    latest, network_error = _latest_tags(skip=("zapret",))
+    try:
+        release = components.latest_zapret_release()
+    except Exception:  # noqa: BLE001
+        release = None
+    if release and release.get("tag"):
+        latest["zapret"] = str(release["tag"])
     if network_error:
         result["network_error"] = network_error
     versions: dict[str, str] = {}

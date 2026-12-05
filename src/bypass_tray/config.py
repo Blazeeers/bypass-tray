@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -370,6 +371,13 @@ def _log_health_items(problems: list[str]) -> None:
 DEFAULTS: dict = {
     "zapret_dir": "",
     "zapret_bat": "general (ALT).bat",
+    # --- настройки zapret 2.0 (utils\youtube_ws.enabled и game_filter.enabled) ---
+    # YouTube WS: disabled / ws-fake / ws-disorder / ws-disorder2.
+    "youtube_ws_mode": "ws-disorder",
+    # Игровой фильтр: disabled / all / tcp / udp и полосы портов.
+    "game_filter_mode": "disabled",
+    "game_filter_tcp": "",
+    "game_filter_udp": "",
     "tgws_exe": "",
     "tgws_port": 1443,
     # Куда вести Telegram: "xray" — SOCKS5 локального Xray, "tgws" — MTProto
@@ -391,6 +399,9 @@ DEFAULTS: dict = {
     "xray_exe": "",
     # Локальный порт прокси (SOCKS и HTTP на одном порту).
     "xray_port": 10818,
+    # Локальный порт API Xray (StatsService): из него берутся настоящие
+    # цифры трафика. Слушает только 127.0.0.1.
+    "xray_stats_port": 10085,
     # Прописывать прокси в систему, чтобы им пользовались браузеры.
     "xray_system_proxy": True,
     # Куда вести трафик: "blocked" — через VPN только заблокированное,
@@ -427,6 +438,9 @@ DEFAULTS: dict = {
     "autoconnect": False,
     # Принудительно вести YouTube/Discord через VPN (если видео застревает).
     "youtube_via_vpn": False,
+    # Куда вести домены Discord: "zapret" (обход DPI, голос UDP напрямую)
+    # или "vpn" (через Xray). По умолчанию zapret: голос через прокси рвётся.
+    "discord_via": "zapret",
     # Перезапускать клиент Discord с --proxy-server (устарело: теперь Droute
     # ходит через отдельный SOCKS-inbound Xray). По умолчанию выключено.
     "discord_switch_on_zapret": False,
@@ -458,6 +472,19 @@ DEFAULTS: dict = {
     # Проверки сервисов: порядок списка — порядок на дашборде. Старый конфиг
     # без ключа получает этот набор при чтении (с копией файла рядом).
     "health_items": _default_health_items(),
+    # --- мастер и сценарии (Фазы 2–3) ---
+    # Движок интерфейса: web (WebView2) или tk (Tkinter). По умолчанию web;
+    # Tk остаётся запасным и доступен флагом --ui-tk или значением "tk".
+    "ui_engine": "web",
+    # Применённый сценарий для новичков и снимок его значений: по снимку
+    # панель отличает «пользователь поменял сам» от настроек сценария.
+    "scenario_id": "",
+    "scenario_snapshot": {},
+    # Включённые профили (steam, discord, …) и их маршруты. Маршруты хранятся
+    # отдельно от xray_routes: при выключении профиля удаляются только его
+    # собственные записи, пользовательские правила не трогаются.
+    "profiles": [],
+    "profile_routes": {},
 }
 
 #: Режимы маршрутизации Xray. Всё остальное при чтении конфига сводится к
@@ -470,6 +497,18 @@ THEME_MODES = ("auto", "light", "dark")
 
 #: Маршрут Telegram: через Xray (SOCKS5) или через tg-ws-proxy (MTProto).
 TELEGRAM_MODES = ("xray", "tgws")
+
+#: Движки интерфейса: Tkinter и WebView2.
+UI_ENGINES = ("tk", "web")
+
+#: Маршрут Discord: через zapret (обход DPI) или через Xray/VPN.
+DISCORD_VIA_MODES = ("zapret", "vpn")
+
+
+def normalise_ui_engine(value) -> str:
+    """Движок интерфейса из конфига; неизвестное — ``web``."""
+    mode = str(value).strip().lower() if isinstance(value, str) else ""
+    return mode if mode in UI_ENGINES else "web"
 
 
 def normalise_theme_mode(value) -> str:
@@ -501,6 +540,199 @@ def normalise_telegram_mode(value) -> str:
     """Маршрут Telegram; без ключа и при мусоре — ``xray``."""
     mode = str(value).strip().lower() if isinstance(value, str) else ""
     return mode if mode in TELEGRAM_MODES else "xray"
+
+
+def normalise_discord_via(value) -> str:
+    """Маршрут Discord; без ключа и при мусоре — ``zapret``."""
+    mode = str(value).strip().lower() if isinstance(value, str) else ""
+    return mode if mode in DISCORD_VIA_MODES else "zapret"
+
+
+#: Режимы YouTube WS из service.bat 2.0 (utils\youtube_ws.enabled). Без файла
+#: service.bat сам включает ``ws-disorder``.
+YOUTUBE_WS_MODES = ("disabled", "ws-fake", "ws-disorder", "ws-disorder2")
+YOUTUBE_WS_DEFAULT = "ws-disorder"
+
+#: Режимы игрового фильтра (utils\game_filter.enabled): mode=disabled|all|tcp|udp.
+GAME_FILTER_MODES = ("disabled", "all", "tcp", "udp")
+GAME_FILTER_RANGE_DEFAULT = "1024-65535"
+
+#: Полоса портов — только цифры, запятые и дефисы (как в service.bat 2.0).
+_GAME_FILTER_RANGE_RE = re.compile(r"^[0-9,-]+$")
+#: Число порта без ведущих нулей — как шаблон ``[1-9][0-9]*`` в service.bat.
+_GAME_FILTER_NUMBER_RE = re.compile(r"[1-9][0-9]*")
+
+
+def normalise_youtube_ws_mode(value) -> str:
+    """Режим YouTube WS; неизвестное значение — ``ws-disorder``."""
+    mode = str(value).strip().lower() if isinstance(value, str) else ""
+    return mode if mode in YOUTUBE_WS_MODES else YOUTUBE_WS_DEFAULT
+
+
+def normalise_game_filter_mode(value) -> str:
+    """Режим игрового фильтра; мусор — ``disabled``."""
+    mode = str(value).strip().lower() if isinstance(value, str) else ""
+    return mode if mode in GAME_FILTER_MODES else "disabled"
+
+
+def normalise_game_filter(value) -> str:
+    """Полоса портов игрового фильтра: цифры, запятые, дефисы.
+
+    Пробелы вырезаются — service.bat делает то же перед проверкой. Всё
+    остальное даёт пустую строку: значение уходит в аргументы winws2, где
+    мусор опаснее отсутствия настройки.
+    """
+    if not isinstance(value, str):
+        return ""
+    text = value.replace(" ", "").strip()
+    if not text or not _GAME_FILTER_RANGE_RE.match(text):
+        return ""
+    for item in text.split(","):
+        bounds = item.split("-")
+        # service.bat принимает только ``[1-9][0-9]*``: ``0100`` для него мусор.
+        if len(bounds) > 2 or not all(
+                _GAME_FILTER_NUMBER_RE.fullmatch(part) for part in bounds):
+            return ""
+        numbers = [int(part) for part in bounds]
+        if any(number > 65535 for number in numbers):
+            return ""
+        if len(numbers) == 2 and numbers[0] > numbers[1]:
+            return ""
+    return text
+
+
+def _zapret_utils_dir(zapret_dir) -> Path | None:
+    """Каталог ``utils`` установки zapret; ``None`` — путь не задан."""
+    if not zapret_dir:
+        return None
+    try:
+        return Path(zapret_dir) / "utils"
+    except (TypeError, ValueError):
+        return None
+
+
+def youtube_ws_status(zapret_dir) -> dict:
+    """Состояние YouTube WS по факту формата service.bat 2.0.
+
+    Файл ``utils\\youtube_ws.enabled`` — одна строка ``mode=<режим>``; если
+    файла нет, service.bat считает режим ``ws-disorder``.
+    """
+    directory = _zapret_utils_dir(zapret_dir)
+    path = directory / "youtube_ws.enabled" if directory is not None else None
+    mode = YOUTUBE_WS_DEFAULT
+    present = False
+    if path is not None:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            present = True
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip().lower() == "mode":
+                mode = value
+                break
+    return {
+        "mode": normalise_youtube_ws_mode(mode),
+        "file": str(path) if path is not None else "",
+        "present": present,
+    }
+
+
+def set_youtube_ws(zapret_dir, mode) -> bool:
+    """Пишет ``utils\\youtube_ws.enabled`` в формате service.bat 2.0."""
+    directory = _zapret_utils_dir(zapret_dir)
+    if directory is None:
+        return False
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    value = normalise_youtube_ws_mode(mode)
+    # atomic_write идёт через text-mode: "\n" превратится в CRLF, как у файлов
+    # service.bat (cmd читает родные строки).
+    return atomic_write(directory / "youtube_ws.enabled", f"mode={value}\n")
+
+
+def game_filter_status(zapret_dir) -> dict:
+    """Состояние игрового фильтра из ``utils\\game_filter.enabled``.
+
+    Формат service.bat 2.0: строки ``mode=``, ``tcp=``, ``udp=``; без файла
+    режим выключен, полосы — ``1024-65535``.
+    """
+    directory = _zapret_utils_dir(zapret_dir)
+    path = directory / "game_filter.enabled" if directory is not None else None
+    mode = "disabled"
+    tcp = ""
+    udp = ""
+    present = False
+    if path is not None:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            present = True
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            name, sep, value = line.partition("=")
+            key = name.strip().lower()
+            value = value.strip()
+            if key == "mode":
+                mode = value
+            elif key == "all":
+                # Голая строка «all» у service.bat включает оба протокола.
+                mode = "all"
+            elif key == "tcp":
+                if value:
+                    tcp = value
+                else:
+                    mode = "tcp"
+            elif key == "udp":
+                if value:
+                    udp = value
+                else:
+                    mode = "udp"
+    return {
+        "mode": normalise_game_filter_mode(mode),
+        "tcp": normalise_game_filter(tcp) or GAME_FILTER_RANGE_DEFAULT,
+        "udp": normalise_game_filter(udp) or GAME_FILTER_RANGE_DEFAULT,
+        "file": str(path) if path is not None else "",
+        "present": present,
+    }
+
+
+def set_game_filter(zapret_dir, mode, tcp=None, udp=None) -> bool:
+    """Пишет ``utils\\game_filter.enabled`` в формате service.bat 2.0.
+
+    Негодная полоса портов заменяется прежней из файла (или умолчанием
+    1024-65535), чтобы запись никогда не ломала запуск winws2.
+    """
+    directory = _zapret_utils_dir(zapret_dir)
+    if directory is None:
+        return False
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    previous = game_filter_status(zapret_dir)
+
+    def port_range(value, prior: str) -> str:
+        # ``None`` — «не менять»; пустая строка — явный сброс к умолчанию;
+        # мусор оставляет прежнюю полосу, чтобы запись не ломала winws2.
+        if value is None:
+            return normalise_game_filter(prior) or GAME_FILTER_RANGE_DEFAULT
+        text = str(value).strip()
+        if not text:
+            return GAME_FILTER_RANGE_DEFAULT
+        return (normalise_game_filter(text)
+                or normalise_game_filter(prior)
+                or GAME_FILTER_RANGE_DEFAULT)
+
+    tcp_text = port_range(tcp, previous["tcp"])
+    udp_text = port_range(udp, previous["udp"])
+    text = (f"mode={normalise_game_filter_mode(mode)}\n"
+            f"tcp={tcp_text}\n"
+            f"udp={udp_text}\n")
+    return atomic_write(directory / "game_filter.enabled", text)
 
 
 def normalise_tun_enabled(value) -> bool:
@@ -559,13 +791,15 @@ def _drives() -> list[Path]:
 
 
 def _is_zapret_dir(path: Path) -> bool:
-    """Папка zapret: есть `bin\\winws.exe` или хотя бы `general*.bat`."""
+    """Папка zapret: ядро `bin\\winws(.2).exe` или хотя бы `general*.bat`."""
     try:
         if not path.is_dir():
             return False
     except OSError:
         return False
     if (path / "bin" / "winws.exe").is_file():
+        return True
+    if (path / "bin" / "winws2.exe").is_file():
         return True
     try:
         return next(path.glob("general*.bat"), None) is not None
@@ -749,6 +983,14 @@ def load_config() -> dict:
     # Как и routing_mode: отсутствие ключа — "xray" без перезаписи файла,
     # неизвестное значение сводится к "xray" и сохраняется нормализованным.
     cfg["telegram_mode"] = normalise_telegram_mode(cfg.get("telegram_mode"))
+    # Маршрут Discord: без ключа — zapret, мусор тоже сводится к нему.
+    cfg["discord_via"] = normalise_discord_via(cfg.get("discord_via"))
+    # Настройки zapret 2.0 (utils\*.enabled): мусор сводится к умолчаниям без
+    # перезаписи файла — как у telegram_mode, ключи лягут при первом сохранении.
+    cfg["youtube_ws_mode"] = normalise_youtube_ws_mode(cfg.get("youtube_ws_mode"))
+    cfg["game_filter_mode"] = normalise_game_filter_mode(cfg.get("game_filter_mode"))
+    cfg["game_filter_tcp"] = normalise_game_filter(cfg.get("game_filter_tcp"))
+    cfg["game_filter_udp"] = normalise_game_filter(cfg.get("game_filter_udp"))
     # TUN: типы приводятся здесь, чтобы ручной config.json с мусором не
     # включал туннель и не ломал аргументы netsh.
     cfg["tun_enabled"] = normalise_tun_enabled(cfg.get("tun_enabled"))
@@ -786,6 +1028,8 @@ def load_config() -> dict:
              and data.get("routing_mode") != cfg["routing_mode"])
             or ("telegram_mode" in data
                 and data.get("telegram_mode") != cfg["telegram_mode"])
+            or ("discord_via" in data
+                and data.get("discord_via") != cfg["discord_via"])
             or ("xray_links" in data
                 and data.get("xray_links") != cfg["xray_links"])
             or ("theme_mode" in data
@@ -818,6 +1062,26 @@ def load_config() -> dict:
     _HEALTH_ITEMS_REPORT = list(health_problems)
     if health_problems:
         _log_health_items(health_problems)
+    # Новые ключи Фаз 2–3 приводятся к типу без перезаписи файла: отсутствие
+    # ключа у старого конфига и мусор в правленом вручную не должны ронять
+    # панель. Значения-умолчания копируются, чтобы не делить изменяемые
+    # объекты с ``DEFAULTS``.
+    cfg["ui_engine"] = normalise_ui_engine(cfg.get("ui_engine"))
+    cfg["scenario_id"] = str(cfg.get("scenario_id") or "").strip()
+    snapshot = cfg.get("scenario_snapshot")
+    cfg["scenario_snapshot"] = dict(snapshot) if isinstance(snapshot, dict) else {}
+    raw_profiles = cfg.get("profiles")
+    if isinstance(raw_profiles, str):
+        raw_profiles = [raw_profiles]
+    normalised_profiles: list[str] = []
+    if isinstance(raw_profiles, (list, tuple)):
+        for item in raw_profiles:
+            profile_id = item.strip() if isinstance(item, str) else ""
+            if profile_id and profile_id not in normalised_profiles:
+                normalised_profiles.append(profile_id)
+    cfg["profiles"] = normalised_profiles
+    profile_routes = cfg.get("profile_routes")
+    cfg["profile_routes"] = dict(profile_routes) if isinstance(profile_routes, dict) else {}
     if legacy_theme:
         # Переименование ключа — тоже миграция: файл пишется с ``theme_mode``.
         changed = True

@@ -112,9 +112,14 @@ class CheckAllTests(unittest.TestCase):
             patcher = mock.patch.object(updates, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Релиз zapret берётся из кэша components — в тесте сети нет.
+        patcher = mock.patch.object(
+            updates.components, "latest_zapret_release", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_offline_gives_app_block_without_error(self) -> None:
-        with mock.patch.object(updates, "_latest_tags", lambda: OFFLINE):
+        with mock.patch.object(updates, "_latest_tags", lambda *a, **k: OFFLINE):
             report = updates.check_all({"zapret_dir": "", "tgws_exe": ""}, {})
         app = report.get("app") or {}
         self.assertIn("app", report)
@@ -126,7 +131,7 @@ class CheckAllTests(unittest.TestCase):
 
     def test_new_app_tag_marks_outdated_with_url(self) -> None:
         tags = {"app": "v0.7.0", "zapret": "", "tgwsproxy": "", "xray": ""}
-        with mock.patch.object(updates, "_latest_tags", lambda: (tags, "")):
+        with mock.patch.object(updates, "_latest_tags", lambda *a, **k: (tags, "")):
             report = updates.check_all({"zapret_dir": "", "tgws_exe": ""}, {})
         app = report["app"]
         self.assertTrue(app["outdated"])
@@ -136,13 +141,13 @@ class CheckAllTests(unittest.TestCase):
 
     def test_same_version_is_not_outdated(self) -> None:
         tags = {"app": "v0.6.9", "zapret": "", "tgwsproxy": "", "xray": ""}
-        with mock.patch.object(updates, "_latest_tags", lambda: (tags, "")):
+        with mock.patch.object(updates, "_latest_tags", lambda *a, **k: (tags, "")):
             report = updates.check_all({"zapret_dir": "", "tgws_exe": ""}, {})
         self.assertFalse(report["app"]["outdated"])
 
     def test_present_component_without_version_is_outdated(self) -> None:
         tags = {"app": "", "zapret": "v1.10.4", "tgwsproxy": "", "xray": ""}
-        with mock.patch.object(updates, "_latest_tags", lambda: (tags, "")), \
+        with mock.patch.object(updates, "_latest_tags", lambda *a, **k: (tags, "")), \
                 mock.patch.object(updates, "present_components", lambda cfg: {
                     "zapret": True, "tgwsproxy": False, "xray": False,
                     "refilter": True, "service": False}):
@@ -151,7 +156,7 @@ class CheckAllTests(unittest.TestCase):
 
     def test_service_zapret_is_neither_outdated_nor_missing(self) -> None:
         tags = {"app": "", "zapret": "v1.10.4", "tgwsproxy": "", "xray": ""}
-        with mock.patch.object(updates, "_latest_tags", lambda: (tags, "")), \
+        with mock.patch.object(updates, "_latest_tags", lambda *a, **k: (tags, "")), \
                 mock.patch.object(updates, "present_components", lambda cfg: {
                     "zapret": True, "tgwsproxy": False, "xray": False,
                     "refilter": True, "service": True}):
@@ -172,12 +177,17 @@ class UpdateAllWritesVersionsTests(unittest.TestCase):
         self.target = Path(self._tmp.name) / "zapret"
         self.target.mkdir()
         (self.target / "general.bat").write_text("@echo off", encoding="utf-8")
+        # Тег релиза zapret в тесте не запрашиваем: кэш components обнулён.
+        patcher = mock.patch.object(
+            updates.components, "latest_zapret_release", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_install_records_zapret_and_tgws_versions(self) -> None:
         tags = {"zapret": "v1.10.4", "tgwsproxy": "v1.11.2", "xray": "v26.10.29"}
         cfg = {"zapret_dir": str(self.target), "tgws_exe": ""}
         state: dict = {}
-        with mock.patch.object(updates, "_latest_tags", lambda: (tags, "")), \
+        with mock.patch.object(updates, "_latest_tags", lambda *a, **k: (tags, "")), \
                 mock.patch.object(updates.status, "service_image_path", lambda: ""), \
                 mock.patch.object(updates, "present_components", lambda c: {
                     "zapret": False, "tgwsproxy": False, "xray": False,
@@ -209,7 +219,7 @@ class UpdateAllWritesVersionsTests(unittest.TestCase):
         state = {"installed": {"zapret": "v1.10.4", "tgws": "v1.11.2",
                                "xray": "26.10.29"}}
         calls: list[str] = []
-        with mock.patch.object(updates, "_latest_tags", lambda: (tags, "")), \
+        with mock.patch.object(updates, "_latest_tags", lambda *a, **k: (tags, "")), \
                 mock.patch.object(updates.status, "service_image_path", lambda: ""), \
                 mock.patch.object(updates, "present_components", lambda c: {
                     "zapret": True, "tgwsproxy": True, "xray": True,

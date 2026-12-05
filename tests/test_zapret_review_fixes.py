@@ -131,7 +131,8 @@ class PersistFlagTests(TempData):
         with mock.patch.object(app.config, "load_config",
                                return_value={"zapret_dir": str(self.data)}), \
                 mock.patch.object(app.health, "load_cache", return_value=None), \
-                mock.patch.object(app, "Panel", lambda controller: object()):
+                mock.patch.object(app, "make_panel",
+                                  lambda controller, engine: object()):
             tray = app.TrayApp()
         self.assertTrue(tray._zapret_user_off)
         self.assertTrue(tray._zapret_off_pending)

@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import actions, config, health, status
+from . import actions, config, health, status, zapret_core
 
 PROBE_MARKER = "ZAPRET_CMD"
 PROBE_PREFIX = "_bypass_probe_"
@@ -121,7 +121,7 @@ USER_AGENT = (
 
 
 def extract_command(bat_path: Path, timeout: int = 40) -> str:
-    """Возвращает раскрытую командную строку ``winws.exe`` из сценария.
+    """Возвращает раскрытую командную строку ``winws(.2).exe`` из сценария.
 
     Требует права на запись в папку zapret (копия кладётся рядом, иначе
     ``%~dp0`` в сценарии укажет не туда и пути в аргументах будут неверными).
@@ -170,12 +170,22 @@ def extract_command(bat_path: Path, timeout: int = 40) -> str:
             pass
 
     stdout = actions._decode(completed.stdout)
-    for line in stdout.splitlines():
+    lines = stdout.splitlines()
+    for index, line in enumerate(lines):
         line = line.strip()
-        if line.startswith(PROBE_MARKER):
-            command = line[len(PROBE_MARKER):].strip()
-            if "winws.exe" in command.lower():
-                return command
+        if not line.startswith(PROBE_MARKER):
+            continue
+        # В 2.0 между переносами `^` стоят пустые строки: cmd кладёт в echo
+        # перевод строки, и команда приходит несколькими строками. Разбор по
+        # первой строке обрезал её — служба получала неполную команду и
+        # падала на старте, поэтому склеиваем всё, что идёт после маркера.
+        command = " ".join(
+            [line[len(PROBE_MARKER):].strip()]
+            + [extra.strip() for extra in lines[index + 1:]]
+        ).strip()
+        # v2 запускает winws2.exe; оба поколения принимаются.
+        if zapret_core.from_cmdline(command):
+            return command
     return ""
 
 
@@ -388,11 +398,44 @@ def measure(timeout: float = 6.0, budget: float | None = None) -> dict:
 # ---- установка службы -----------------------------------------------------
 
 
-def install_service(command: str, name: str = status.ZAPRET_SERVICE) -> bool:
-    """Прописывает команду в службу zapret (создаёт или перенастраивает)."""
+def _service_root(zapret_dir: Path | None) -> Path:
+    """Папка установки zapret для проверки пути winws."""
+    if zapret_dir is not None:
+        return Path(zapret_dir)
+    try:
+        raw = str((config.load_config() or {}).get("zapret_dir") or "").strip()
+    except (OSError, ValueError):
+        raw = ""
+    if not raw:
+        raise ValueError("не задана папка zapret")
+    return Path(raw)
+
+
+def install_service(command: str, name: str = status.ZAPRET_SERVICE,
+                    zapret_dir: Path | None = None) -> bool:
+    """Прописывает команду в службу zapret (создаёт или перенастраивает).
+
+    ``binPath`` собирается явно: путь к exe берётся абсолютным и в кавычках,
+    иначе ``sc.exe`` режет его по первому пробелу. Exe обязан лежать внутри
+    папки zapret — служба не должна запускать что-то из чужого каталога.
+    """
+    exe, rest = split_command(command)
+    root = _service_root(zapret_dir).resolve()
+    exe_path = Path(exe)
+    if not exe_path.is_absolute():
+        exe_path = root / exe_path
+    exe_path = exe_path.resolve()
+    if not exe_path.is_relative_to(root):
+        raise ValueError(f"winws вне папки zapret: {exe_path}")
+    if exe_path.name.lower() == "winws2.exe" and not re.search(r"--chdir(?:=|\s|$)", rest):
+        # У службы рабочий каталог системный, а 2.0 ищет `..\lua\*` и `.\*`
+        # от каталога exe (так делает и официальный service.bat). Без этого
+        # `--lua-init=@"..\lua\..."` не находится и winws2 выходит сразу.
+        rest = f"--chdir {rest}".strip()
+    bin_path = f'"{exe_path}"' + (f" {rest}" if rest else "")
     exists = actions.service_state(name) in ("running", "stopped")
     verb = "config" if exists else "create"
-    args = ["sc.exe", verb, name, "binPath=", command]
+    args = ["sc.exe", verb, name, "binPath=", bin_path]
     if not exists:
         args += ["DisplayName=", "zapret", "start=", "auto"]
     if actions.is_admin():
@@ -451,15 +494,17 @@ def _restore_obhod(cfg: dict, original: str, bat: str | None, emit,
             return True
     elif original:
         try:
-            if install_service(original) and _service_start(emit):
+            root = cfg.get("zapret_dir") or None
+            if install_service(original, zapret_dir=root) and _service_start(emit):
                 return True
-        except (OSError, subprocess.SubprocessError, PermissionError) as exc:
+        except (OSError, subprocess.SubprocessError, PermissionError,
+                ValueError) as exc:
             emit(f"Служба не восстановлена: {exc}")
     if bat:
         name = Path(bat).name
         try:
             actions.start_zapret(cfg, name)
-        except (OSError, PermissionError, FileNotFoundError) as exc:
+        except (OSError, PermissionError, FileNotFoundError, ValueError) as exc:
             emit(f"Запуск «{name}» не удался: {exc}")
         else:
             if _wait_winws():
@@ -608,8 +653,9 @@ def sweep(
                  f"{best.get('bytes', 0) // 1024} КБ)")
             if install_best:
                 try:
-                    ok = install_service(best["command"])
-                except (OSError, subprocess.SubprocessError, PermissionError) as exc:
+                    ok = install_service(best["command"], zapret_dir=zapret_dir)
+                except (OSError, subprocess.SubprocessError, PermissionError,
+                        ValueError) as exc:
                     ok = False
                     emit(f"sc.exe не отработал: {exc}")
                 report["installed"] = ok

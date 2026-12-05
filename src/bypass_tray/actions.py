@@ -19,6 +19,7 @@ try:
 except ImportError:  # pragma: no cover
     psutil = None
 
+from . import status
 from .status import ZAPRET_SERVICE, is_admin, port_open
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform.startswith("win") else 0
@@ -910,6 +911,8 @@ def _stop_all_lines(stop_service: bool, drivers: list[str]) -> list[str]:
     if stop_service:
         parts.append(f"sc.exe stop {ZAPRET_SERVICE}")
     parts.append("taskkill /f /im winws.exe")
+    # zapret 2.0 работает на winws2.exe; старое имя оставлено для v1.
+    parts.append("taskkill /f /im winws2.exe")
     if drivers:
         # Дать winws завершиться и отпустить драйвер до его остановки.
         parts.append("ping -n 2 127.0.0.1 >nul")
@@ -984,6 +987,42 @@ def _ensure_windivert(timeout: float = 3.0) -> str:
     return service_state("WinDivert")
 
 
+def resolve_bat(cfg: dict, name: str) -> Path:
+    """Путь сценария zapret: имя из статуса или путь внутри папки zapret.
+
+    Имена сценариев приходят из UI и конфига, поэтому абсолютные пути и
+    ``..`` отбрасываются: служба и ``cmd /c`` не должны запускать файл из
+    чужого каталога. Штатный случай — имя из ``status.collect()["zapret"]
+    ["bats"]``, то есть реально существующий ``general*.bat``.
+    """
+    raw_dir = str((cfg or {}).get("zapret_dir") or "").strip()
+    if not raw_dir:
+        raise FileNotFoundError("Не задана папка zapret")
+    text = str(name or "").strip()
+    if not text:
+        raise FileNotFoundError("Не указан сценарий zapret")
+    root = Path(raw_dir).resolve()
+    try:
+        known = status.collect(cfg).get("zapret", {}).get("bats") or []
+    except (OSError, ValueError, KeyError):
+        # Статус — подсказка, а не граница безопасности: без него решает
+        # проверка вложенности ниже. AttributeError не ловится намеренно:
+        # это признак ошибки в коде, а не сбой опроса (так отсутствующий
+        # `status` в модуле годами глотал NameError).
+        known = []
+    if text in known:
+        return root / text
+    candidate = Path(text)
+    if candidate.is_absolute() or candidate.drive:
+        raise ValueError(f"Сценарий вне папки zapret: {text}")
+    if any(part == ".." for part in candidate.parts):
+        raise ValueError(f"Сценарий вне папки zapret: {text}")
+    target = (root / candidate).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"Сценарий вне папки zapret: {text}")
+    return target
+
+
 def start_zapret(cfg: dict, bat: str | None = None) -> dict:
     """Запускает выбранный ``general*.bat`` (для установки без службы)."""
     raw_dir = str(cfg.get("zapret_dir") or "").strip()
@@ -991,7 +1030,7 @@ def start_zapret(cfg: dict, bat: str | None = None) -> dict:
         raise FileNotFoundError("Не задана папка zapret")
     zapret_dir = Path(raw_dir)
     bat_name = bat or cfg.get("zapret_bat") or "general (ALT).bat"
-    path = zapret_dir / bat_name
+    path = resolve_bat(cfg, str(bat_name))
     if not path.is_file():
         raise FileNotFoundError(f"Не найден сценарий стратегии: {path}")
     # Запускаем копию без проверки обновлений: она и открывает браузер.
