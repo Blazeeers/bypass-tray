@@ -1,0 +1,608 @@
+/* Схема подключения: WAN → TUN → развилка DIRECT / ZAPRET / VPN / TGWS.
+   Только токены из tokens.css — своих цветов нет. */
+
+.map-card {
+  padding-bottom: var(--space-3);
+}
+
+.map {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 380px;
+  padding: var(--space-1) 0 var(--space-2);
+}
+
+/* Две колонки: слева исток WAN, справа пять веток ровным шагом
+   (DIRECT / ZAPRET / VPN / TGWS / TUN), над ними — заголовок адресатов. */
+.map-grid {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "wan dests-title"
+    "wan branches";
+  column-gap: var(--space-5);
+  row-gap: 12px;
+  align-items: stretch;
+}
+
+/* Линии рисует JS: viewBox равен размеру контейнера, координаты — CSS-пиксели. */
+.map-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.map-line {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.map-line.is-active {
+  stroke: var(--accent);
+}
+
+.map-line.is-muted {
+  stroke: var(--text-muted);
+  stroke-dasharray: 4 6;
+  opacity: 0.8;
+}
+
+/* Линия к адресату: тонкая, цвет узла-владельца; выключенный владелец —
+   пунктир и приглушение. Правила идут после .map-line.is-muted, чтобы
+   приглушённая линия адресата была тоньше и светлее шинной. */
+.map-line--dest {
+  stroke-width: 1;
+  stroke: var(--accent);
+}
+
+.map-line--dest.is-muted {
+  stroke: var(--text-muted);
+  stroke-dasharray: 3 4;
+  opacity: 0.55;
+}
+
+/* Поток по активной линии — только тем, кто не просил меньше движения. */
+@media (prefers-reduced-motion: no-preference) {
+  .map-line.is-active.map-line--flow {
+    stroke-dasharray: 6 8;
+    animation: map-flow 1.6s linear infinite;
+  }
+}
+
+@keyframes map-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+/* ---- узел схемы ------------------------------------------------------ */
+
+.map-node {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  /* Уже 190 px текст в узле ломается по буквам — держим минимум. */
+  min-width: 190px;
+  padding: 10px 12px;
+  white-space: normal;
+  word-break: normal;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-2);
+}
+
+/* Исток стоит в колонке 140 px: там 190 px не нужны, текст переносится
+   по словам, а не по буквам. */
+.map-node--wan,
+.map-node--tun {
+  min-width: 0;
+}
+
+.map-node--wan {
+  grid-area: wan;
+  align-self: start;
+}
+
+/* TUN — пятая ветвь того же столбца: узел стоит под остальными. */
+.map-node--tun {
+  grid-column: 2;
+  grid-row: 5;
+  align-self: start;
+}
+
+/* Ветки: чип слева, узел в центре, адресаты справа; пять ровных строк. */
+.map-branches {
+  grid-area: branches;
+  display: grid;
+  grid-template-columns: minmax(132px, max-content) minmax(190px, 1fr) minmax(250px, 1.2fr);
+  grid-template-rows: repeat(5, auto);
+  column-gap: 16px;
+  row-gap: 12px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+/* Строки и колонки заданы явно: пустая группа адресатов не сдвигает соседей. */
+.map-branches .map-chip {
+  grid-column: 1;
+}
+
+.map-branches .map-node {
+  grid-column: 2;
+  align-self: start;
+  min-width: 190px;
+}
+
+.map-chip--direct,
+.map-node--direct,
+.map-dests[data-owner="direct"] {
+  grid-row: 1;
+}
+
+.map-chip--zapret,
+.map-node--zapret,
+.map-dests[data-owner="zapret"] {
+  grid-row: 2;
+}
+
+.map-chip--vpn,
+.map-node--vpn,
+.map-dests[data-owner="vpn"] {
+  grid-row: 3;
+}
+
+.map-chip--tgws,
+.map-node--tgws,
+.map-dests[data-owner="tgws"] {
+  grid-row: 4;
+}
+
+/* Пятая ветвь: панель с чипом TUN и постоянной подписью, справа — узел. */
+.map-tun-panel {
+  grid-column: 1;
+  grid-row: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  align-self: start;
+}
+
+.map-tun-panel__hint {
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  text-align: center;
+}
+
+/* Заголовок колонки адресатов: стоит над ветками, у правого края. */
+.map-dests-title {
+  grid-area: dests-title;
+  align-self: end;
+  justify-self: end;
+  padding: 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+/* ---- адресаты: карточки справа от веток ------------------------------ */
+
+.map-dests {
+  grid-column: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.map-dests:empty {
+  display: none;
+}
+
+.map-dest {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--text);
+  /* Карточка — не кнопка: клик ничего не делает, курсор обычный. */
+  cursor: default;
+}
+
+/* Длинное имя адресата («Заблокированные сайты») не режем многоточием в одну
+   строку: разрешаем перенос до двух строк, дальше — тот же clamp. */
+.map-dest__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--text-base-size);
+  font-weight: 600;
+  line-height: var(--text-base-line);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.map-dest__detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.map-dest__state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+/* Итог проверки адресата: цвет слова и его точки-индикатора. */
+.map-dest__state--ok {
+  color: var(--success);
+}
+
+.map-dest__state--fail {
+  color: var(--error);
+}
+
+.map-dest__state--unknown {
+  color: var(--text-muted);
+}
+
+.map-dest__state--ok .dot {
+  background: var(--success);
+}
+
+.map-dest__state--fail .dot {
+  background: var(--error);
+}
+
+.map-dest__state--unknown .dot {
+  background: var(--text-muted);
+}
+
+/* Проба адресата: кнопка «Проверить», спиннер на время и итог. */
+.map-dest__probe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.map-dest__probe-btn {
+  margin-top: 2px;
+}
+
+/* Спиннер в строку статуса адресата — меньше базового. */
+.spinner--sm {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border-width: 2px;
+}
+
+
+.map-node.is-active {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.map-node.is-muted {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.map-node__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.map-node__icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--text-2);
+}
+
+.map-node__title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-node__head .dot {
+  margin-left: auto;
+}
+
+.map-node__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+/* Главное значение узла: «включён», «выключен», «доменов: N». */
+.map-node__main {
+  color: var(--text);
+  font-size: var(--text-base-size);
+  font-weight: 600;
+  line-height: var(--text-base-line);
+}
+
+.map-node.is-muted .map-node__main {
+  color: var(--text-muted);
+}
+
+/* Скорости и пинг: каждая величина — своя строка, внутри строки без переносов. */
+.map-node__metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.map-node__row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.map-node__meta {
+  color: var(--text-muted);
+}
+
+.map-node__value {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- профили внутри узла: чипы под телом ----------------------------- */
+
+.map-node__profiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+/* Нет включённых профилей — не держим пустой отступ в узле. */
+.map-node__profiles:empty {
+  display: none;
+}
+
+.map-profile {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+
+/* Профиль включён, но требует TUN, а тот выключен. */
+.map-profile.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  color: var(--text);
+}
+
+.map-profile__icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+/* Базовый .icon — 18 px, в чипе 24 px крупнее текста. */
+.map-profile__icon .icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+
+.map-profile__dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.map-profile__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* На клиенте 1024 px карточка даёт веткам ~410 px, а три колонки просят 604:
+   колонка истока и адресатов ужимаются, узел держит свои 190 px. */
+@media (max-width: 1200px) {
+  .map-grid {
+    grid-template-columns: minmax(132px, 140px) minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .map-branches {
+    grid-template-columns: minmax(132px, max-content) minmax(190px, 1fr) minmax(200px, 1fr);
+  }
+}
+
+/* ---- чип на линии ---------------------------------------------------- */
+
+.map-chip {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 132px;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Каждый чип ветки лежит на своей линии и все они одной ширины. */
+.map-branches .map-chip {
+  align-self: center;
+  justify-self: stretch;
+  width: 100%;
+}
+
+.map-chip:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.map-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.map-chip.is-active {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--text);
+  font-weight: 600;
+}
+
+.map-chip.is-muted {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.map-chip__dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.map-chip.is-active .map-chip__dot {
+  background: var(--accent);
+}
+
+/* ---- полоса статуса внизу схемы -------------------------------------- */
+
+.map-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+  padding-block: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.map-status__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.map-status__time {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+/* ---- узкий экран: одна колонка, ветки списком, связей SVG нет -------- */
+
+@media (max-width: 900px) {
+  .map-grid {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  /* В колонке align-self из десктопа работает по ширине — узел сжимался. */
+  .map-node--tun {
+    align-self: stretch;
+  }
+
+  .map-svg {
+    display: none;
+  }
+
+  .map-branches {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  /* Адресаты идут под своим узлом списком: связи SVG на узком экране нет. */
+  .map-dests {
+    margin: 0 0 var(--space-3) var(--space-4);
+  }
+
+  .map-dests-title {
+    align-self: flex-start;
+    margin-top: var(--space-2);
+  }
+
+  .map-chip {
+    width: 100%;
+  }
+
+  /* В колонке align-self:start сжимает узел по содержимому — тянем на всю ширину. */
+  .map-branches .map-node {
+    align-self: stretch;
+  }
+
+  /* Панель TUN в колонке тянем на всю ширину: align-self:start сжимал её. */
+  .map-tun-panel {
+    align-self: stretch;
+  }
+}

@@ -27,6 +27,9 @@ from bypass_tray import config, health, theme, ui  # noqa: E402
 from bypass_tray.settings_ui import (  # noqa: E402
     SettingsPage, validate_health_item,
 )
+from tests.helpers import enable_test_mode  # noqa: E402
+
+enable_test_mode()
 
 BUILTIN_ORDER = ["zapret", "youtube", "discord", "deepseek",
                  "telegram", "tgwsproxy", "vpn"]
@@ -37,6 +40,7 @@ def _tk_available() -> bool:
         import tkinter as tk
 
         root = tk.Tk()
+        root.withdraw()
         root.destroy()
         return True
     except Exception:  # noqa: BLE001
@@ -135,6 +139,7 @@ class SaveOrderTests(_TempData):
         from tests.smoke_test import FakeController
 
         self.root = tk.Tk()
+        self.root.withdraw()
         self.addCleanup(self.root.destroy)
         self.fake = FakeController()
         self.fake.cfg["health_items"] = config._default_health_items()
@@ -198,6 +203,7 @@ class PanelVisibilityTests(_TempData):
         from tests.smoke_test import FakeController
 
         self.root = tk.Tk()
+        self.root.withdraw()
         self.addCleanup(self.root.destroy)
         self.fake = FakeController()
         self.fake.cfg["health_items"] = config._default_health_items()

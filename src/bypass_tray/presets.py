@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
-from .config import DEFAULTS, normalise_routing_mode
+from .config import (DEFAULTS, normalise_game_filter, normalise_game_filter_mode,
+                     normalise_routing_mode, normalise_telegram_mode,
+                     normalise_youtube_ws_mode)
 
 #: Упорядоченный список сценариев.
 #:
@@ -128,3 +130,196 @@ def active(cfg: dict) -> str | None:
         if _matches(cfg, preset["values"]):
             return str(preset["id"])
     return None
+
+
+# ---- сценарии для новичков ------------------------------------------------
+#
+# Второй, независимый слой: сценарий знает про файлы zapret 2.0 (YouTube WS,
+# игровой фильтр) и про перезапуск сервисов. ``values`` — по-прежнему только
+# ключи ``config.DEFAULTS``; ``files`` — содержимое ``utils\*.enabled``;
+# ``restart`` — что перезапустить после применения. Сам сценарий ничего не
+# пишет: сохранение, файлы и перезапуск — дело вызывающего.
+
+SCENARIOS: list[dict] = [
+    {
+        "id": "just",
+        "title": "Просто работает",
+        "hint": "Заблокированное из списка идёт через VPN, YouTube и Discord "
+                "остаются под zapret. Так настроено по умолчанию.",
+        "level": "beginner",
+        "values": {
+            "routing_mode": "blocked",
+            "youtube_via_vpn": False,
+            "blocked_list_enabled": True,
+            "youtube_ws_mode": "ws-disorder",
+            "game_filter_mode": "disabled",
+            "game_filter_tcp": "",
+            "game_filter_udp": "",
+            "telegram_mode": "xray",
+            "droute_enabled": False,
+            "tun_enabled": False,
+        },
+        "files": {"youtube_ws": "ws-disorder", "game_filter": "disabled"},
+        "restart": ("zapret",),
+        "warn": [],
+    },
+    {
+        "id": "games",
+        "title": "Игры",
+        "hint": "Игровой фильтр zapret для TCP и UDP: меньше лагов в онлайн-"
+                "играх. Часть трафика по-прежнему идёт через VPN.",
+        "level": "beginner",
+        "values": {
+            "routing_mode": "blocked",
+            "youtube_via_vpn": False,
+            "blocked_list_enabled": True,
+            "youtube_ws_mode": "ws-disorder",
+            "game_filter_mode": "all",
+            "game_filter_tcp": "1024-65535",
+            "game_filter_udp": "1024-65535",
+            "telegram_mode": "xray",
+            "droute_enabled": False,
+            "tun_enabled": False,
+        },
+        "files": {"youtube_ws": "ws-disorder", "game_filter": "all"},
+        "restart": ("zapret",),
+        "warn": [
+            "Ядерные античиты (Vanguard, Faceit и подобные) конфликтуют с "
+            "WinDivert: пока защита активна, игровой фильтр может не работать.",
+        ],
+    },
+    {
+        "id": "streams",
+        "title": "Стримы",
+        "hint": "YouTube под zapret с режимом WS: видео и трансляции идут "
+                "стабильнее. Игровой фильтр выключен.",
+        "level": "beginner",
+        "values": {
+            "routing_mode": "blocked",
+            "youtube_via_vpn": False,
+            "blocked_list_enabled": True,
+            "youtube_ws_mode": "ws-disorder",
+            "game_filter_mode": "disabled",
+            "game_filter_tcp": "",
+            "game_filter_udp": "",
+            "telegram_mode": "xray",
+            "droute_enabled": False,
+            "tun_enabled": False,
+        },
+        "files": {"youtube_ws": "ws-disorder", "game_filter": "disabled"},
+        "restart": ("zapret",),
+        "warn": [
+            "OBS не умеет системный прокси: RTMP на порт 1935 пойдёт только "
+            "через TUN, RTMPS на 443 иногда проходит под zapret.",
+        ],
+    },
+    {
+        "id": "max",
+        "title": "Максимум",
+        "hint": "Весь трафик через полный туннель (TUN), как у обычного VPN-"
+                "клиента. zapret при этом выключается — они конфликтуют.",
+        "level": "advanced",
+        "values": {
+            "routing_mode": "all",
+            "youtube_via_vpn": True,
+            "blocked_list_enabled": True,
+            "youtube_ws_mode": "ws-disorder",
+            "game_filter_mode": "disabled",
+            "game_filter_tcp": "",
+            "game_filter_udp": "",
+            "telegram_mode": "xray",
+            "droute_enabled": False,
+            "tun_enabled": True,
+        },
+        "files": {"youtube_ws": "ws-disorder", "game_filter": "disabled"},
+        # TUN включает app.set_tun_enabled отдельно: перезапуск zapret нужен,
+        # чтобы после выключения TUN обход вернулся в прежнее состояние.
+        "restart": ("tun", "zapret"),
+        "warn": [],
+    },
+]
+
+_SCENARIO_BY_ID: dict[str, dict] = {item["id"]: item for item in SCENARIOS}
+
+#: Значение предупреждения, когда zapret ещё не установлен.
+ZAPRET_MISSING_WARNING = "сначала установите zapret"
+
+
+def _scenario_value(key: str, value):
+    """Значение ключа в сравнимом виде: те же нормализаторы, что у конфига."""
+    if key == "routing_mode":
+        return normalise_routing_mode(value)
+    if key == "youtube_ws_mode":
+        return normalise_youtube_ws_mode(value)
+    if key == "game_filter_mode":
+        return normalise_game_filter_mode(value)
+    if key in ("game_filter_tcp", "game_filter_udp"):
+        return normalise_game_filter(value)
+    if key == "telegram_mode":
+        return normalise_telegram_mode(value)
+    if isinstance(value, bool):
+        return bool(value)
+    return value
+
+
+def get_scenario(scenario_id) -> dict | None:
+    """Сценарий по id или ``None``."""
+    return _SCENARIO_BY_ID.get(str(scenario_id or "").strip())
+
+
+def apply_scenario(cfg: dict, scenario_id) -> dict:
+    """Применить сценарий: новый конфиг и что сделать после сохранения.
+
+    Чистая функция: ``cfg`` не меняется, файлы не пишутся. Возвращает
+    ``{"cfg", "files", "restart", "changed", "warnings"}``. ``changed`` —
+    ключи, чьё значение действительно изменится. ``warnings`` — подсказки
+    сценария плюс «сначала установите zapret», если путь пуст.
+
+    ``max`` просит ``tun_enabled=True``; сам TUN включает вызывающий через
+    ``app.set_tun_enabled`` (он же гасит zapret) — в ``restart`` для этого
+    есть элемент ``"tun"``. Неизвестный id возвращает **тот же** ``cfg``.
+    """
+    scenario = get_scenario(scenario_id)
+    if scenario is None or not isinstance(cfg, dict):
+        return {"cfg": cfg, "files": {}, "restart": (), "changed": [],
+                "warnings": [f"неизвестный сценарий: {scenario_id}"]}
+    values = dict(scenario["values"])
+    changed: list[str] = []
+    for key, want in values.items():
+        got = cfg.get(key, DEFAULTS.get(key))
+        if _scenario_value(key, got) != _scenario_value(key, want):
+            changed.append(key)
+    merged = dict(cfg)
+    merged.update(values)
+    merged["scenario_id"] = str(scenario["id"])
+    merged["scenario_snapshot"] = dict(values)
+    warnings = [str(text) for text in scenario.get("warn") or []]
+    if not str(merged.get("zapret_dir") or "").strip():
+        warnings.append(ZAPRET_MISSING_WARNING)
+    return {
+        "cfg": merged,
+        "files": dict(scenario.get("files") or {}),
+        "restart": tuple(scenario.get("restart") or ()),
+        "changed": sorted(changed),
+        "warnings": warnings,
+    }
+
+
+def scenario_state(cfg: dict) -> dict:
+    """Активный сценарий и ключи, которые пользователь поменял руками.
+
+    ``manual`` — ключи из ``scenario_snapshot``, чьё текущее значение уже не
+    совпадает с применённым сценарием: по ним панель показывает «изменено».
+    Ничего не бросает: без снимка список пуст.
+    """
+    if not isinstance(cfg, dict):
+        return {"id": "", "manual": []}
+    scenario_id = str(cfg.get("scenario_id") or "").strip()
+    snapshot = cfg.get("scenario_snapshot")
+    manual: list[str] = []
+    if isinstance(snapshot, dict):
+        for key, want in snapshot.items():
+            got = cfg.get(key, DEFAULTS.get(key))
+            if _scenario_value(key, got) != _scenario_value(key, want):
+                manual.append(key)
+    return {"id": scenario_id, "manual": sorted(manual)}

@@ -332,7 +332,9 @@ class XrayTunRuleTests(unittest.TestCase):
     def test_droute_rule_present_with_tun(self) -> None:
         built = xray.build_config(SERVER, 10899, tun_enabled=True)
         inbound = [r for r in built["routing"]["rules"] if r.get("inboundTag")]
-        self.assertEqual(inbound[0].get("inboundTag"), ["droute"])
+        # Первым — служебный API, сразу за ним droute.
+        self.assertEqual(inbound[0].get("inboundTag"), ["api"])
+        self.assertEqual(inbound[1].get("inboundTag"), ["droute"])
 
     def test_no_tun_no_dns_rule(self) -> None:
         built = xray.build_config(SERVER, 10899)
@@ -356,10 +358,11 @@ class XrayTunRuleTests(unittest.TestCase):
         verify_rule = self._verify_rule(built)
         rules = built["routing"]["rules"]
         self.assertEqual(verify_rule.get("outboundTag"), "proxy")
-        # Droute остаётся первым среди inboundTag-правил.
+        # Служебный API первый, droute — первый среди прокси-маршрутов.
         inbound = [rule for rule in rules if rule.get("inboundTag")]
-        self.assertEqual(inbound[0].get("inboundTag"), ["droute"])
-        self.assertEqual(rules.index(inbound[0]), 0)
+        self.assertEqual(inbound[0].get("inboundTag"), ["api"])
+        self.assertEqual(inbound[1].get("inboundTag"), ["droute"])
+        self.assertEqual(rules.index(inbound[1]), 1)
         # Проверка идёт в proxy раньше РФ-правил: иначе host мог бы уйти
         # в direct по общему списку.
         ru_index = next(index for index, rule in enumerate(rules)
@@ -376,13 +379,15 @@ class XrayTunRuleTests(unittest.TestCase):
     def test_tun_dns_rule_first_and_dns_outbound(self) -> None:
         built = xray.build_config(SERVER, 10899, tun_enabled=True)
         rules = built["routing"]["rules"]
-        self.assertEqual(rules[0].get("port"), "53")
-        self.assertEqual(rules[0].get("outboundTag"), "dns")
+        # Первым стоит правило API, dns-правило — сразу за ним.
+        self.assertEqual(rules[1].get("port"), "53")
+        self.assertEqual(rules[1].get("outboundTag"), "dns")
         tags = [out.get("tag") for out in built["outbounds"]]
         self.assertIn("dns", tags)
-        # droute остался первым среди inboundTag-правил.
+        # droute остался первым среди прокси-маршрутов после API.
         inbound = [rule for rule in rules if rule.get("inboundTag")]
-        self.assertEqual(inbound[0].get("inboundTag"), ["droute"])
+        self.assertEqual(inbound[0].get("inboundTag"), ["api"])
+        self.assertEqual(inbound[1].get("inboundTag"), ["droute"])
 
     def test_normal_mode_has_no_tun_dns(self) -> None:
         built = xray.build_config(SERVER, 10899)

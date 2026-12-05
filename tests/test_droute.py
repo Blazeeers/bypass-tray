@@ -47,10 +47,14 @@ class DrouteConfigTests(unittest.TestCase):
     def test_droute_rule_is_first_and_switches(self) -> None:
         via = self.build(True)["routing"]["rules"]
         direct = self.build(False)["routing"]["rules"]
-        self.assertEqual(via[0],
+        # Первым всегда стоит правило служебного API (иначе StatsService не
+        # ответит); правило droute идёт сразу за ним.
+        self.assertEqual(via[0], {"type": "field", "inboundTag": ["api"],
+                                  "outboundTag": "api"})
+        self.assertEqual(via[1],
                          {"type": "field", "inboundTag": ["droute"],
                           "outboundTag": "proxy"})
-        self.assertEqual(direct[0],
+        self.assertEqual(direct[1],
                          {"type": "field", "inboundTag": ["droute"],
                           "outboundTag": "direct"})
 

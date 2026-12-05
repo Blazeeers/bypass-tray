@@ -602,6 +602,34 @@ def probe_youtube_video(timeout: float = 6.0,
     return _youtube_video(proxy_port, timeout, budget)
 
 
+def probe_streams(cfg: dict, timeout: float = 6.0) -> dict:
+    """Быстрая проверка YouTube и Discord для мастера установки.
+
+    Возвращает ``True`` (работает), ``False`` (не работает) или ``None``
+    (проверить не удалось). YouTube проверяется видео-пробой, Discord —
+    тем же путём, что и ``collect`` (через VPN, если сервис туда направлен).
+    """
+    video = probe_youtube_video(timeout=timeout)
+    if video.get("ok"):
+        youtube: bool | None = True
+    elif video.get("checked"):
+        youtube = False
+    else:
+        youtube = None
+    discord: bool | None = None
+    try:
+        item = _check_discord(cfg or {}, _proxy_status(), timeout)
+        state = str(item.get("state") or "")
+        if state == "ok":
+            discord = True
+        elif state == "bad":
+            discord = False
+    except Exception:  # noqa: BLE001
+        # Проба — вспомогательная: её сбой не должен ломать мастер.
+        discord = None
+    return {"youtube": youtube, "discord": discord}
+
+
 def _check_youtube(cfg: dict, proxy: dict, timeout: float) -> dict:
     proxied, port = _stream_context(cfg, proxy, "youtube")
     if proxied and port is None:

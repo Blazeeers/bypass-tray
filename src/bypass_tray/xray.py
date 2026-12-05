@@ -1012,6 +1012,9 @@ def _proxy_targets(rules: dict[str, dict], current: dict,
 #: каждом запуске не засоряла журнал.
 _WARNED: dict[str, float] = {}
 _WARN_INTERVAL = 3600.0
+#: Предел записей: ключ — причина, но если в неё попадает меняющееся имя,
+#: словарь иначе копил бы их вечно. Вытесняем самые давние.
+_WARNED_LIMIT = 200
 
 
 def _warn_once(key: str, text: str) -> None:
@@ -1021,6 +1024,8 @@ def _warn_once(key: str, text: str) -> None:
     if last is not None and now - last < _WARN_INTERVAL:
         return
     _WARNED[key] = now
+    while len(_WARNED) > _WARNED_LIMIT:
+        _WARNED.pop(next(iter(_WARNED)))
     try:
         activity.log(text, kind="warn")
     except OSError:
@@ -1081,9 +1086,11 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
                  priority_proxy_domains: list[str] | None = None,
                  droute_port: int = 10819,
                  discord_via_proxy: bool = False,
+                 discord_via: str = "zapret",
                  stream_fallback: bool = False,
                  game_via_proxy: bool = False,
-                 tun_enabled: bool = False) -> dict:
+                 tun_enabled: bool = False,
+                 xray_stats_port: int = 10085) -> dict:
     """Конфиг Xray: локальный прокси + маршрутизация.
 
     Маршрут по умолчанию задаёт **первый outbound** — catch-all правила в
@@ -1150,8 +1157,20 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
     proxy_domains = list(PROXY_DOMAINS)
     # YouTube и Discord решаются своими флагами: включённый YouTube не должен
     # утягивать за собой Discord. Резервный режим отправляет в прокси обе группы.
+    # ``discord_via="zapret"`` сильнее эскалации: застрявший в overrides
+    # discord→proxy иначе снова утащил бы голос в туннель.
+    discord_zapret = config.normalise_discord_via(discord_via) == "zapret"
+    if discord_zapret:
+        def _not_discord(entry: str) -> bool:
+            name = _normalise_domains([entry])
+            return not name or name[0] not in DISCORD_GROUP
+
+        extra_domains = [d for d in (extra_domains or []) if _not_discord(d)]
+        priority_proxy_domains = [d for d in (priority_proxy_domains or [])
+                                  if _not_discord(d)]
     youtube_proxied = bool(stream_via_proxy or stream_fallback)
-    discord_proxied = bool(discord_via_proxy or stream_fallback)
+    discord_proxied = bool(discord_via_proxy or stream_fallback
+                           or not discord_zapret)
     game_proxied = bool(game_via_proxy)
     if youtube_proxied:
         proxy_domains += YOUTUBE_STREAM_DOMAINS
@@ -1324,11 +1343,40 @@ def build_config(server: dict, port: int, extra_domains: list[str] | None = None
         d for d in (user_direct + audit_direct + stream_direct)
         if d not in dns_excluded
     ]
+    # API-инбаунд (StatsService) обязан уходить в собственный outbound ``api``:
+    # это служебный обработчик Xray, а не прокси-маршрут. Правило ставим первым
+    # — оно ловит только inboundTag "api" и остальные правила не задевает.
+    try:
+        stats_port = int(xray_stats_port or 10085)
+    except (TypeError, ValueError):
+        stats_port = 10085
+    rules.insert(0, {
+        "type": "field", "inboundTag": ["api"], "outboundTag": "api",
+    })
     built = {
         "log": {"loglevel": "warning", "access": "none"},
+        # Счётчики трафика для StatsService: без них xray api statsquery
+        # возвращает пустой список, и скорость VPN считать не из чего.
+        "stats": {},
+        "policy": {
+            "levels": {"0": {
+                "statsUserUplink": True, "statsUserDownlink": True}},
+            "system": {
+                "statsInboundUplink": True, "statsInboundDownlink": True},
+        },
+        "api": {"tag": "api", "services": ["StatsService"]},
         "dns": _dns_section(str(server.get("host") or ""), dns_hosts,
                             dns_direct),
         "inbounds": [{
+            # Служебный inbound API: только loopback, порт из конфига
+            # (``xray_stats_port``). Через него xray api statsquery читает
+            # накопительные счётчики трафика.
+            "tag": "api",
+            "listen": "127.0.0.1",
+            "port": stats_port,
+            "protocol": "dokodemo-door",
+            "settings": {"address": "127.0.0.1"},
+        }, {
             "tag": "in",
             "listen": "127.0.0.1",
             "port": int(port),
@@ -1789,7 +1837,12 @@ def _start(cfg: dict | None = None, extra_domains: list[str] | None = None,
     cfg = cfg or config.load_config()
     fallback = _fallback_active(cfg)
     stream = bool(_effective_stream(cfg, stream_via_proxy) or fallback)
-    if discord_via_proxy is None:
+    # Маршрут Discord из конфига: "vpn" безусловно ведёт домены в туннель,
+    # "zapret" оставляет их прямому каналу (voice UDP обрабатывает zapret).
+    discord_via = config.normalise_discord_via(cfg.get("discord_via"))
+    if discord_via == "vpn":
+        discord_via_proxy = True
+    elif discord_via_proxy is None:
         try:
             discord_via_proxy = bool(
                 config.load_state().get("zapret_user_off"))
@@ -1889,9 +1942,12 @@ def _start(cfg: dict | None = None, extra_domains: list[str] | None = None,
                          priority_proxy_domains=priority_proxy,
                          droute_port=droute_port,
                          discord_via_proxy=bool(discord_via_proxy),
+                         discord_via=discord_via,
                          stream_fallback=fallback,
                          game_via_proxy=game_via_proxy,
-                         tun_enabled=bool(cfg.get("tun_enabled")))
+                         tun_enabled=bool(cfg.get("tun_enabled")),
+                         xray_stats_port=_stats_port(
+                             cfg.get("xray_stats_port") or 10085))
     for warning in built.warnings:
         _warn_once(warning, warning)
     payload = json.dumps(built, ensure_ascii=False, indent=2)
@@ -1980,6 +2036,14 @@ def _stop(restore_proxy: bool = True, port: int | None = None) -> dict:
     except (TypeError, ValueError):
         actual_port = DEFAULT_PORT
     _kill_process()
+    # Порт API статистики кэшируется на 5 с: без сброса после рестарта
+    # ``xraystats.query()`` ещё читает исчезнувший порт (и старые счётчики).
+    try:
+        from . import xraystats
+
+        xraystats.reset_cache()
+    except Exception:  # noqa: BLE001 - статистика не критична для остановки
+        pass
     if restore_proxy:
         set_system_proxy(False, actual_port)
     RUNNING.clear()
@@ -2006,6 +2070,20 @@ def _port_open(port: int) -> bool:
             return True
     except OSError:
         return False
+
+
+def _stats_port(base: int) -> int:
+    """Свободный порт API статистики: занятый занял бы чужой процесс и ядро
+    не стартовало бы. Фактический порт всё равно читается из конфига."""
+    try:
+        port = int(base or 10085)
+    except (TypeError, ValueError):
+        port = 10085
+    for _ in range(20):
+        if not _port_open(port):
+            return port
+        port += 1
+    return int(base or 10085)
 
 
 def _log_path() -> Path:

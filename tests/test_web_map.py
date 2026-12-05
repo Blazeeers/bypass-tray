@@ -1,0 +1,288 @@
+"""Схема подключения на Главной: активность ветвей, чипы, читаемость узлов."""
+
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from bypass_tray import web_window  # noqa: E402
+
+WEB = web_window.web_root()
+
+DASH = (WEB / "js" / "views" / "dashboard.js").read_text(encoding="utf-8")
+MAP_CSS = (WEB / "css" / "map.css").read_text(encoding="utf-8")
+INDEX = (WEB / "index.html").read_text(encoding="utf-8")
+
+#: Активность считают ровно два места: схема (renderMap) и чипы (syncChips).
+DIRECT_RULE = "const directActive = !vpnRunning && !zapretRunning;"
+ZAPRET_RULE = "const zapretRunning = Boolean(zapret.running);"
+VPN_RULE = "const vpnRunning = Boolean(proxy.running);"
+
+
+class MapAssetTests(unittest.TestCase):
+    def test_map_css_linked(self) -> None:
+        self.assertIn('<link rel="stylesheet" href="css/map.css">', INDEX)
+
+    def test_map_css_exists(self) -> None:
+        self.assertTrue((WEB / "css" / "map.css").is_file())
+
+    def test_dashboard_has_chip_markup(self) -> None:
+        self.assertIn(".map-chip", DASH)
+        self.assertIn('class="map-chip map-chip--tun', DASH)
+        self.assertIn('class="map-chip map-chip--direct', DASH)
+        self.assertIn('class="map-chip map-chip--zapret', DASH)
+        self.assertIn('class="map-chip map-chip--vpn', DASH)
+
+    def test_lines_use_viewbox(self) -> None:
+        self.assertIn('setAttribute("viewBox"', DASH)
+
+    def test_reduced_motion_in_js_and_css(self) -> None:
+        self.assertIn("prefers-reduced-motion: reduce", DASH)
+        self.assertIn("prefers-reduced-motion: no-preference", MAP_CSS)
+        # Поток включается только при разрешённом движении.
+        self.assertIn('reduceMotion.matches ? "is-active" : "is-active map-line--flow"',
+                      DASH)
+
+    def test_destroy_unsubscribes(self) -> None:
+        self.assertIn("destroy() {", DASH)
+        self.assertIn("controller.abort();", DASH)
+        self.assertIn("resizeObserver.disconnect();", DASH)
+
+
+class BranchActivityTests(unittest.TestCase):
+    def test_vpn_from_proxy_running(self) -> None:
+        self.assertIn(VPN_RULE, DASH)
+        self.assertIn("const vpnActive = vpnRunning;", DASH)
+        # traffic.vpn.available не участвует в активности — только в теле узла.
+        self.assertNotIn("vpnActive = Boolean(vpn.", DASH)
+
+    def test_zapret_from_running(self) -> None:
+        self.assertEqual(DASH.count(ZAPRET_RULE), 2)
+        self.assertIn("lineState.zapret = zapretRunning;", DASH)
+
+    def test_direct_requires_both_off(self) -> None:
+        self.assertEqual(DASH.count(DIRECT_RULE), 2)
+        self.assertIn("lineState.direct = directActive;", DASH)
+
+    def test_no_system_proxy_in_activity(self) -> None:
+        self.assertNotIn("status.system_proxy", DASH)
+        self.assertNotIn("sysProxy", DASH)
+        for line in DASH.splitlines():
+            if "directActive =" in line or "vpnActive =" in line:
+                with self.subTest(line=line.strip()):
+                    self.assertNotIn("system_proxy", line)
+
+    def test_direct_muted_when_other_branch_runs(self) -> None:
+        # Ветка и точка DIRECT приглушаются, как только работает VPN или zapret.
+        self.assertIn('setNode("direct", directActive ? "ok" : "off", directActive, !directActive,',
+                      DASH)
+        self.assertIn('"is-muted"', DASH)
+
+    def test_both_branches_active_is_not_error(self) -> None:
+        # Запрета на одновременную работу VPN и zapret в коде нет.
+        for word in ("xor", "only one", "взаимоисключ"):
+            with self.subTest(word=word):
+                self.assertNotIn(word, DASH)
+
+
+class ChipLabelTests(unittest.TestCase):
+    #: Подпись чипа — глагол действия, не длиннее 22 символов.
+    LABELS = (
+        "Прямой путь", "Включить обход", "Выключить обход",
+        "Подключить VPN", "Отключить VPN", "Включить TUN", "Выключить TUN",
+    )
+
+    def test_labels_present(self) -> None:
+        for label in self.LABELS:
+            with self.subTest(label=label):
+                self.assertIn(f'"{label}"', DASH)
+
+    def test_labels_fit_chip(self) -> None:
+        for label in self.LABELS:
+            with self.subTest(label=label):
+                self.assertLessEqual(len(label), 22)
+                self.assertNotIn("…", label)
+                self.assertNotIn("...", label)
+
+    def test_direct_chip_disabled_when_active(self) -> None:
+        self.assertIn('directActive ? "Прямой путь уже используется"', DASH)
+        self.assertIn('chip.setAttribute("aria-disabled"', DASH)
+
+    def test_tun_hint_constant(self) -> None:
+        self.assertIn("TUN выключает zapret", DASH)
+
+    def test_zapret_and_vpn_titles_are_verbs(self) -> None:
+        self.assertIn('zapretRunning ? "Выключить обход DPI" : "Включить обход DPI"', DASH)
+        self.assertIn('vpnRunning ? "Отключить VPN" : "Подключить VPN"', DASH)
+
+
+class NodeBodyTests(unittest.TestCase):
+    def test_vpn_unavailable_text_and_reason(self) -> None:
+        self.assertIn("статистика недоступна", DASH)
+        self.assertIn("if (vpn.reason)", DASH)
+
+    def test_vpn_ping_only_with_stats(self) -> None:
+        start = DASH.index("if (vpn.available === false)")
+        else_at = DASH.index("} else {", start)
+        self.assertNotIn("latencyText", DASH[start:else_at])
+        self.assertIn("latencyText(proxy.latency)", DASH[else_at:])
+
+    def test_direct_keeps_estimate(self) -> None:
+        self.assertIn('<div class="map-node__meta">оценка</div>', DASH)
+
+    def test_zapret_domains_and_strategy_no_speed(self) -> None:
+        start = DASH.index("// ZAPRET: домены и стратегия")
+        end = DASH.index("// VPN: скорости", start)
+        block = DASH[start:end]
+        self.assertIn("доменов:", block)
+        self.assertIn("стратегия:", block)
+        self.assertNotIn("rates(", block)
+        self.assertNotIn("rate(", block)
+
+    def test_direct_click_stops_vpn_and_zapret(self) -> None:
+        start = DASH.index('if (kind === "direct")')
+        end = DASH.index('} else if (kind === "zapret")', start)
+        block = DASH[start:end]
+        self.assertIn('api.action("proxy_disconnect")', block)
+        self.assertIn('api.action("zapret_stop")', block)
+
+    def test_rates_format_down_up(self) -> None:
+        # Скорости — двумя строками: «↓ …» и «↑ …», внутри строки переносов нет.
+        self.assertIn("return [`↓ ${rate(data.in)}`, `↑ ${rate(data.out)}`];",
+                      DASH)
+
+
+class DestinationsTests(unittest.TestCase):
+    """Третий столбец схемы: «Куда идёт трафик» по факту ``path``."""
+
+    def test_column_markup_present(self) -> None:
+        self.assertIn("Куда идёт трафик", DASH)
+        for owner in ("direct", "zapret", "vpn"):
+            with self.subTest(owner=owner):
+                self.assertIn(f'id="dash-dests-{owner}"', DASH)
+                self.assertIn(f'data-owner="{owner}"', DASH)
+        # Рендер находит колонку по шаблонному селектору, а не по литералу.
+        self.assertIn('id="dash-dests-direct"', DASH)
+        self.assertIn("#dash-dests-${owner}", DASH)
+
+    def test_path_comes_from_snapshot(self) -> None:
+        # Ни одного зашитого маршрута по имени адресата: источник — снимок.
+        self.assertRegex(DASH, r"Array\.isArray\(snap && snap\.destinations\)")
+        self.assertIn("DEST_OWNERS[raw] || \"direct\"", DASH)
+        # Таблица путей знает только ветки схемы, не сервисы.
+        self.assertIn('const DEST_OWNERS = { direct: "direct", zapret: "zapret", '
+                      'vpn: "vpn", tgws: "tgws" };', DASH)
+        for ident in ("youtube", "discord"):
+            with self.subTest(ident=ident):
+                self.assertNotIn(f'"{ident}"', DASH)
+        # Telegram упомянут только ради подписи приглушённой ветки, не для маршрута.
+        self.assertIn('.find((item) => item && item.id === "telegram")', DASH)
+        self.assertNotIn("DEST_OWNERS.telegram", DASH)
+
+    def test_status_words_and_classes(self) -> None:
+        self.assertIn("DEST_STATES", DASH)
+        for tone, dot, word in (
+                ("ok", "dot dot--on", "работает"),
+                ("fail", "dot dot--bad", "не отвечает"),
+                ("unknown", "dot dot--off", "не проверено")):
+            with self.subTest(tone=tone):
+                self.assertIn(f"{tone}: {{ tone: \"{tone}\", dot: \"{dot}\", "
+                              f"word: \"{word}\" }}", DASH)
+                self.assertIn(f"map-dest__state--${{state.tone}}", DASH)
+
+    def test_unknown_path_hangs_on_direct(self) -> None:
+        # Незнакомый путь падает в direct и карточка пишет «путь неизвестен».
+        self.assertIn("|| \"direct\"", DASH)
+        self.assertIn('"путь неизвестен"', DASH)
+        self.assertIn("DEST_STATES.unknown", DASH)
+
+    def test_tgws_branch_markup(self) -> None:
+        # Четвёртая ветка схемы: свой чип, узел и столбец адресатов.
+        self.assertIn('id="dash-node-tgws"', DASH)
+        self.assertIn('class="map-chip map-chip--tgws is-muted" id="dash-chip-tgws"',
+                      DASH)
+        self.assertIn('id="dash-dests-tgws" data-owner="tgws"', DASH)
+        for rule in (".map-chip--tgws", ".map-node--tgws",
+                     '.map-dests[data-owner="tgws"]'):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, MAP_CSS)
+
+    def test_tgws_chip_labels(self) -> None:
+        # Подпись — глагол режима: включить мост или вернуть Telegram на Xray.
+        self.assertIn('tgwsEnabled ? "Выключить" : "Включить tg-ws-proxy"', DASH)
+        self.assertIn('"Включить tg-ws-proxy"', DASH)
+        self.assertIn('"Выключить"', DASH)
+        self.assertIn('api.action("telegram_mode", { mode })', DASH)
+
+    def test_tgws_line_follows_path(self) -> None:
+        # path "tgws" → карточка Telegram в группе tgws, линия от узла tgws.
+        self.assertIn('tgws: "tgws"', DASH)
+        self.assertIn("lineState.tgws = tgwsActive;", DASH)
+        self.assertIn("const tgwsActive = tgwsEnabled && tgwsRunning;", DASH)
+        self.assertIn("tgws: tgwsNode", DASH)
+        self.assertIn("tgws: lineState.tgws", DASH)
+        self.assertIn('ownerActive[owner] ? " is-active" : " is-muted"', DASH)
+
+    def test_tgws_muted_when_telegram_via_vpn(self) -> None:
+        # В режиме xray ветка приглушена и объясняет, почему не нужна.
+        self.assertIn('telegramPath === "vpn"', DASH)
+        self.assertIn('"не используется (Telegram через VPN)"', DASH)
+        self.assertIn('setNode("tgws", tgwsActive ? "ok" : tgwsEnabled ? "warn" : "off",',
+                      DASH)
+
+    def test_links_redrawn_by_geometry(self) -> None:
+        self.assertIn("getBoundingClientRect", DASH)
+        self.assertIn("data-link=", DASH)
+        # Карточка — не кнопка: клика по ней в обработчиках нет.
+        self.assertNotIn("closest(\".map-dest", DASH)
+        self.assertIn("cursor: default", MAP_CSS)
+
+    def test_dest_css_sizes(self) -> None:
+        for rule in (".map-dest__title", ".map-dest__detail", ".map-dest__state",
+                     ".map-dests-title", ".map-line--dest"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, MAP_CSS)
+        self.assertIn("stroke-width: 1", MAP_CSS)
+        # На узком экране SVG скрыт, адресаты идут под узлом.
+        self.assertIn(".map-dests {\n    margin: 0 0 var(--space-3) var(--space-4);",
+                      MAP_CSS)
+
+
+class ProbeCardTests(unittest.TestCase):
+    """Карточка адресата: слово статуса одно, время пробы — из снимка."""
+
+    def test_probe_view_has_no_duplicate_word(self) -> None:
+        start = DASH.index("function probeView(")
+        end = DASH.index("function renderDestinations(", start)
+        block = DASH[start:end]
+        self.assertIn("spinner", block)
+        self.assertNotIn("работает", block)
+
+    def test_probe_age_from_snapshot(self) -> None:
+        self.assertIn("probe_age", DASH)
+        self.assertIn("probe_at", DASH)
+        self.assertIn("проверено только что", DASH)
+        self.assertIn("мин назад", DASH)
+
+    def test_probe_button_keyed_on_item_flag(self) -> None:
+        # Кнопка включается полем ``item.probe``, а не списком id: снимок
+        # выставляет флаг и для Telegram (tgws), карточка получает кнопку.
+        start = DASH.index("function renderDestinations(")
+        end = DASH.index("function renderMap(", start)
+        block = DASH[start:end]
+        self.assertIn('const button = item.probe && phase !== "running"', block)
+        self.assertIn('data-probe="${esc(item.id)}"', block)
+        self.assertIn("Проверить</button>", block)
+        # Telegram идёт общим циклом по снимку — без исключения по id,
+        # поэтому флаг из снимка и статус/линия рендерятся как у всех.
+        self.assertIn("for (const item of dests)", block)
+        self.assertNotIn('item.id === "telegram"', block)
+
+
+if __name__ == "__main__":
+    unittest.main()
