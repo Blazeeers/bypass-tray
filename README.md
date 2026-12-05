@@ -1,9 +1,9 @@
-# Обходы (bypass-tray) 2.0.2
+# Обходы (bypass-tray) 2.0.3
 
 Обход блокировок для YouTube, Discord и Telegram на Windows 10/11: служба zapret для DPI,
 Xray для VPN, всё в одном окне и в трее.
 
-`2.0.2` · Windows 10/11 (64-бит) · Python не нужен — готовая сборка · Лицензия [MIT](LICENSE)
+`2.0.3` · Windows 10/11 (64-бит) · Python не нужен — готовая сборка · Лицензия [MIT](LICENSE)
 
 ## Что это даёт
 
