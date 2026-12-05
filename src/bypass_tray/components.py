@@ -630,6 +630,57 @@ def _rollback(target: Path, old: Path, moved_old: bool,
         pass
 
 
+def _update_zapret_isolated(target: Path, steps: list, emit) -> dict:
+    """Обновление zapret в изолированном профиле: только скачивание и проверка.
+
+    Ни ``_stop_obhod``, ни ``os.replace`` рабочего каталога, ни
+    ``install_service``/``control_service`` здесь не вызываются: настоящая
+    установка и служба принадлежат другому экземпляру. Архив и распаковка
+    идут во временную папку своего каталога конфигурации и удаляются.
+    ``downloaded`` — скачан ли и проверен ли архив (ядро 2.0 внутри).
+    """
+    from . import config as config_module
+
+    error = "изолированный профиль: служба не меняется"
+    downloaded = False
+    emit(f"изолированный профиль: каталог {target}, служба не меняется",
+         5, "inspect")
+    workdir = config_module.config_dir() / "zapret-download"
+    archive = workdir / f"zapret-{os.getpid()}.zip"
+    staging = workdir / f"zapret-new-{os.getpid()}"
+    asset: dict = {}
+    try:
+        emit("скачиваю релиз zapret (только для проверки)…", 20, "download")
+        asset = latest_asset(ZAPRET_REPO, suffixes=ZAPRET_SUFFIXES)
+        download(asset["url"], archive,
+                 lambda p, done, total: emit(
+                     f"zapret: {done} из {total} МБ", p, "download"))
+        emit("распаковываю архив…", 55, "extract")
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(staging)
+        _flatten(staging)
+        if (staging / "bin" / "winws2.exe").is_file() and (
+                list(staging.glob("general*.bat"))):
+            downloaded = True
+        else:
+            error += "; в архиве нет ядра 2.0 или general*.bat"
+    except Exception as exc:  # noqa: BLE001 - скачать не вышло: это не установка
+        error += f"; скачать не удалось: {type(exc).__name__}: {exc}"
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            archive.unlink(missing_ok=True)
+        except OSError:
+            pass
+    emit(error, 100, "blocked")
+    return {"ok": False, "downloaded": downloaded,
+            "core": zapret_core.detect(target), "dir": str(target),
+            "strategy": "", "steps": steps, "error": error,
+            "tag": str(asset.get("tag") or "")}
+
+
 def update_zapret(cfg: dict | None = None, on_progress=None) -> dict:
     """Одно действие: погасить старое, поставить 2.0, поднять службу, откат.
 
@@ -666,6 +717,13 @@ def update_zapret(cfg: dict | None = None, on_progress=None) -> dict:
             cfg = {}
     raw_dir = str(cfg.get("zapret_dir") or "").strip()
     target = Path(raw_dir) if raw_dir else zapret_dir()
+
+    if config_module.is_isolated():
+        # Изолированный профиль: чужой экземпляр не вправе трогать настоящую
+        # установку. Скачиваем и распаковываем архив в свой каталог, чтобы
+        # проверить релиз, но ни службу, ни каталог zapret не меняем.
+        return _update_zapret_isolated(target, steps, emit)
+
     core_before = zapret_core.detect(target)
     old_binpath = _service_binpath()
 

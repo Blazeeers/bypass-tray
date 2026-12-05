@@ -323,9 +323,15 @@ class CacheTests(unittest.TestCase):
         second = rates.update()
         self.assertEqual(sampler.calls, 1)
         self.assertEqual(second["sampled_at"], first["sampled_at"])
-        third = rates.update(force=True)
+        # sampled_at — стенное время (time.time), а не инжектированный
+        # монотонный clock: два вызова подряд на Windows часто попадают в
+        # один тик таймера (~15 мс) и возвращают равные значения. Разницу
+        # обеспечивает подмена стенных часов, а не advance монотонных.
+        with mock.patch.object(traffic.time, "time",
+                               return_value=first["sampled_at"] + 1.0):
+            third = rates.update(force=True)
         self.assertEqual(sampler.calls, 2)
-        self.assertNotEqual(third["sampled_at"], first["sampled_at"])
+        self.assertGreater(third["sampled_at"], first["sampled_at"])
 
 
 class FormatTests(unittest.TestCase):

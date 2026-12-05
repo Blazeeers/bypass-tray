@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import time
@@ -12,7 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from bypass_tray import api, config, wizard  # noqa: E402
+from bypass_tray import api, app_update, config, wizard  # noqa: E402
 
 
 class FakeApp:
@@ -363,37 +364,60 @@ class WizardInstallTests(unittest.TestCase):
 class WizardNextBackTests(unittest.TestCase):
     """``wizard_next``/``wizard_back``: «Далее» без установки и «Назад»."""
 
+    #: Все компоненты на месте: иначе шаг «components» не пропустит дальше.
+    COMPONENTS = [
+        {"id": "zapret", "installed": True},
+        {"id": "tgws", "installed": True},
+        {"id": "xray", "installed": True},
+    ]
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-wiznav-")
         self.addCleanup(self._tmp.cleanup)
         self.addCleanup(config.set_config_dir, None)
         config.set_config_dir(Path(self._tmp.name))
 
-    def test_next_requires_zapret(self) -> None:
+    def test_next_requires_components(self) -> None:
         instance, app = facade()
         app.state = {"wizard": {"step": "components"}}
-        with mock.patch.object(api.components, "installed", return_value={}):
+        with mock.patch.object(api.components_auto, "status",
+                              return_value=[{"id": "zapret",
+                                             "installed": False}]):
             result = instance.action("wizard_next")
         self.assertFalse(result["accepted"], result)
         self.assertIn("zapret", result["error"])
         self.assertEqual(wizard.Wizard.load(app.state).current_step(),
                          "components")
 
-    def test_next_advances_when_installed(self) -> None:
+    def test_next_from_components_goes_to_vpn(self) -> None:
         instance, app = facade()
         app.state = {"wizard": {"step": "components"}}
-        state = {"installed": True, "core": "v2", "tag": "2.0.0",
-                 "latest": "2.0.0", "update_available": False}
-        with mock.patch.object(api.components, "installed",
-                               return_value={"zapret": True,
-                                             "zapret_core": "v2"}), \
-                mock.patch.object(api.components, "zapret_state",
-                                  return_value=state):
+        with mock.patch.object(api.components_auto, "status",
+                               return_value=self.COMPONENTS), \
+                mock.patch.object(api.components, "installed",
+                                  return_value={"zapret": True,
+                                                "zapret_core": "v2"}):
             result = instance.action("wizard_next")
         self.assertTrue(result["accepted"], result)
+        self.assertEqual(wizard.Wizard.load(app.state).current_step(), "vpn")
+        self.assertEqual(result["result"]["step"], "vpn")
+
+    def test_next_vpn_needs_servers_or_skip(self) -> None:
+        instance, app = facade()
+        app.state = {"wizard": {"step": "vpn"}}
+        result = instance.action("wizard_next")
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("сервер", result["error"])
+        self.assertEqual(wizard.Wizard.load(app.state).current_step(), "vpn")
+
+        cfg = dict(config.DEFAULTS)
+        cfg["xray_subscription"] = "https://sub.example.com/api/abc"
+        instance, app = facade(FakeApp(cfg))
+        app.state = {"wizard": {"step": "vpn"}}
+        result = instance.action("wizard_next")
+        self.assertTrue(result["accepted"], result)
         self.assertEqual(wizard.Wizard.load(app.state).current_step(),
-                         "strategy")
-        self.assertEqual(result["result"]["step"], "strategy")
+                         "telegram")
 
     def test_next_allows_strategy_refuses_autostart(self) -> None:
         instance, app = facade()
@@ -435,25 +459,219 @@ class WizardNextBackTests(unittest.TestCase):
         self.assertEqual(wizard.Wizard.load(app.state).current_step(),
                          "verify")
 
-    def test_back_returns_to_components(self) -> None:
+    def test_back_from_vpn_to_components(self) -> None:
         instance, app = facade()
-        app.state = {"wizard": {"step": "strategy"}}
-        with mock.patch.object(api.components, "installed",
-                               return_value={"zapret": True, "tgws": True,
-                                             "zapret_core": "v2"}), \
-                mock.patch.object(api.components, "zapret_state",
-                                  return_value={"update_available": False}):
-            result = instance.action("wizard_back")
+        app.state = {"wizard": {"step": "vpn"}}
+        result = instance.action("wizard_back")
         self.assertTrue(result["accepted"], result)
         self.assertEqual(wizard.Wizard.load(app.state).current_step(),
                          "components")
 
-    def test_back_refused_on_first_step(self) -> None:
+    def test_back_refused_on_transfer(self) -> None:
         instance, app = facade()
-        app.state = {"wizard": {"step": "components"}}
+        app.state = {"wizard": {"step": "transfer"}}
         result = instance.action("wizard_back")
         self.assertFalse(result["accepted"], result)
         self.assertIn("первый", result["error"])
+
+
+class WizardTransferStatusTests(unittest.TestCase):
+    """``wizard_transfer_status``: только смотрит файлы, ничего не копирует."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-wiztr-")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(config.set_config_dir, None)
+        self.root = Path(self._tmp.name)
+        config.set_config_dir(self.root / "config")
+        self.local = self.root / "local"
+        self.local.mkdir()
+        patcher = mock.patch.dict("os.environ",
+                                  {"LOCALAPPDATA": str(self.local)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_legacy_config_in_localappdata(self) -> None:
+        legacy = self.local / config.APP_NAME
+        legacy.mkdir()
+        (legacy / "config.json").write_text("{}", encoding="utf-8")
+        instance, _app = facade()
+        result = instance.action("wizard_transfer_status")
+        self.assertTrue(result["accepted"], result)
+        self.assertIs(result["legacy_found"], True)
+        self.assertEqual(result["legacy_path"],
+                         str(legacy / "config.json"))
+        self.assertIs(result["has_settings"], False)
+
+    def test_no_legacy_settings(self) -> None:
+        instance, _app = facade()
+        result = instance.action("wizard_transfer_status")
+        self.assertTrue(result["accepted"], result)
+        self.assertIs(result["legacy_found"], False)
+        self.assertIsNone(result["legacy_path"])
+
+    def test_own_state_is_not_legacy(self) -> None:
+        # Приложение пишет state.json (кэш проверок) ещё до мастера, без
+        # ключа wizard. Это собственный файл, а не настройки прежней установки.
+        config.save_state({"checked": 1.0, "items": []})
+        instance, _app = facade()
+        result = instance.action("wizard_transfer_status")
+        self.assertTrue(result["accepted"], result)
+        self.assertIs(result["legacy_found"], False)
+        self.assertIsNone(result["legacy_path"])
+
+    def test_current_settings_are_reported(self) -> None:
+        cfg = dict(config.DEFAULTS)
+        cfg["xray_links"] = [VpnActionTests.vless("de.example.com", "DE")]
+        instance, _app = facade(FakeApp(cfg))
+        result = instance.action("wizard_transfer_status")
+        self.assertTrue(result["accepted"], result)
+        self.assertIs(result["has_settings"], True)
+        self.assertEqual(result["current"]["servers"], 1)
+
+
+class WizardTransferTests(unittest.TestCase):
+    """``wizard_transfer``: ``keep`` — без изменений, ``reset`` — с бэкапом."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-wizreset-")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(config.set_config_dir, None)
+        self.root = Path(self._tmp.name)
+        config.set_config_dir(self.root)
+
+    def test_keep_changes_nothing(self) -> None:
+        cfg = dict(config.DEFAULTS)
+        instance, app = facade(FakeApp(cfg))
+        before = dict(app.cfg)
+        result = instance.action("wizard_transfer", {"mode": "keep"})
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(result["backup"], "")
+        self.assertEqual(app.cfg, before)
+        self.assertFalse(app.saved)
+
+    def test_reset_writes_backup_and_defaults(self) -> None:
+        cfg = dict(config.DEFAULTS)
+        cfg["xray_subscription"] = "https://sub.example.com/api/abc"
+        config.save_config(cfg)
+        instance, app = facade(FakeApp(cfg))
+        result = instance.action("wizard_transfer", {"mode": "reset"})
+        self.assertTrue(result["accepted"], result)
+        # Путь от ``config.CONFIG_FILE`` уже развёрнут (длинная форма), а
+        # ``self.root`` из tempfile — короткая: сравниваем развёрнутыми.
+        backup = Path(result["backup"]).resolve()
+        self.assertTrue(backup.is_file(), result)
+        self.assertEqual(backup.parent, self.root.resolve())
+        self.assertTrue(backup.name.startswith("config.json.bak-"))
+        # Копий может быть две: вторая — от нормализации при чтении снимка
+        # после сброса; проверяем, что копия сброса среди них есть.
+        self.assertIn(backup, [item.resolve()
+                               for item in self.root.glob("config.json.bak-*")])
+        self.assertEqual(app.cfg, config.DEFAULTS)
+        # На диске лежит не сырой DEFAULTS, а нормализованный ``load_config()``:
+        # сверяем ключи, которые мастер обязан сбросить.
+        stored = json.loads(config.CONFIG_FILE.read_text(encoding="utf-8"))
+        expected_routes = {domain.removeprefix("*."): "direct"
+                           for domain in config.DEFAULTS["xray_direct_domains"]}
+        self.assertEqual(stored.get("xray_subscription"), "")
+        self.assertEqual(stored.get("xray_links"), [])
+        self.assertEqual(stored.get("xray_routes"), expected_routes)
+        self.assertEqual(stored.get("profile_routes"), {})
+        self.assertEqual(stored.get("custom_profiles") or [], [])
+
+    def test_bad_mode_refused(self) -> None:
+        instance, _app = facade()
+        result = instance.action("wizard_transfer", {"mode": "delete"})
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("keep", result["error"])
+
+
+class WizardVpnSaveTests(unittest.TestCase):
+    """``wizard_vpn_save``: проверка вставки и запись в конфиг."""
+
+    def test_valid_link_saved(self) -> None:
+        instance, app = facade()
+        link = VpnActionTests.vless("de.example.com", "DE")
+        result = instance.action("wizard_vpn_save", {"text": link})
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(app.cfg["xray_links"], [link])
+        self.assertGreaterEqual(result["links_count"], 1)
+        self.assertEqual(result["servers"], 1)
+
+    def test_junk_refused(self) -> None:
+        instance, app = facade()
+        before = dict(app.cfg)
+        result = instance.action("wizard_vpn_save", {"text": "мусор"})
+        self.assertFalse(result["accepted"], result)
+        self.assertTrue(result["error"])
+        self.assertEqual(app.cfg, before)
+        self.assertFalse(app.saved)
+
+
+class WizardInstallAllTests(unittest.TestCase):
+    """``wizard_install_all``: доустановка и обновление одной задачей."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-wizall-")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(config.set_config_dir, None)
+        config.set_config_dir(Path(self._tmp.name))
+
+    def test_ensure_and_update_job_reports_installed_updated(self) -> None:
+        instance, _app = facade()
+        ensured = {"ok": True, "results": [
+            {"id": "tgws", "action": "installed", "ok": True},
+            {"id": "zapret", "action": "current", "ok": True}]}
+        updated = {"ok": True, "results": [
+            {"id": "xray", "action": "updated", "ok": True}]}
+        with mock.patch.object(api.components_auto, "ensure",
+                               return_value=ensured) as ensure, \
+                mock.patch.object(api.components_auto, "update",
+                                  return_value=updated) as update:
+            result = instance.action("wizard_install_all")
+            self.assertTrue(result["accepted"], result)
+            job = wait_job(instance, result["job"])
+        ensure.assert_called_once()
+        update.assert_called_once()
+        self.assertTrue(job["ok"], job)
+        payload = job["result"]
+        self.assertEqual(payload["installed"], ["tgws"])
+        self.assertEqual(payload["updated"], ["xray"])
+        self.assertEqual(payload["error"], "")
+
+    def test_failed_component_reported(self) -> None:
+        instance, _app = facade()
+        ensured = {"ok": True, "results": []}
+        updated = {"ok": False, "results": [
+            {"id": "zapret", "action": "failed", "ok": False}]}
+        with mock.patch.object(api.components_auto, "ensure",
+                               return_value=ensured), \
+                mock.patch.object(api.components_auto, "update",
+                                  return_value=updated):
+            result = instance.action("wizard_install_all")
+            job = wait_job(instance, result["job"])
+        self.assertFalse(job["ok"], job)
+        self.assertIn("zapret", job["result"]["error"])
+
+
+class WizardResetTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-wizrs-")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(config.set_config_dir, None)
+        config.set_config_dir(Path(self._tmp.name))
+
+    def test_reset_returns_to_transfer(self) -> None:
+        instance, app = facade()
+        app.state = {"wizard": {"step": "verify", "skipped": ["telegram"],
+                                "results": {"vpn": 1}}}
+        result = instance.action("wizard_reset")
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(result["result"]["step"], "transfer")
+        self.assertFalse(result["result"]["can_back"])
+        state = wizard.Wizard.load(app.state)
+        self.assertEqual(state.current_step(), "transfer")
+        self.assertEqual(state.data["results"], {})
 
 
 class ArgsSanitizerTests(unittest.TestCase):
@@ -540,6 +758,68 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("неизвестный профиль", result["error"])
 
 
+class CustomProfileApiTests(unittest.TestCase):
+    def test_templates_list(self) -> None:
+        instance, _app = facade()
+        result = instance.action("profile_templates")
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(len(result["templates"]), 10)
+        self.assertTrue(any(item["id"] == "valorant"
+                            for item in result["templates"]))
+
+    def test_create_from_template_apply_and_delete(self) -> None:
+        instance, app = facade()
+        made = instance.action("profile_from_template",
+                               {"template": "valorant"})
+        self.assertTrue(made["accepted"], made)
+        profile = made["value"]
+        self.assertTrue(profile["id"].startswith("custom-"))
+        self.assertEqual(len(app.cfg["custom_profiles"]), 1)
+        self.assertTrue(app.saved)
+
+        applied = instance.action("profile_apply", {"id": profile["id"]})
+        self.assertTrue(applied["accepted"], applied)
+        self.assertEqual(app.cfg["xray_routes"]["riotgames.com"], "proxy")
+        wait_job(instance, applied["job"])
+
+        deleted = instance.action("profile_delete", {"id": profile["id"]})
+        self.assertTrue(deleted["accepted"], deleted)
+        self.assertEqual(app.cfg["custom_profiles"], [])
+        self.assertNotIn("riotgames.com", app.cfg["xray_routes"])
+        if deleted["job"]:
+            wait_job(instance, deleted["job"])
+
+    def test_create_update_remove_custom_profile(self) -> None:
+        instance, app = facade()
+        made = instance.action("profile_create", {
+            "title": "Своё", "path": "direct", "domains": ["example.com"],
+            "ports": {"tcp": ["443"]}})
+        self.assertTrue(made["accepted"], made)
+        profile_id = made["value"]["id"]
+
+        updated = instance.action("profile_update", {
+            "id": profile_id, "title": "Новое имя"})
+        self.assertTrue(updated["accepted"], updated)
+        self.assertEqual(updated["value"]["title"], "Новое имя")
+
+        applied = instance.action("profile_apply", {"id": profile_id})
+        self.assertTrue(applied["accepted"], applied)
+        self.assertEqual(app.cfg["xray_routes"]["example.com"], "direct")
+
+        removed = instance.action("profile_remove", {"id": profile_id})
+        self.assertTrue(removed["accepted"], removed)
+        self.assertNotIn("example.com", app.cfg["xray_routes"])
+        self.assertEqual(len(app.cfg["custom_profiles"]), 1)
+
+    def test_create_rejects_bad_domain(self) -> None:
+        instance, app = facade()
+        result = instance.action("profile_create", {
+            "title": "Плохое", "path": "direct", "domains": ["bad_domain"]})
+        self.assertFalse(result["accepted"], result)
+        self.assertTrue(result["errors"])
+        self.assertEqual(app.cfg.get("custom_profiles", []), [])
+
+
 class SimpleActionTests(unittest.TestCase):
     def test_tun_set(self) -> None:
         instance, app = facade()
@@ -599,6 +879,311 @@ class SimpleActionTests(unittest.TestCase):
                                             {"path": "C:/tmp/import.json"})
         self.assertTrue(result["accepted"], result)
         self.assertEqual(app.cfg["theme_mode"], "light")
+
+
+class ComponentsActionTests(unittest.TestCase):
+    """Компоненты: снимок без сети и обновление фоновой задачей."""
+
+    def test_components_status_reads_cache_only(self) -> None:
+        instance, _app = facade()
+        release = {"tags": {}, "checked_at": 0.0, "stale": True, "error": ""}
+        with mock.patch.object(api.components_auto, "_release_tags",
+                               return_value=release) as tags, \
+                mock.patch.object(api.components, "zapret_state",
+                                  return_value={"installed": False, "tag": "",
+                                                "core": ""}), \
+                mock.patch.object(api.xray, "xray_path",
+                                  return_value=Path("nope") / "xray.exe"):
+            result = instance.action("components_status")
+
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual([row["id"] for row in result["items"]],
+                         ["zapret", "tgws", "xray"])
+        # Снимок действия не просит блокирующую проверку: только кэш.
+        self.assertTrue(tags.called)
+        for call in tags.call_args_list:
+            self.assertFalse(call.kwargs.get("blocking", True))
+
+    def test_components_update_starts_job(self) -> None:
+        instance, _app = facade()
+        payload = {"ok": True, "results": [
+            {"id": "xray", "action": "updated", "ok": True,
+             "version": "25.7.0", "latest": "v25.7.0", "message": ""}]}
+        with mock.patch.object(api.components_auto, "update",
+                               return_value=payload) as update:
+            result = instance.action("components_update", {"target": "xray"})
+            self.assertTrue(result["accepted"], result)
+            self.assertTrue(result["job"])
+            job = wait_job(instance, result["job"])
+
+        self.assertTrue(job["ok"], job)
+        self.assertEqual(update.call_args.args[1], "xray")
+        self.assertEqual(job["result"]["results"], payload["results"])
+
+    def test_components_update_rejects_unknown_target(self) -> None:
+        instance, _app = facade()
+        with mock.patch.object(api.components_auto, "update") as update:
+            result = instance.action("components_update", {"target": "droute"})
+        self.assertFalse(result["accepted"])
+        self.assertIsNone(result["job"])
+        update.assert_not_called()
+
+    def test_components_check_forces_network_in_job(self) -> None:
+        instance, _app = facade()
+        items = [{"id": "tgws", "installed": True, "version": "1.0",
+                  "latest": "v1.1", "update_available": True}]
+        with mock.patch.object(api.components_auto, "check",
+                               return_value=items) as check:
+            result = instance.action("components_check")
+            self.assertTrue(result["accepted"], result)
+            job = wait_job(instance, result["job"])
+
+        self.assertTrue(job["ok"], job)
+        self.assertTrue(check.call_args.kwargs["force"])
+        self.assertEqual(job["result"]["items"], items)
+
+    def test_components_ensure_runs_in_job(self) -> None:
+        instance, _app = facade()
+        payload = {"ok": True, "results": [
+            {"id": "tgws", "action": "installed", "ok": True, "version": "",
+             "message": ""}]}
+        with mock.patch.object(api.components_auto, "ensure",
+                               return_value=payload) as ensure:
+            result = instance.action("components_ensure")
+            self.assertTrue(result["accepted"], result)
+            job = wait_job(instance, result["job"])
+
+        self.assertTrue(job["ok"], job)
+        self.assertTrue(ensure.called)
+
+    def test_set_auto_update_components_saves_flag(self) -> None:
+        instance, app = facade()
+        result = instance.action("set_auto_update_components", {"value": False})
+        self.assertTrue(result["accepted"], result)
+        self.assertFalse(app.cfg["auto_update_components"])
+        self.assertTrue(app.saved)
+        self.assertFalse(app.saved[-1]["auto_update_components"])
+
+
+class AppUpdateActionTests(unittest.TestCase):
+    """Обновление программы: та же версия — отказ с понятной причиной."""
+
+    def test_update_app_same_version_refused(self) -> None:
+        instance, _app = facade()
+        installed = app_update.current_version()
+        release = {"tag": f"v{installed}", "version": installed,
+                   "url": "https://github.com/x/y/build.zip",
+                   "size": 1, "published_at": ""}
+        with mock.patch.object(app_update, "latest_release",
+                               return_value=release):
+            result = instance.action("update_app")
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("последняя версия", result["error"])
+        self.assertIn(installed, result["error"])
+
+
+class DisableAllTests(unittest.TestCase):
+    """Аварийное выключение: шаги panic, сохранение флага Droute, журнал."""
+
+    def test_disable_all_delegates_to_panic_and_returns_results(self) -> None:
+        instance, _app = facade()
+        expected = {
+            "ok": True,
+            "results": [{"id": "proxy", "title": "Системный прокси",
+                         "ok": True, "message": ""}],
+            "internet_direct": True,
+        }
+        with mock.patch.object(api.panic, "disable_all",
+                               return_value=expected) as disable, \
+                mock.patch.object(api.activity, "log") as log:
+            result = instance.action("disable_all")
+        disable.assert_called_once()
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(result["results"], expected["results"])
+        self.assertIs(result["internet_direct"], True)
+        log.assert_called_once()
+
+    def test_disable_all_saves_cfg_when_droute_changed(self) -> None:
+        cfg = dict(config.DEFAULTS)
+        cfg["droute_enabled"] = True
+        instance, app = facade(FakeApp(cfg))
+
+        def stop_everything(cfg_in: dict) -> dict:
+            cfg_in["droute_enabled"] = False
+            return {"ok": True, "results": [], "internet_direct": None}
+
+        with mock.patch.object(api.panic, "disable_all",
+                               side_effect=stop_everything), \
+                mock.patch.object(api.activity, "log"):
+            result = instance.action("disable_all")
+        self.assertTrue(result["accepted"], result)
+        self.assertFalse(app.cfg["droute_enabled"])
+        self.assertTrue(app.saved)
+
+    def test_disable_all_keeps_cfg_when_nothing_changed(self) -> None:
+        instance, app = facade()
+        with mock.patch.object(
+                api.panic, "disable_all",
+                return_value={"ok": True, "results": [],
+                              "internet_direct": None}), \
+                mock.patch.object(api.activity, "log"):
+            instance.action("disable_all")
+        self.assertFalse(app.saved)
+
+
+class UninstallActionTests(unittest.TestCase):
+    """Удаление: отказ UAC — не ошибка программы, успех — выход после ответа."""
+
+    def test_uac_refused_returns_ok_false(self) -> None:
+        instance, _app = facade()
+        with mock.patch.object(
+                api.uninstall, "start",
+                return_value={"ok": False, "script": "",
+                              "error": "UAC отменён"}):
+            result = instance.action("uninstall", {"include_data": True})
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("UAC", result["error"])
+        self.assertIs(result["restarting"], False)
+
+    def test_handler_ok_false_on_uac_refusal(self) -> None:
+        instance, _app = facade()
+        with mock.patch.object(
+                api.uninstall, "start",
+                return_value={"ok": False, "script": "",
+                              "error": "UAC отменён"}):
+            outcome = instance._a_uninstall({"include_data": False})
+        self.assertFalse(outcome["ok"])
+        self.assertIn("UAC", outcome["error"])
+        self.assertIs(outcome["restarting"], False)
+
+    def test_success_passes_include_data_and_stops_soon(self) -> None:
+        instance, _app = facade()
+        with mock.patch.object(
+                api.uninstall, "start",
+                return_value={"ok": True, "script": "uninstall.ps1",
+                              "error": ""}) as start, \
+                mock.patch.object(instance, "_stop_soon") as stop:
+            result = instance.action("uninstall", {"include_data": True})
+        start.assert_called_once_with(True)
+        stop.assert_called_once_with(instance.UNINSTALL_STOP_DELAY)
+        self.assertTrue(result["accepted"], result)
+        self.assertIs(result["restarting"], False)
+
+
+class VpnActionTests(unittest.TestCase):
+    """Экран VPN: импорт, сохранение, список серверов и очистка — без сети."""
+
+    URL = "https://sub.example.com/api/abc"
+    UUID = "11111111-2222-3333-4444-555555555555"
+
+    @staticmethod
+    def vless(host: str, name: str) -> str:
+        return (f"vless://{VpnActionTests.UUID}@{host}:443?type=tcp"
+                f"&security=tls&sni={host}#{name}")
+
+    @staticmethod
+    def trojan() -> str:
+        return ("trojan://secret@tj.example.com:443?security=tls"
+                "&sni=tj.example.com#TJ")
+
+    def test_vpn_import_returns_parse_result(self) -> None:
+        instance, _app = facade()
+        result = instance.action("vpn_import", {"text": self.URL})
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(result["kind"], "subscription")
+        self.assertEqual(result["subscription"], self.URL)
+        self.assertEqual(result["servers"], [])
+
+    def test_vpn_import_links_are_passed_through(self) -> None:
+        instance, _app = facade()
+        link = self.vless("de.example.com", "DE")
+        result = instance.action("vpn_import", {"text": link})
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(result["links"], [link])
+        self.assertEqual(len(result["servers"]), 1)
+        self.assertEqual(result["servers"][0]["protocol"], "vless")
+
+    def test_vpn_save_writes_config_and_invalidates(self) -> None:
+        instance, app = facade()
+        link = self.vless("de.example.com", "DE")
+        with mock.patch.object(instance, "_changed") as changed, \
+                mock.patch.object(api.status, "invalidate") as invalidate:
+            result = instance.action(
+                "vpn_save", {"subscription": self.URL, "links": [link]})
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(app.cfg["xray_subscription"], self.URL)
+        self.assertEqual(app.cfg["xray_links"], [link])
+        self.assertTrue(app.saved)
+        invalidate.assert_called()
+        changed.assert_called_once()
+        self.assertTrue(result["subscription"])
+        self.assertEqual(result["links_count"], 1)
+
+    def test_vpn_save_rejects_bad_subscription(self) -> None:
+        instance, app = facade()
+        before = dict(app.cfg)
+        result = instance.action("vpn_save", {"subscription": "не ссылка"})
+        self.assertFalse(result["accepted"])
+        self.assertIn("http", result["error"])
+        self.assertEqual(app.cfg, before)
+        self.assertFalse(app.saved)
+
+    def test_vpn_save_clears_links_with_empty_list(self) -> None:
+        cfg = dict(config.DEFAULTS)
+        cfg["xray_links"] = [self.vless("de.example.com", "DE")]
+        instance, app = facade(FakeApp(cfg))
+        result = instance.action("vpn_save", {"links": []})
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(app.cfg["xray_links"], [])
+        self.assertEqual(result["links_count"], 0)
+
+    def test_vpn_servers_marks_active_by_state_link(self) -> None:
+        first = self.vless("de.example.com", "DE")
+        second = self.trojan()
+        cfg = dict(config.DEFAULTS)
+        cfg["xray_links"] = [first, second]
+        instance, _app = facade(FakeApp(cfg))
+        with mock.patch.object(api.xray, "saved_server",
+                               return_value={"link": second, "name": "TJ"}):
+            result = instance.action("vpn_servers", {})
+        self.assertTrue(result["accepted"], result)
+        servers = result["servers"]
+        self.assertEqual(len(servers), 2)
+        self.assertEqual([s["index"] for s in servers], [1, 2])
+        self.assertEqual([s["protocol"] for s in servers], ["vless", "trojan"])
+        self.assertEqual([s["active"] for s in servers], [False, True])
+        self.assertEqual(servers[0]["host"], "de.example.com")
+        self.assertEqual(servers[0]["port"], 443)
+        self.assertIs(result["subscription"], False)
+
+    def test_vpn_servers_falls_back_to_proxy_name(self) -> None:
+        first = self.vless("de.example.com", "DE")
+        second = self.trojan()
+        cfg = dict(config.DEFAULTS)
+        cfg["xray_links"] = [first, second]
+        cfg["xray_subscription"] = self.URL
+        app = FakeApp(cfg)
+        app.proxy = {"running": True, "server": "TJ"}
+        instance = api.Api(app)
+        with mock.patch.object(api.xray, "saved_server", return_value=None):
+            result = instance.action("vpn_servers", {})
+        self.assertEqual([s["active"] for s in result["servers"]],
+                         [False, True])
+        self.assertIs(result["subscription"], True)
+
+    def test_vpn_clear_removes_sources(self) -> None:
+        cfg = dict(config.DEFAULTS)
+        cfg["xray_subscription"] = self.URL
+        cfg["xray_links"] = [self.vless("de.example.com", "DE")]
+        instance, app = facade(FakeApp(cfg))
+        with mock.patch.object(instance, "_changed") as changed:
+            result = instance.action("vpn_clear", {})
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(app.cfg["xray_subscription"], "")
+        self.assertEqual(app.cfg["xray_links"], [])
+        self.assertFalse(result["subscription"])
+        self.assertEqual(result["links_count"], 0)
+        changed.assert_called_once()
 
 
 if __name__ == "__main__":

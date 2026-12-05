@@ -17,7 +17,7 @@ from . import config, routes
 
 #: Виды профилей и способы доставки трафика.
 PROFILE_KINDS = ("launcher", "voice", "video", "stream", "game")
-PROFILE_PATHS = ("direct", "zapret", "proxy", "tun")
+PROFILE_PATHS = ("direct", "zapret", "proxy", "tun", "vpn")
 PROFILE_LEVELS = ("beginner", "advanced")
 
 
@@ -39,6 +39,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "launcher",
         "level": "beginner",
+        "category": "launchers",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "не блокируется; оплата картами РФ не проходит",
+        "vpn_note": "VPN не нужен: Steam и CDN работают напрямую.",
         "path": "direct",
         "domains_direct": _steam_domains(),
         "domains_proxy": [],
@@ -64,6 +69,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "voice",
         "level": "beginner",
+        "category": "services",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "заблокирован с 08.10.2024",
+        "vpn_note": "VPN не нужен и вредит: голос идёт через zapret.",
         "path": "zapret",
         "domains_direct": [],
         "domains_proxy": [],
@@ -88,22 +98,27 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "video",
         "level": "beginner",
-        "path": "zapret",
+        "category": "streams",
+        "vpn": "always",
+        "anticheat": None,
+        "rf_status": "заблокирован (DNS) с 10–12.02.2026",
+        "vpn_note": "VPN помогает всегда: сайт блокируется по DNS.",
+        "path": "vpn",
         "domains_direct": [],
         "domains_proxy": [],
         "ports": {"tcp": ["443"]},
         "game_filter": None,
-        "youtube_ws": "ws-disorder",
+        "youtube_ws": None,
         "droute": False,
-        "tun": {"required": False, "reason": "YouTube идёт под zapret"},
+        "tun": {"required": False, "reason": "YouTube идёт через VPN"},
         "verify": ["youtube.com"],
-        "notes": "Видео и трансляции — режим YouTube WS.",
-        "why": "YouTube режется по TLS/QUIC, zapret обходит это без VPN.",
-        "explain": "Включает zapret и режим YouTube WS (ws-disorder) "
-                   "для видео и трансляций.",
-        "needs": ["установлен zapret", "права администратора для службы zapret"],
-        "limits": ["TUN выключает zapret: при полном туннеле режим "
-                   "YouTube WS не работает"],
+        "notes": "VPN работает всегда: сайт блокируется по DNS.",
+        "why": "С 10–12.02.2026 домен YouTube в НСДИ: блокировка идёт по DNS, "
+               "а не только по DPI, поэтому zapret помогает не всегда.",
+        "explain": "сайт блокируется по DNS: VPN работает всегда; zapret "
+                   "помогает только если провайдер дополнительно режет по SNI",
+        "needs": ["рабочий VPN-сервер"],
+        "limits": ["при включённом VPN WS-обход не нужен"],
     },
     {
         "id": "twitch",
@@ -111,6 +126,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "stream",
         "level": "beginner",
+        "category": "streams",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "не блокируется",
+        "vpn_note": "VPN не обязателен: стримы стабильнее под zapret.",
         "path": "zapret",
         "domains_direct": [],
         "domains_proxy": ["twitch.tv", "ttvnw.net"],
@@ -134,23 +154,28 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "game",
         "level": "beginner",
-        "path": "zapret",
+        "category": "games",
+        "vpn": "no",
+        "anticheat": "Hyperion",
+        "rf_status": "не блокируется с 10.06.2026",
+        "vpn_note": "VPN не нужен: Roblox снова доступен напрямую.",
+        "path": "direct",
         "domains_direct": [],
-        "domains_proxy": ["roblox.com", "rbxcdn.com"],
-        "ports": {"udp": ["1024-65535"]},
-        "game_filter": "udp",
+        "domains_proxy": [],
+        "ports": {},
+        "game_filter": None,
         "youtube_ws": None,
         "droute": False,
         "tun": {"required": False,
-                "reason": "сначала игровой фильтр UDP; если UDP не проходит — TUN"},
+                "reason": "Roblox снова доступен напрямую — TUN не нужен"},
         "verify": ["roblox.com"],
-        "notes": "Сначала UDP-фильтр; не помогло — включите TUN.",
-        "why": "Roblox рвётся по UDP: сначала игровой фильтр zapret, "
-               "TUN — запасной вариант.",
-        "explain": "Включает UDP-фильтр zapret для Roblox, домены ведёт "
-                   "через прокси.",
-        "needs": ["установлен zapret", "UDP-фильтр zapret"],
-        "limits": ["если UDP не проходит, фильтр не поможет — нужен TUN"],
+        "notes": "Обход не нужен: Roblox снова доступен напрямую.",
+        "why": "С 10.06.2026 Roblox не блокируется: игровой фильтр и прокси "
+               "теперь только мешают подключению.",
+        "explain": "обход не нужен: Roblox снова доступен, включённый игровой "
+                   "фильтр только мешает",
+        "needs": [],
+        "limits": ["включённый игровой фильтр и прокси только мешают игре"],
     },
     {
         "id": "epic",
@@ -158,6 +183,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "launcher",
         "level": "beginner",
+        "category": "launchers",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "не блокируется",
+        "vpn_note": "VPN не нужен: лаунчер работает напрямую.",
         "path": "direct",
         "domains_direct": ["epicgames.com", "epicgames.dev", "unrealengine.com",
                            "epicgamescdn.com"],
@@ -181,6 +211,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "launcher",
         "level": "beginner",
+        "category": "launchers",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "не блокируется",
+        "vpn_note": "VPN не нужен: лаунчер работает напрямую.",
         "path": "direct",
         "domains_direct": ["gog.com", "gog-statics.com", "gogcdn.net"],
         "domains_proxy": [],
@@ -202,6 +237,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "launcher",
         "level": "beginner",
+        "category": "launchers",
+        "vpn": "no",
+        "anticheat": "Warden",
+        "rf_status": "не блокируется",
+        "vpn_note": "VPN не нужен: лаунчер стабилизирует zapret.",
         "path": "zapret",
         "domains_direct": [],
         "domains_proxy": ["battle.net", "blizzard.com", "blzstatic.cn"],
@@ -225,6 +265,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "launcher",
         "level": "beginner",
+        "category": "launchers",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "не блокируется",
+        "vpn_note": "VPN не нужен: лаунчер работает напрямую.",
         "path": "direct",
         "domains_direct": ["ea.com", "origin.com",
                            "eaassets-a.akamaihd.net"],
@@ -247,6 +292,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "launcher",
         "level": "beginner",
+        "category": "launchers",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "не блокируется",
+        "vpn_note": "VPN не нужен: лаунчер работает напрямую.",
         "path": "direct",
         "domains_direct": ["ubisoft.com", "ubi.com", "ubisoftconnect.com"],
         "domains_proxy": [],
@@ -268,6 +318,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "game",
         "level": "beginner",
+        "category": "games",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "не блокируется",
+        "vpn_note": "VPN не нужен: серверы доступны напрямую.",
         "path": "direct",
         "domains_direct": ["minecraft.net", "mojang.com"],
         "domains_proxy": [],
@@ -290,21 +345,28 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "launcher",
         "level": "beginner",
-        "path": "zapret",
-        "domains_direct": [],
-        "domains_proxy": ["vkplay.ru", "vk.com", "my.games"],
+        "category": "launchers",
+        "vpn": "no",
+        "anticheat": None,
+        "rf_status": "российский сервис, не блокируется",
+        "vpn_note": "VPN не нужен: сервис российский.",
+        "path": "direct",
+        "domains_direct": ["vkplay.ru", "vk.com", "my.games"],
+        "domains_proxy": [],
         "ports": {"tcp": ["80", "443"]},
-        "game_filter": "tcp",
+        "game_filter": None,
         "youtube_ws": None,
         "droute": False,
-        "tun": {"required": False, "reason": "лаунчер идёт под zapret"},
+        "tun": {"required": False,
+                "reason": "VK Play доступен напрямую — TUN не нужен"},
         "verify": ["vkplay.ru"],
-        "notes": "Лаунчер и магазин — под zapret, TCP-фильтр.",
-        "why": "Лаунчер и магазин VK Play идут под zapret с TCP-фильтром.",
-        "explain": "Включает TCP-фильтр zapret, домены vkplay.ru, vk.com "
-                   "и my.games ведёт через прокси.",
-        "needs": ["установлен zapret", "прокси Xray для доменов VK"],
-        "limits": ["если VK требует российский IP, прокси не подходит"],
+        "notes": "Лаунчер, магазин и CDN — напрямую, без zapret.",
+        "why": "VK Play — российский сервис, блокировки нет: лаунчер и магазин "
+               "доступны напрямую, TUN не нужен.",
+        "explain": "Включает direct-маршруты VK Play, vk.com и my.games: "
+                   "трафик идёт напрямую, zapret и TUN не нужны.",
+        "needs": [],
+        "limits": ["не ускоряет загрузки, если CDN режется провайдером"],
     },
     {
         "id": "riot",
@@ -312,6 +374,12 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "game",
         "level": "advanced",
+        "category": "games",
+        "vpn": "session",
+        "anticheat": "Vanguard",
+        "rf_status": "продажи закрыты с 03.2022, вход работает",
+        "vpn_note": "VPN нужен только на время сессии; перед игрой обход DPI "
+                    "выключить.",
         "path": "tun",
         "domains_direct": [],
         "domains_proxy": ["riotgames.com", "leagueoflegends.com",
@@ -339,6 +407,11 @@ PROFILES: list[dict] = [
         "platform": "PC",
         "kind": "stream",
         "level": "advanced",
+        "category": "streams",
+        "vpn": "session",
+        "anticheat": None,
+        "rf_status": "не блокируется",
+        "vpn_note": "VPN нужен только на время стрима: RTMP идёт через TUN.",
         "path": "tun",
         "domains_direct": [],
         "domains_proxy": [],
@@ -358,6 +431,187 @@ PROFILES: list[dict] = [
         "limits": ["TUN выключает zapret: пока идёт стрим, обход идёт "
                    "туннелем"],
     },
+    {
+        "id": "valorant",
+        "title": "Valorant и League of Legends",
+        "platform": "PC",
+        "kind": "game",
+        "level": "advanced",
+        "category": "games",
+        "vpn": "session",
+        "anticheat": "Vanguard",
+        "rf_status": "продажи закрыты с 03.2022, вход работает",
+        "vpn_note": "VPN нужен только на время сессии; перед игрой обход DPI "
+                    "выключить.",
+        "path": "direct",
+        "domains_direct": ["riotgames.com", "valorant.com", "playvalorant.com",
+                           "leagueoflegends.com"],
+        "domains_proxy": [],
+        "ports": {"tcp": ["443"], "udp": ["5000-5500"]},
+        "game_filter": None,
+        "youtube_ws": None,
+        "droute": False,
+        "tun": {"required": False,
+                "reason": "по умолчанию игра идёт напрямую — TUN не нужен"},
+        "verify": ["valorant.com"],
+        "notes": "Перед игрой выключите обход DPI: Vanguard блокирует WinDivert.",
+        "why": "Vanguard не пускает системы с драйверами WinDivert, поэтому "
+               "игру надо запускать без обхода DPI.",
+        "explain": "Включает direct-маршруты Riot: лаунчер и магазин идут "
+                   "напрямую, обход DPI для сессии не требуется.",
+        "needs": [],
+        "limits": ["Vanguard блокирует WinDivert и несовместимые драйверы: "
+                   "перед игрой обход DPI выключить, иначе краши и жалобы "
+                   "античита"],
+    },
+    {
+        "id": "lost-ark",
+        "title": "Lost Ark",
+        "platform": "PC",
+        "kind": "game",
+        "level": "beginner",
+        "category": "games",
+        "vpn": "always",
+        "anticheat": "EAC",
+        "rf_status": "глобальная версия недоступна для РФ",
+        "vpn_note": "VPN поможет: глобальная версия открывается только "
+                    "с зарубежного IP.",
+        "path": "vpn",
+        "domains_direct": [],
+        "domains_proxy": [],
+        "ports": {"tcp": ["443"]},
+        "game_filter": None,
+        "youtube_ws": None,
+        "droute": False,
+        "tun": {"required": False,
+                "reason": "постоянный VPN без полного туннеля"},
+        "verify": ["playlostark.com"],
+        "notes": "Зарубежный аккаунт Steam и постоянный VPN.",
+        "why": "Глобальная Lost Ark не выдаётся российским аккаунтам Steam.",
+        "explain": "Включает постоянный VPN-маршрут: клиент и серверы идут "
+                   "через прокси.",
+        "needs": ["зарубежный аккаунт Steam", "VPN постоянно"],
+        "limits": ["без зарубежного аккаунта Steam игра недоступна даже "
+                   "с VPN"],
+    },
+    {
+        "id": "new-world",
+        "title": "New World",
+        "platform": "PC",
+        "kind": "game",
+        "level": "beginner",
+        "category": "games",
+        "vpn": "always",
+        "anticheat": "EAC",
+        "rf_status": "игра снята с продажи 15.01.2026, серверы до 31.01.2027",
+        "vpn_note": "VPN поможет играть: IP российских провайдеров "
+                    "блокируются с 2022.",
+        "path": "vpn",
+        "domains_direct": [],
+        "domains_proxy": [],
+        "ports": {"tcp": ["443"]},
+        "game_filter": None,
+        "youtube_ws": None,
+        "droute": False,
+        "tun": {"required": False,
+                "reason": "постоянный VPN без полного туннеля"},
+        "verify": ["newworld.com"],
+        "notes": "Купленную игру можно запускать до 31.01.2027 при VPN.",
+        "why": "Amazon блокирует российские IP с 2022 года, а с 15.01.2026 "
+               "игра снята с продажи.",
+        "explain": "Включает постоянный VPN-маршрут для клиента и серверов.",
+        "needs": ["VPN постоянно (IP-блок с 2022)"],
+        "limits": ["после 31.01.2027 серверы отключат: VPN не поможет"],
+    },
+    {
+        "id": "apex",
+        "title": "Apex Legends",
+        "platform": "PC",
+        "kind": "game",
+        "level": "beginner",
+        "category": "games",
+        "vpn": "session",
+        "anticheat": "EAC",
+        "rf_status": "качается бесплатно, покупки закрыты",
+        "vpn_note": "VPN может понадобиться при обрывах; в норме игра идёт "
+                    "напрямую.",
+        "path": "direct",
+        "domains_direct": ["ea.com"],
+        "domains_proxy": [],
+        "ports": {"tcp": ["443"], "udp": ["1024-65535"]},
+        "game_filter": None,
+        "youtube_ws": None,
+        "droute": False,
+        "tun": {"required": False,
+                "reason": "игра идёт напрямую — TUN не нужен"},
+        "verify": ["ea.com"],
+        "notes": "EAC не любит WinDivert: при конфликте запускайте игру "
+                 "до обхода.",
+        "why": "Бесплатная Apex доступна из РФ, но покупки в рублях закрыты.",
+        "explain": "Включает direct-маршруты EA: игра и лаунчер идут напрямую.",
+        "needs": [],
+        "limits": ["при обрывах включать VPN на сессию; при конфликте EAC "
+                   "с WinDivert запускать игру до обхода"],
+    },
+    {
+        "id": "cod",
+        "title": "Call of Duty (Warzone / BO7)",
+        "platform": "PC",
+        "kind": "game",
+        "level": "advanced",
+        "category": "games",
+        "vpn": "account",
+        "anticheat": "Ricochet",
+        "rf_status": "клиент скрыт для РФ в Steam",
+        "vpn_note": "VPN покупку не откроет: нужен аккаунт другого региона.",
+        "path": "direct",
+        "domains_direct": ["callofduty.com", "activision.com"],
+        "domains_proxy": [],
+        "ports": {"tcp": ["443"], "udp": ["3074"]},
+        "game_filter": None,
+        "youtube_ws": None,
+        "droute": False,
+        "tun": {"required": False,
+                "reason": "клиент идёт напрямую — TUN не нужен"},
+        "verify": ["callofduty.com"],
+        "notes": "Ricochet требует TPM 2.0 и Secure Boot.",
+        "why": "Клиент Call of Duty скрыт в российском Steam, а покупка "
+               "привязана к региону аккаунта.",
+        "explain": "Включает direct-маршруты Activision: клиент идёт напрямую.",
+        "needs": ["аккаунт другого региона"],
+        "limits": ["Ricochet требует TPM 2.0 и Secure Boot; VPN покупку не "
+                   "открывает — нужен аккаунт другого региона"],
+    },
+    {
+        "id": "diablo4",
+        "title": "Diablo IV",
+        "platform": "PC",
+        "kind": "game",
+        "level": "beginner",
+        "category": "games",
+        "vpn": "account",
+        "anticheat": "Warden",
+        "rf_status": "покупка и запуск недоступны на RU/BY-аккаунтах",
+        "vpn_note": "VPN не поможет: ограничение привязано к стране аккаунта.",
+        "path": "direct",
+        "domains_direct": [],
+        "domains_proxy": [],
+        "ports": {"tcp": ["1119", "443"], "udp": ["1119"]},
+        "game_filter": None,
+        "youtube_ws": None,
+        "droute": False,
+        "tun": {"required": False,
+                "reason": "ограничение по аккаунту, а не по IP"},
+        "verify": ["battle.net"],
+        "notes": "Ограничение по стране аккаунта Battle.net, а не по IP.",
+        "why": "Blizzard не продаёт и не запускает Diablo IV на аккаунтах "
+               "РФ и Беларуси.",
+        "explain": "Оставляет трафик Battle.net напрямую: обход DPI и VPN "
+                   "ситуацию не меняют.",
+        "needs": ["аккаунт другого региона"],
+        "limits": ["VPN не помогает: ограничение по стране аккаунта, "
+                   "а не по IP"],
+    },
 ]
 
 _PROFILE_BY_ID: dict[str, dict] = {item["id"]: item for item in PROFILES}
@@ -368,6 +622,7 @@ _RESTART_BY_PATH = {
     "zapret": ("zapret",),
     "proxy": ("xray",),
     "tun": ("tun",),
+    "vpn": ("xray",),
 }
 
 
@@ -404,12 +659,19 @@ def _profile_facts(profile: dict | None) -> dict:
     """Описание профиля для UI: причина, требования, ограничения, маршруты."""
     if not profile:
         return {"why": "", "needs": [], "limits": [],
-                "routes": {"direct": [], "proxy": []}}
+                "routes": {"direct": [], "proxy": []},
+                "category": "", "vpn": "no", "anticheat": None,
+                "rf_status": "", "vpn_note": ""}
     return {
         "why": str(profile.get("why") or ""),
         "needs": [str(item) for item in profile.get("needs") or []],
         "limits": [str(item) for item in profile.get("limits") or []],
         "routes": _wanted_routes(profile),
+        "category": str(profile.get("category") or ""),
+        "vpn": str(profile.get("vpn") or "no"),
+        "anticheat": profile.get("anticheat"),
+        "rf_status": str(profile.get("rf_status") or ""),
+        "vpn_note": str(profile.get("vpn_note") or ""),
     }
 
 
@@ -506,6 +768,11 @@ def apply_profile(cfg: dict, profile_id) -> dict:
         profiles.append(profile["id"])
     merged["profiles"] = profiles
 
+    if profile["id"] == "youtube":
+        # Блокировка YouTube по DNS: существующая настройка youtube_via_vpn
+        # ведёт его домены через VPN, а перезапуск Xray применяет маршруты.
+        merged["youtube_via_vpn"] = True
+
     wanted = _wanted_routes(profile)
     known = routes.normalise_routes(merged)
     raw_routes = merged.get("xray_routes")
@@ -582,6 +849,10 @@ def remove_profile(cfg: dict, profile_id) -> dict:
     merged = dict(cfg)
     merged["profiles"] = [item for item in (merged.get("profiles") or [])
                           if isinstance(item, str) and item != profile_id]
+    if profile_id == "youtube":
+        # Симметрично apply_profile: выключение профиля возвращает YouTube
+        # на прежний режим, а не оставляет его домены через VPN.
+        merged["youtube_via_vpn"] = False
     all_routes = dict(merged.get("profile_routes") or {})
     owned = all_routes.pop(profile_id, None) or {}
     known = routes.normalise_routes(merged)

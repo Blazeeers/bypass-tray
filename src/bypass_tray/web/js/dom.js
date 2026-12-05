@@ -100,3 +100,43 @@ export function percentText(percent) {
   const value = Number(percent);
   return Number.isFinite(value) ? `${Math.max(0, Math.min(100, Math.round(value)))}%` : "";
 }
+
+// Модальное подтверждение на нативном <dialog>: Escape и клик по фону — отмена.
+// Возвращает Promise<boolean>, чтобы действие выполнялось только после ответа.
+export function confirmAction({
+  title = "Подтверждение",
+  text = "",
+  confirmLabel = "Подтвердить",
+  cancelLabel = "Отмена",
+  danger = false,
+} = {}) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "dialog";
+    dialog.innerHTML = `
+      <form method="dialog" class="dialog__form">
+        <h2 class="dialog__title">${esc(title)}</h2>
+        ${text ? `<p class="dialog__text">${esc(text)}</p>` : ""}
+        <div class="dialog__actions">
+          <button class="button" type="submit" value="cancel">${esc(cancelLabel)}</button>
+          <button class="button ${danger ? "button--danger" : "button--primary"}"
+                  type="submit" value="confirm">${esc(confirmLabel)}</button>
+        </div>
+      </form>`;
+    if (typeof dialog.showModal !== "function") {
+      resolve(window.confirm(text ? `${title}\n\n${text}` : title));
+      return;
+    }
+    dialog.addEventListener("click", (event) => {
+      // Клик по затемнённому фону приходит с target === dialog.
+      if (event.target === dialog) dialog.close("cancel");
+    });
+    dialog.addEventListener("close", () => {
+      const answer = dialog.returnValue === "confirm";
+      dialog.remove();
+      resolve(answer);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}

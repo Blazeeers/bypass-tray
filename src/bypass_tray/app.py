@@ -19,9 +19,10 @@ except ImportError:  # pragma: no cover
     pystray = None
 
 from . import (
-    actions, activity, autostart, config, diagnose, droute, guard, health, history,
-    icons, networks, routes, runtime, scheduled_task, secrets, status,
-    startup_log, strategy, telegram, tun, updates, xray,
+    actions, activity, app_update, autostart, components_auto, config,
+    diagnose, droute, guard, health, history, icons, networks, routes,
+    runtime, scheduled_task, secrets, status, startup_log, strategy, telegram,
+    tun, updates, xray,
 )
 from .theme import STATE_COLORS
 from .ui import clean_server_name, report_level
@@ -117,6 +118,10 @@ class TrayApp:
         self.state = self._init_default("состояние", config.load_state, {})
         self.status: dict = {}
         self.last_check = 0.0
+        #: Когда приложение последний раз само спрашивало GitHub о релизе.
+        self._app_update_at = 0.0
+        #: Когда в последний раз сама проверяла и обновляла компоненты.
+        self._components_auto_at = 0.0
         self.sweep: dict = {"running": False, "message": ""}
         self.proxy: dict = {"running": False, "server": "", "port": xray.DEFAULT_PORT}
         self._stream_since: float | None = None
@@ -1135,6 +1140,95 @@ class TrayApp:
         threading.Thread(target=worker, daemon=True, name="updates").start()
         return True
 
+    def _maybe_app_update(self) -> None:
+        """Автопроверка релиза программы: раз в сутки и только в фоне.
+
+        ``auto_check`` сам держит сутки по кэшу ``app_release.json``; часовая
+        проверка здесь — чтобы долго работающий процесс не читал файл каждые
+        5 секунд. UI не трогаем: снимок возьмёт блок из кэша.
+        """
+        now = time.time()
+        if now - self._app_update_at < 3600:
+            return
+        self._app_update_at = now
+        try:
+            app_update.auto_check(on_result=self._note_app_update)
+        except Exception:  # noqa: BLE001 - проверка версии не роняет цикл
+            pass
+
+    def _note_app_update(self, block: dict) -> None:
+        """Итог автопроверки в журнал; тосты и панель не трогаем."""
+        if not isinstance(block, dict) or not block.get("update_available"):
+            return
+        version = str(block.get("latest") or "").strip() or "?"
+        activity.log(f"доступно обновление программы {version}", kind="ok")
+
+    def _maybe_components_auto(self) -> None:
+        """Проверка и обновление компонентов: раз в час и только в фоне.
+
+        Доустанавливает отсутствующее и обновляет устаревшее; сеть и установка
+        идут в отдельном потоке, чтобы цикл панели не ждал GitHub. Итог —
+        одной строкой в журнал, сбой не роняет цикл.
+        """
+        if not self.cfg.get("auto_update_components", True):
+            return
+        if config.is_isolated():
+            # В изолированном профиле автообновление не запускаем: даже
+            # безопасная ветка скачивает в чужой каталог и логирует то, чего
+            # этот экземпляр не устанавливал.
+            self._log_throttled(
+                "components-auto-isolated",
+                "изолированный профиль: автообновление компонентов отключено")
+            return
+        now = time.time()
+        if now - self._components_auto_at < 3600:
+            return
+        self._components_auto_at = now
+
+        def worker() -> None:
+            try:
+                result = components_auto.auto(self.cfg)
+                line = self._components_auto_line(result)
+                kind = "ok" if line.startswith("компоненты обновлены") else "info"
+                activity.log(line, kind=kind)
+            except Exception as exc:  # noqa: BLE001 - фон не роняет цикл
+                activity.log(
+                    "компоненты: автообновление не удалось — "
+                    f"{type(exc).__name__}: {exc}", kind="warn")
+
+        threading.Thread(target=worker, daemon=True,
+                         name="components-auto").start()
+
+    @staticmethod
+    def _components_auto_line(result: dict) -> str:
+        """Одна строка итога: «компоненты обновлены: …» или «актуальны»."""
+        items = [item for item in (result or {}).get("results") or []
+                 if isinstance(item, dict)]
+        changed = [item for item in items
+                   if item.get("action") in ("updated", "installed")]
+        if changed:
+            parts: list[str] = []
+            for item in changed:
+                title = components_auto.TITLES.get(
+                    str(item.get("id") or ""), str(item.get("id") or ""))
+                version = str(item.get("version") or "").strip()
+                latest = str(item.get("latest") or "").strip()
+                if version and latest and version != latest:
+                    parts.append(f"{title} {version} → {latest}")
+                elif latest or version:
+                    parts.append(f"{title} {latest or version}")
+                else:
+                    parts.append(title)
+            return "компоненты обновлены: " + ", ".join(parts)
+        failed = [item for item in items if not item.get("ok")]
+        if failed:
+            names = ", ".join(
+                components_auto.TITLES.get(str(item.get("id") or ""),
+                                           str(item.get("id") or ""))
+                for item in failed)
+            return "компоненты: не удалось обновить " + names
+        return "компоненты актуальны"
+
     def update_everything(self) -> bool:
         """Проверяет обновления и ставит всё отсутствующее/устаревшее (в фоне)."""
         if self.updates_running:
@@ -1745,6 +1839,10 @@ class TrayApp:
     def _maybe_droute_startup(self) -> None:
         if self._droute_checked:
             return
+        if config.is_isolated():
+            # Droute ставит файлы в каталог игры и значения в реестр.
+            self._droute_checked = True
+            return
         if self.busy.get("droute"):
             # Не запускаем второй ensure параллельно ручному действию.
             return
@@ -1976,6 +2074,10 @@ class TrayApp:
 
     def _maybe_game_startup(self) -> None:
         if self._game_checked:
+            return
+        if config.is_isolated():
+            # Игра через Droute — снова файлы в каталоге игры и реестр.
+            self._game_checked = True
             return
         if self.busy.get("droute_game"):
             # Ручное действие идёт — не трогаем файлы параллельно.
@@ -2262,6 +2364,10 @@ class TrayApp:
     def _maybe_tun_startup(self) -> None:
         """Один раз после старта поднимает TUN, если он включён в конфиге."""
         if self._tun_checked:
+            return
+        if config.is_isolated():
+            # TUN меняет системные маршруты и адаптер — общее состояние машины.
+            self._tun_checked = True
             return
         if self.busy.get("tun"):
             return
@@ -2829,6 +2935,10 @@ class TrayApp:
         if now - self._net_checked < 60:
             return
         self._net_checked = now
+        if config.is_isolated():
+            # Смена сети перезапускает Xray и меняет стратегию маршрутов —
+            # это состояние настоящего экземпляра, а не этого профиля.
+            return
         try:
             net = networks.current()
         except Exception:  # noqa: BLE001
@@ -3035,6 +3145,8 @@ class TrayApp:
             self.last_check = time.time()
             self.check_all(notify=False)
         self.check_network()
+        self._maybe_app_update()
+        self._maybe_components_auto()
 
     def tray_state(self) -> tuple[str, str, str]:
         """(вид иконки, цвет, подсказка) — трёхцветный уровень проверки.
@@ -3367,6 +3479,15 @@ class TrayApp:
         чтобы не сломать основной сценарий.
         """
         if self.sweep.get("running"):
+            return False
+        if config.is_isolated():
+            # Перебор гасит службу и меняет binPath настоящего экземпляра.
+            self.sweep = {"running": False,
+                          "message": "изолированный профиль: перебор не "
+                                     "запускается"}
+            activity.log("изолированный профиль: перебор стратегий не "
+                         "запускается", kind="warn")
+            self._signature = None
             return False
         # Маркер перебора ставит сам процесс (pid + heartbeat): он ловит и
         # вторую копию трея, о которой ``self.sweep`` ничего не знает.

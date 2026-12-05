@@ -14,11 +14,22 @@ from bypass_tray import config, profiles, routes  # noqa: E402
 REQUIRED_KEYS = {"id", "title", "platform", "kind", "level", "path",
                  "domains_direct", "domains_proxy", "ports", "game_filter",
                  "youtube_ws", "droute", "tun", "verify", "notes",
-                 "why", "explain", "needs", "limits"}
+                 "why", "explain", "needs", "limits",
+                 "category", "vpn", "anticheat", "rf_status", "vpn_note"}
 
 EXPECTED_IDS = {"steam", "discord", "youtube", "twitch", "roblox", "epic",
                 "gog", "battlenet", "ea", "ubisoft", "minecraft", "vkplay",
-                "riot", "obs"}
+                "riot", "obs", "valorant", "lost-ark", "new-world", "apex",
+                "cod", "diablo4"}
+
+#: Допустимые значения поля ``vpn``.
+VPN_LEVELS = {"no", "always", "session", "account"}
+
+#: Группы профилей в интерфейсе (чипы фильтра).
+CATEGORIES = {"games", "launchers", "streams", "services"}
+
+#: Игры, добавленные вместе с переработкой каталога.
+NEW_GAME_IDS = {"valorant", "lost-ark", "new-world", "apex", "cod", "diablo4"}
 
 
 def steam_defaults() -> list[str]:
@@ -30,6 +41,7 @@ class CatalogueTests(unittest.TestCase):
     def test_ids(self) -> None:
         ids = [item["id"] for item in profiles.PROFILES]
         self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(len(ids), 20)
         self.assertEqual(set(ids), EXPECTED_IDS)
 
     def test_shape(self) -> None:
@@ -39,6 +51,12 @@ class CatalogueTests(unittest.TestCase):
                 self.assertIn(item["kind"], profiles.PROFILE_KINDS)
                 self.assertIn(item["path"], profiles.PROFILE_PATHS)
                 self.assertIn(item["level"], profiles.PROFILE_LEVELS)
+                self.assertIn(item["category"], CATEGORIES)
+                self.assertIn(item["vpn"], VPN_LEVELS)
+                self.assertTrue(item["anticheat"] is None
+                                or isinstance(item["anticheat"], str))
+                self.assertIsInstance(item["rf_status"], str)
+                self.assertIsInstance(item["vpn_note"], str)
                 self.assertIsInstance(item["domains_direct"], list)
                 self.assertIsInstance(item["domains_proxy"], list)
                 self.assertIsInstance(item["ports"], dict)
@@ -58,6 +76,47 @@ class CatalogueTests(unittest.TestCase):
                 with self.subTest(profile=item["id"], domain=domain):
                     ok, reason = routes.is_valid_domain(domain)
                     self.assertTrue(ok, reason)
+
+    def test_twenty_profiles(self) -> None:
+        self.assertEqual(len(profiles.PROFILES), 20)
+        self.assertEqual(len(profiles._PROFILE_BY_ID), 20)
+
+    def test_roblox_is_direct_without_game_filter(self) -> None:
+        # Roblox снова доступен напрямую: ни игрового фильтра, ни прокси.
+        roblox = profiles.get("roblox")
+        self.assertEqual(roblox["path"], "direct")
+        self.assertEqual(roblox["vpn"], "no")
+        self.assertIsNone(roblox["game_filter"])
+        self.assertEqual(roblox["domains_proxy"], [])
+        self.assertFalse(roblox["tun"]["required"])
+
+    def test_new_games_are_valid(self) -> None:
+        for profile_id in NEW_GAME_IDS:
+            with self.subTest(profile=profile_id):
+                item = profiles.get(profile_id)
+                self.assertIsNotNone(item)
+                self.assertEqual(item["kind"], "game")
+                self.assertEqual(item["category"], "games")
+                self.assertIn(item["vpn"], VPN_LEVELS)
+                self.assertTrue(item["verify"])
+                self.assertTrue(item["rf_status"].strip())
+                for domain in item["domains_direct"] + item["domains_proxy"]:
+                    ok, reason = routes.is_valid_domain(domain)
+                    self.assertTrue(ok, reason)
+
+    def test_vpn_levels_are_known(self) -> None:
+        for item in profiles.PROFILES:
+            with self.subTest(profile=item["id"]):
+                self.assertIn(item["vpn"], VPN_LEVELS)
+
+    def test_anticheat_facts(self) -> None:
+        self.assertEqual(profiles.get("lost-ark")["anticheat"], "EAC")
+        self.assertEqual(profiles.get("new-world")["anticheat"], "EAC")
+        self.assertEqual(profiles.get("diablo4")["anticheat"], "Warden")
+        self.assertEqual(profiles.get("roblox")["anticheat"], "Hyperion")
+        # Официального геоблока Riot нет: постоянный VPN не нужен, как у
+        # Valorant — только на время сессии.
+        self.assertEqual(profiles.get("riot")["vpn"], "session")
 
     def test_steam_uses_default_direct_domains(self) -> None:
         steam = profiles.get("steam")
@@ -115,14 +174,22 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertTrue(result["warnings"])
 
     def test_files_and_restart(self) -> None:
+        # YouTube идёт через VPN: домены пишет профиль, перезапускается Xray,
+        # собственных файлов zapret у профиля больше нет.
         youtube = profiles.apply_profile(self.base(), "youtube")
-        self.assertEqual(youtube["files"], {"youtube_ws": "ws-disorder"})
-        self.assertEqual(youtube["restart"], ("zapret",))
+        self.assertEqual(youtube["files"], {})
+        self.assertEqual(youtube["restart"], ("xray",))
         roblox = profiles.apply_profile(self.base(), "roblox")
-        self.assertEqual(roblox["files"], {"game_filter": "udp"})
+        self.assertEqual(roblox["files"], {})
+        self.assertEqual(roblox["restart"], ())
         obs = profiles.apply_profile(self.base(), "obs")
         self.assertEqual(obs["restart"], ("tun",))
         self.assertIn("TUN выключает zapret", obs["warnings"])
+
+    def test_youtube_sets_via_vpn(self) -> None:
+        result = profiles.apply_profile(self.base(), "youtube")
+        self.assertIs(result["cfg"]["youtube_via_vpn"], True)
+        self.assertIn("youtube", result["cfg"]["profiles"])
 
     def test_unknown_profile(self) -> None:
         cfg = self.base()
@@ -164,6 +231,17 @@ class RemoveProfileTests(unittest.TestCase):
         self.assertEqual(removed["cfg"]["xray_routes"][first], "proxy")
         self.assertTrue(removed["warnings"])
 
+    def test_youtube_disable_clears_via_vpn(self) -> None:
+        # Симметрично включению: выключение YouTube снимает youtube_via_vpn.
+        cfg = {"xray_routes": {}, "profiles": [], "profile_routes": {},
+               "youtube_via_vpn": True}
+        applied = profiles.apply_profile(cfg, "youtube")
+        self.assertIs(applied["cfg"]["youtube_via_vpn"], True)
+        removed = profiles.remove_profile(applied["cfg"], "youtube")
+        self.assertIs(removed["cfg"]["youtube_via_vpn"], False)
+        self.assertEqual(removed["cfg"]["profiles"], [])
+        self.assertEqual(removed["restart"], ("xray",))
+
 
 class StatusTests(unittest.TestCase):
     def test_badge_without_tun_needed(self) -> None:
@@ -190,6 +268,22 @@ class StatusTests(unittest.TestCase):
         self.assertTrue(steam["enabled"])
         self.assertEqual(steam["status"]["badge"], "работает без TUN")
         self.assertEqual(profiles.enabled({}), [])
+
+    def test_vkplay_is_direct_without_tun(self) -> None:
+        # VK Play — российский сервис: трафик напрямую, TUN, zapret и прокси
+        # ему не нужны.
+        profile = profiles.get("vkplay")
+        self.assertEqual(profile["path"], "direct")
+        self.assertEqual(profile["domains_proxy"], [])
+        self.assertIsNone(profile["game_filter"])
+        self.assertEqual(profile["needs"], [])
+        self.assertFalse(profile["droute"])
+        self.assertFalse(profile["tun"]["required"])
+        status = profiles.profile_status({"profiles": ["vkplay"]}, "vkplay")
+        self.assertEqual(status["path"], "direct")
+        self.assertFalse(status["needs_tun"])
+        self.assertTrue(status["works"])
+        self.assertEqual(status["badge"], "работает без TUN")
 
     def test_unknown_status(self) -> None:
         status = profiles.profile_status({}, "нет")

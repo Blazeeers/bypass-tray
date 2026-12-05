@@ -1,15 +1,21 @@
 """Мастер первого запуска: конечный автомат шагов установки.
 
-Здесь только переходы и их проверка: шаги ``components → strategy → verify
-→ autostart → done``. Сами шаги (скачивание, подбор стратегии, проверки,
-автозапуск) выполняет вызывающий — ``api``/``jobs`` — и сообщает результат
-через :meth:`Wizard.advance`. Такое разделение позволяет тестировать
-логику без сети и UAC.
+Здесь только переходы и их проверка: шаги ``transfer → components → vpn →
+telegram → profiles → strategy → verify → autostart → done``. Сами шаги
+(скачивание, подбор стратегии, проверки, автозапуск) выполняет вызывающий —
+``api``/``jobs`` — и сообщает результат через :meth:`Wizard.advance`. Такое
+разделение позволяет тестировать логику без сети и UAC.
 
 Состояние живёт в ``state.json`` под ключом ``wizard``:
 
-    {"schema": 1, "step": "components|strategy|verify|autostart|done|failed:<шаг>",
-     "done_at": <время>, "skipped": [...], "results": {шаг: результат}}
+    {"schema": 2, "step": "transfer|components|vpn|telegram|profiles|strategy|
+     verify|autostart|done|failed:<шаг>", "done_at": <время>,
+     "skipped": [...], "results": {шаг: результат}, "notes": {шаг: текст}}
+
+Схема 1 (старые установки) читается как есть: имена шагов ``components``,
+``strategy``, ``verify``, ``autostart`` совпадают с новым кортежем, шаг и
+результаты не сбрасываются, ``skipped`` чистится по новому списку, а
+отсутствующие шаги в него не добавляются.
 """
 
 from __future__ import annotations
@@ -19,17 +25,18 @@ import time
 from . import zapret_core
 
 #: Порядок шагов мастера.
-STEPS = ("components", "strategy", "verify", "autostart")
+STEPS = ("transfer", "components", "vpn", "telegram", "profiles",
+         "strategy", "verify", "autostart")
 
-#: Что можно пропустить: установку и подбор стратегии — нельзя.
-SKIPPABLE = ("verify", "autostart")
+#: Что можно пропустить: подбор стратегии — нельзя, остальное можно.
+SKIPPABLE = tuple(step for step in STEPS if step != "strategy")
 
-SCHEMA = 1
+SCHEMA = 2
 
 
 def _blank() -> dict:
     return {"schema": SCHEMA, "step": STEPS[0], "done_at": 0.0,
-            "skipped": [], "results": {}}
+            "skipped": [], "results": {}, "notes": {}}
 
 
 def _copy(data: dict) -> dict:
@@ -38,6 +45,8 @@ def _copy(data: dict) -> dict:
     result["skipped"] = list(data.get("skipped") or [])
     results = data.get("results")
     result["results"] = dict(results) if isinstance(results, dict) else {}
+    notes = data.get("notes")
+    result["notes"] = dict(notes) if isinstance(notes, dict) else {}
     return result
 
 
@@ -77,6 +86,8 @@ class Wizard:
         base = _blank()
         if not isinstance(data, dict):
             return base
+        # Имена шагов схемы 1 есть в новом кортеже: шаг находится по имени,
+        # поэтому его индекс пересчитывается по STEPS, а пройденное не рвётся.
         step = str(data.get("step") or "")
         if step == "done" or step in STEPS:
             base["step"] = step
@@ -93,6 +104,11 @@ class Wizard:
         results = data.get("results")
         if isinstance(results, dict):
             base["results"] = dict(results)
+        notes = data.get("notes")
+        if isinstance(notes, dict):
+            base["notes"] = {str(step_name): str(text)
+                             for step_name, text in notes.items()
+                             if str(step_name) in STEPS}
         return base
 
     @classmethod
@@ -114,6 +130,44 @@ class Wizard:
     def to_state(self) -> dict:
         """Срез для записи: ``{"wizard": {...}}`` — смёржить в state.json."""
         return {"wizard": _copy(self.data)}
+
+    def can_back(self) -> bool:
+        """Есть ли предыдущий шаг: с первого и с ``done`` — нет."""
+        step = self.current_step()
+        return step in STEPS and STEPS.index(step) > 0
+
+    def can_next(self) -> bool:
+        """Есть ли следующий шаг; последний закрывает «Завершить»."""
+        if str(self.data.get("step") or "").startswith("failed:"):
+            return False
+        step = self.current_step()
+        return step in STEPS and STEPS.index(step) < len(STEPS) - 1
+
+    @staticmethod
+    def _known(step) -> str:
+        name = str(step or "")
+        if name not in STEPS:
+            raise ValueError(f"неизвестный шаг мастера: {name!r}")
+        return name
+
+    def set_result(self, step, payload) -> str:
+        """Запомнить результат шага, не двигая мастер (для шагов без перехода)."""
+        name = self._known(step)
+        results = self.data.setdefault("results", {})
+        results[name] = payload
+        return name
+
+    def note(self, step, text) -> str:
+        """Заметка шага для UI: чем закончился, что осталось."""
+        name = self._known(step)
+        notes = self.data.setdefault("notes", {})
+        notes[name] = str(text)
+        return name
+
+    def reset(self) -> str:
+        """Начать мастер заново: шаг, результаты, пропуски и заметки — пустые."""
+        self.data = _blank()
+        return self.data["step"]
 
     def advance(self, result=None) -> str:
         """Шаг пройден: запомнить результат и перейти дальше.
@@ -171,7 +225,7 @@ class Wizard:
         return self.data["step"]
 
     def skip(self, step: str | None = None) -> str:
-        """Пропустить шаг. Установку и стратегию пропускать нельзя."""
+        """Пропустить шаг. Подбор стратегии пропускать нельзя."""
         step = str(step or self.current_step())
         if step not in STEPS:
             raise ValueError(f"неизвестный шаг мастера: {step!r}")

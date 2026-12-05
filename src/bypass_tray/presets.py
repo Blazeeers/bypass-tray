@@ -146,6 +146,13 @@ SCENARIOS: list[dict] = [
         "title": "Просто работает",
         "hint": "Заблокированное из списка идёт через VPN, YouTube и Discord "
                 "остаются под zapret. Так настроено по умолчанию.",
+        "summary": "Список Re:filter через VPN, YouTube и Discord под zapret.",
+        "details": {
+            "includes": "Список заблокированных, режим YouTube WS, zapret "
+                        "без игрового фильтра.",
+            "needs": "Установленный zapret и права администратора для службы.",
+            "who": "Тем, кто хочет настроить один раз и забыть.",
+        },
         "level": "beginner",
         "values": {
             "routing_mode": "blocked",
@@ -168,6 +175,14 @@ SCENARIOS: list[dict] = [
         "title": "Игры",
         "hint": "Игровой фильтр zapret для TCP и UDP: меньше лагов в онлайн-"
                 "играх. Часть трафика по-прежнему идёт через VPN.",
+        "summary": "Игровой фильтр zapret по TCP и UDP плюс обычный обход.",
+        "details": {
+            "includes": "Игровой фильтр TCP/UDP 1024–65535, YouTube WS, "
+                        "список Re:filter.",
+            "needs": "zapret, права администратора; античиты могут мешать "
+                     "фильтру.",
+            "who": "Онлайн-играм без жёстких античитов вроде Vanguard.",
+        },
         "level": "beginner",
         "values": {
             "routing_mode": "blocked",
@@ -193,6 +208,14 @@ SCENARIOS: list[dict] = [
         "title": "Стримы",
         "hint": "YouTube под zapret с режимом WS: видео и трансляции идут "
                 "стабильнее. Игровой фильтр выключен.",
+        "summary": "Обход как «Просто работает»: YouTube WS, игровой фильтр выключен.",
+        "details": {
+            "includes": "Список Re:filter, режим YouTube WS, игровой фильтр "
+                        "выключен — те же значения, что у «Просто работает».",
+            "needs": "zapret и права администратора; OBS не видит системный "
+                     "прокси — RTMP на порт 1935 пойдёт только через TUN.",
+            "who": "Стримерам на YouTube и Discord, которым не нужен RTMP.",
+        },
         "level": "beginner",
         "values": {
             "routing_mode": "blocked",
@@ -218,6 +241,17 @@ SCENARIOS: list[dict] = [
         "title": "Максимум",
         "hint": "Весь трафик через полный туннель (TUN), как у обычного VPN-"
                 "клиента. zapret при этом выключается — они конфликтуют.",
+        "summary": "Весь трафик через TUN; zapret при этом выключается.",
+        "details": {
+            "includes": "Полный туннель TUN, режим «всё, кроме РФ и локальной "
+                        "сети», YouTube через VPN, список Re:filter включён "
+                        "про запас.",
+            "needs": "Права администратора и рабочий VPN-сервер; TUN "
+                     "конфликтует с zapret и гасит его — обход DPI, YouTube "
+                     "WS и игровой фильтр не работают.",
+            "who": "Тем, кому zapret не помогает и нужен обычный VPN-клиент; "
+                   "RTMP OBS идёт только так.",
+        },
         "level": "advanced",
         "values": {
             "routing_mode": "all",

@@ -418,7 +418,12 @@ def install_service(command: str, name: str = status.ZAPRET_SERVICE,
     ``binPath`` собирается явно: путь к exe берётся абсолютным и в кавычках,
     иначе ``sc.exe`` режет его по первому пробелу. Exe обязан лежать внутри
     папки zapret — служба не должна запускать что-то из чужого каталога.
+
+    В изолированном профиле (``--config-dir``) служба принадлежит настоящему
+    экземпляру: попытка перенастроить её — ``ValueError``.
     """
+    if config.is_isolated():
+        raise ValueError("изолированный профиль: служба не меняется")
     exe, rest = split_command(command)
     root = _service_root(zapret_dir).resolve()
     exe_path = Path(exe)

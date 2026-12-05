@@ -558,6 +558,21 @@
   color: var(--text-muted);
 }
 
+/* Строка статуса и вторичная кнопка «Отключить всё» в одной полосе. */
+.map-status-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.map-status-row .map-status {
+  flex: 1 1 auto;
+}
+
+.map-status-row .map-status__panic {
+  flex: 0 0 auto;
+}
+
 /* ---- узкий экран: одна колонка, ветки списком, связей SVG нет -------- */
 
 @media (max-width: 900px) {

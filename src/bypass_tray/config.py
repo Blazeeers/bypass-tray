@@ -17,6 +17,41 @@ APP_NAME = "bypass-tray"
 #: Каталог данных, подменяемый в тестах через ``set_config_dir``.
 _OVERRIDE_DIR: Path | None = None
 
+#: Изолированный профиль: экземпляр со своим каталогом настроек
+#: (``--config-dir``). В нём запрещено всё, что меняет общее состояние
+#: машины, — служба zapret, системный прокси, лечение надзирателем,
+#: авто-перебор стратегий. Файлы и настройки живут только в своём каталоге;
+#: скачивание компонентов в него разрешено. Флаг ставит
+#: ``__main__._apply_config_dir`` (``--config-dir``) через ``set_isolated``
+#: или переменная ``BYPASS_TRAY_ISOLATED=1``.
+_ISOLATED = False
+
+
+def standard_dir() -> Path:
+    """Штатный каталог данных: ``%APPDATA%\\bypass-tray`` (или ``~/.config``)."""
+    base = os.environ.get("APPDATA") if is_windows() else None
+    root = Path(base) if base else Path.home() / ".config"
+    return root / APP_NAME
+
+
+def is_isolated() -> bool:
+    """Изолированный профиль: явный флаг или переменная окружения.
+
+    Каталог настроек сам по себе изоляцию не включает — его подменяют и
+    тесты. Переменная читается каждый раз, чтобы запуск с
+    ``BYPASS_TRAY_ISOLATED=1`` включал защиту даже без ``--config-dir``.
+    """
+    if _ISOLATED:
+        return True
+    raw = os.environ.get("BYPASS_TRAY_ISOLATED", "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def set_isolated(flag: bool) -> None:
+    """Включает/выключает изоляцию напрямую — для тестов и аварийного выхода."""
+    global _ISOLATED
+    _ISOLATED = bool(flag)
+
 
 def is_windows() -> bool:
     return sys.platform.startswith("win")
@@ -39,6 +74,11 @@ def set_config_dir(path: Path | None) -> None:
     Модульные ``CONFIG_FILE``/``STATE_FILE`` пересчитываются, а остальные
     модули берут путь каждый раз через ``config_dir()``, поэтому переезд
     действует на всё приложение сразу.
+
+    Изоляцию не включает: свой каталог настроек сам по себе — ещё не
+    ``--config-dir`` (тесты подменяют его постоянно). Флаг ставит
+    ``__main__._apply_config_dir`` через ``set_isolated`` или переменная
+    ``BYPASS_TRAY_ISOLATED=1``.
     """
     global _OVERRIDE_DIR, CONFIG_FILE, STATE_FILE
     _OVERRIDE_DIR = Path(path).resolve() if path is not None else None
@@ -428,6 +468,9 @@ DEFAULTS: dict = {
     "quiet_icon": True,
     # Надзиратель сам поднимает то, что можно поднять без UAC.
     "guard_enabled": True,
+    # Проверять и обновлять компоненты (zapret, tg-ws-proxy, ядро Xray)
+    # автоматически, раз в час и только в фоне.
+    "auto_update_components": True,
     # Как часто надзиратель проверяет состояние (минуты).
     "guard_minutes": 10,
     # Как часто проверять доступность сервисов (минуты).
@@ -744,6 +787,19 @@ def normalise_tun_enabled(value) -> bool:
     return False
 
 
+def normalise_auto_update_components(value) -> bool:
+    """Автообновление компонентов. Мусор выключает, а не включает."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        # Ручной config.json пишут и строками: "true"/"1" должны включать,
+        # а не молча выключать фоновую установку.
+        return value.strip().lower() in ("1", "true")
+    return False
+
+
 def normalise_tun_engine(value) -> str:
     """Движок TUN: имя компонента или путь; пусто — «tun2socks»."""
     text = value.strip() if isinstance(value, str) else ""
@@ -998,6 +1054,10 @@ def load_config() -> dict:
     cfg["tun_dns"] = normalise_tun_dns(cfg.get("tun_dns"))
     cfg["tun_bypass_subnets"] = normalise_tun_bypass(
         cfg.get("tun_bypass_subnets"))
+    # Автообновление компонентов: отсутствие ключа — умолчание True, мусор
+    # в правленом вручную конфиге выключает, а не включает фоновую установку.
+    cfg["auto_update_components"] = normalise_auto_update_components(
+        cfg.get("auto_update_components"))
     # Старый конфиг без ключа: если tg-ws-proxy уже работает сам по себе,
     # сохраняем привычный маршрут — иначе первое обновление погасило бы 1443.
     # Тесты подменяют каталог данных и миграцию не запускают: опрос процессов

@@ -16,7 +16,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import actions, activity, blocked, components, config, droute, status, xray
+from . import (actions, activity, app_paths, blocked, components, config,
+               droute, status, xray)
 
 REPOS = {
     "zapret": "Flowseal/zapret-discord-youtube",
@@ -28,8 +29,8 @@ REPOS = {
 APP_REPO = "Blazeeers/bypass-tray"
 APP_RELEASES_URL = f"https://github.com/{APP_REPO}/releases/latest"
 
-#: Корень рабочего дерева (F:\Plugins\bypass-tray): сюда накладывается архив.
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+#: Имя exe собранной программы: по нему узнаём настоящий архив релиза.
+EXE_NAME = "Обходы.exe"
 
 #: Где живут временные файлы обновления. Никогда не %APPDATA%: настройки и
 #: серверы пользователя обновление не трогает.
@@ -245,7 +246,7 @@ def widget_version() -> str:
             return str(__version__)
     except Exception:  # noqa: BLE001
         pass
-    path = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    path = app_paths.project_root() / "pyproject.toml"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -805,12 +806,19 @@ def _member_parts(name: str) -> tuple[str, ...] | None:
     return parts
 
 
-def extract_zip(zip_path: Path, dest_dir: Path) -> Path:
-    """Распаковывает архив и возвращает его единственный корневой каталог.
+def extract_zip(zip_path: Path, dest_dir: Path,
+                require_exe: bool = True) -> Path:
+    """Распаковывает архив программы; возвращает каталог с её содержимым.
+
+    Три раскладки: (а) ровно один корневой каталог (source-архив GitHub) —
+    возвращается он; (б) файлы в корне и среди них ``Обходы.exe`` (сборка
+    PyInstaller) — распаковка «как есть», возвращается ``dest_dir``; (в) всё
+    остальное — ``ValueError``: это не архив программы. При ``require_exe``
+    после распаковки ``Обходы.exe`` обязателен (``apply_app_update`` ручного
+    обновления исходников передаёт False: там exe не бывает).
 
     Защита: абсолютные пути и ``..`` отклоняются, суммарный распакованный
-    размер ограничен ``MAX_UPDATE_BYTES`` (zip-бомба), архив обязан содержать
-    ровно один корневой каталог и не иметь файлов в корне.
+    размер ограничен ``MAX_UPDATE_BYTES`` (zip-бомба).
     """
     dest = Path(dest_dir)
     dest.mkdir(parents=True, exist_ok=True)
@@ -820,25 +828,45 @@ def extract_zip(zip_path: Path, dest_dir: Path) -> Path:
         if total > MAX_UPDATE_BYTES:
             raise ValueError("распакованный архив больше 60 МБ")
         roots: set[str] = set()
+        root_files: set[str] = set()
         plan: list[tuple[zipfile.ZipInfo, tuple[str, ...]]] = []
         for info in entries:
             parts = _member_parts(info.filename)
             if parts is None:
                 raise ValueError(f"небезопасный путь в архиве: {info.filename}")
-            if len(parts) == 1:
-                raise ValueError("в архиве нет корневого каталога")
-            roots.add(parts[0])
-            plan.append((info, parts))
-        if len(roots) != 1:
-            raise ValueError("в архиве должен быть один корневой каталог")
-        for info, parts in plan:
             if info.is_dir():
                 continue
+            plan.append((info, parts))
+            if len(parts) == 1:
+                root_files.add(parts[0])
+            else:
+                roots.add(parts[0])
+        if EXE_NAME.casefold() in {name.casefold() for name in root_files}:
+            base_parts: tuple[str, ...] = ()
+        elif len(roots) == 1 and not root_files:
+            base_parts = (roots.pop(),)
+        else:
+            raise ValueError("не похоже на архив программы")
+        for info, parts in plan:
             target = dest.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(info) as source, target.open("wb") as handle:
                 shutil.copyfileobj(source, handle)
-    return dest / roots.pop()
+    base = dest.joinpath(*base_parts)
+    if require_exe and find_exe(base) is None:
+        raise ValueError(f"в архиве нет {EXE_NAME}")
+    return base
+
+
+def find_exe(directory: Path) -> Path | None:
+    """``Обходы.exe`` в каталоге (без регистра) или ``None``."""
+    try:
+        for entry in Path(directory).iterdir():
+            if entry.is_file() and entry.name.casefold() == EXE_NAME.casefold():
+                return entry
+    except OSError:
+        return None
+    return None
 
 
 def _allowed_entry(rel: Path) -> bool:
@@ -907,7 +935,7 @@ def apply_from_dir(source_dir: Path, project: Path | None = None,
     ``pyproject.toml`` уходят в бэкап. Ошибка компиляции откатывает бэкап.
     """
     source = Path(source_dir)
-    root = Path(project) if project is not None else PROJECT_ROOT
+    root = Path(project) if project is not None else app_paths.project_root()
     say = progress or (lambda *args: None)
 
     def fail(message: str, backup: Path | None = None) -> dict:
@@ -956,7 +984,7 @@ def write_restart_helper(pid: int | None = None,
     Параметр называется ``-ProcessId``: ``$Pid`` в PowerShell — автоматическая
     переменная только для чтения, и ``param([int]$Pid)`` падает при запуске.
     """
-    root = Path(project) if project is not None else PROJECT_ROOT
+    root = Path(project) if project is not None else app_paths.project_root()
 
     def quote(value: Path | str) -> str:
         return "'" + str(value).replace("'", "''") + "'"
@@ -975,8 +1003,13 @@ def write_restart_helper(pid: int | None = None,
     return path
 
 
-def apply_app_update(progress=None) -> dict:
-    """Скачивает и применяет свежий релиз программы (без перезапуска)."""
+def apply_app_update(progress=None, require_exe: bool = False) -> dict:
+    """Скачивает и применяет свежий релиз программы (без перезапуска).
+
+    ``require_exe=False`` по умолчанию: ручное обновление исходников берёт
+    source-архив GitHub, где ``Обходы.exe`` нет. Сборка обновляется через
+    ``app_update``/``self_update``, где exe проверяется отдельно.
+    """
     say = progress or (lambda *args: None)
     tag, error = app_latest_tag()
     if not tag:
@@ -992,7 +1025,7 @@ def apply_app_update(progress=None) -> dict:
     work = update_dir() / "extract"
     shutil.rmtree(work, ignore_errors=True)
     try:
-        unpacked = extract_zip(archive, work)
+        unpacked = extract_zip(archive, work, require_exe=require_exe)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"распаковка: {exc}", "latest": tag}
     result = apply_from_dir(unpacked, progress=progress)

@@ -8,6 +8,7 @@ const FILTERS = [
   { id: "games", title: "Игры" },
   { id: "launchers", title: "Лаунчеры" },
   { id: "streams", title: "Стримы" },
+  { id: "outside", title: "Вне РФ" },
 ];
 
 const PATH_LABELS = {
@@ -15,6 +16,14 @@ const PATH_LABELS = {
   zapret: "через обход DPI",
   proxy: "через VPN",
   tun: "нужен TUN",
+  vpn: "через VPN",
+};
+
+// Бейдж режима VPN: что профиль требует от пользователя.
+const VPN_BADGES = {
+  always: { label: "нужен VPN", cls: "badge badge--warn" },
+  session: { label: "VPN при сбоях", cls: "badge badge--muted" },
+  account: { label: "нужен аккаунт региона", cls: "badge badge--warn" },
 };
 
 // Иконки путей — те же, что на схеме подключения (dashboard.js).
@@ -36,9 +45,8 @@ const KIND_LABELS = {
   voice: "голос",
 };
 
-// Предупреждения об античитах: профили, где защита игры мешает обходу.
+// Предупреждения, которых нет в поле anticheat: профиль мешает сам себе.
 const ANTICHEAT = {
-  riot: "Античиты Riot (Vanguard) блокируют WinDivert и Droute — надёжен только TUN.",
   obs: "OBS не умеет системный прокси: RTMP на 1935 идёт только через TUN, а он выключает zapret.",
 };
 
@@ -46,10 +54,21 @@ const ANTICHEAT = {
 const MAX_CHIPS = 6;
 
 function groupOf(profile) {
+  if (profile.category === "games") return "games";
+  if (profile.category === "launchers") return "launchers";
+  if (profile.category === "streams") return "streams";
+  if (profile.category) return ""; // services (Discord) — только в «Все»
+  // Пользовательские профили без category: группа по виду.
   if (profile.kind === "game") return "games";
   if (profile.kind === "launcher") return "launchers";
   if (profile.kind === "stream" || profile.kind === "video") return "streams";
-  return ""; // голосовые (Discord) видны только в «Все»
+  return "";
+}
+
+// «Вне РФ»: игры, которым VPN действительно нужен (не «no»).
+function inOutside(profile) {
+  return profile.category === "games"
+    && String(profile.vpn || "no") !== "no";
 }
 
 function statusOf(profile) {
@@ -211,6 +230,7 @@ export function mount(root) {
     const state = statusOf(profile);
     const path = PATH_LABELS[profile.path] || profile.path || "путь не указан";
     const kind = KIND_LABELS[profile.kind] || profile.kind || "";
+    const vpnBadge = VPN_BADGES[String(profile.vpn || "")] || null;
     const job = jobFor(profile.id);
     const jobHtml = job && !job.done
       ? `<span class="job-inline" data-job>
@@ -228,15 +248,23 @@ export function mount(root) {
                    data-action="tun" data-id="${esc(profile.id)}">Включить TUN</button>
          </div>`
       : "";
-    const antiWarn = ANTICHEAT[profile.id]
+    // Предупреждение об античите нужно, только когда трафик куда-то уводят:
+    // полностью прямой профиль (vpn === "no") WinDivert не касается.
+    const antiWarn = profile.anticheat && String(profile.vpn || "no") !== "no"
       ? `<div class="inline-warn">
            ${icon("shield", "icon icon--sm")}
-           <span>${esc(ANTICHEAT[profile.id])}</span>
+           <span>⚠ античит: ${esc(profile.anticheat)} — обход DPI может конфликтовать</span>
          </div>`
-      : "";
+      : ANTICHEAT[profile.id]
+        ? `<div class="inline-warn">
+             ${icon("shield", "icon icon--sm")}
+             <span>${esc(ANTICHEAT[profile.id])}</span>
+           </div>`
+        : "";
     const why = String(profile.why || "").trim();
     const explain = String(profile.explain || "").trim();
-    const aboutHtml = why || explain
+    const vpnNote = String(profile.vpn_note || "").trim();
+    const aboutHtml = why || explain || vpnNote
       ? `<section class="profile-section profile-section--about">
            <h4 class="profile-section__title">Что будет, если включить</h4>
            ${why ? `<p class="profile-section__why">${esc(why)}</p>` : ""}
@@ -246,6 +274,7 @@ export function mount(root) {
                <span>${esc(explain)}</span>
              </li>
            </ul>` : ""}
+           ${vpnNote ? `<p class="profile-section__why">${esc(vpnNote)}</p>` : ""}
          </section>`
       : "";
     const needsHtml = factSectionHtml("needs", "Требуется", asStrings(profile.needs), "warn");
@@ -260,8 +289,10 @@ export function mount(root) {
           <div class="profile-card__titles">
             <h3 class="profile-card__title">${esc(profile.title || profile.id)}</h3>
             <div class="profile-card__meta">${esc(profile.platform || "")} · ${esc(kind)}</div>
+            ${profile.rf_status ? `<div class="profile-card__meta profile-card__rf">${esc(profile.rf_status)}</div>` : ""}
           </div>
           <span class="badge">${esc(path)}</span>
+          ${vpnBadge ? `<span class="${vpnBadge.cls}">${esc(vpnBadge.label)}</span>` : ""}
         </div>
         <div class="profile-card__status">
           <span class="${dotClass(state.tone)}"></span>
@@ -289,7 +320,9 @@ export function mount(root) {
       const id = chip.dataset.filter;
       const total = id === "all"
         ? profiles.length
-        : profiles.filter((profile) => groupOf(profile) === id).length;
+        : id === "outside"
+          ? profiles.filter(inOutside).length
+          : profiles.filter((profile) => groupOf(profile) === id).length;
       const badge = chip.querySelector(".chip__count");
       if (badge) badge.textContent = String(total);
     }
@@ -299,7 +332,9 @@ export function mount(root) {
     if (!ready) return;
     updateFilterCounts();
     const visible = profiles.filter((profile) =>
-      filter === "all" || groupOf(profile) === filter);
+      filter === "all" ? true
+        : filter === "outside" ? inOutside(profile)
+          : groupOf(profile) === filter);
     const enabled = profiles.filter((profile) => profile.enabled).length;
     count.textContent = `включено ${enabled} из ${profiles.length}`;
     if (!visible.length) {

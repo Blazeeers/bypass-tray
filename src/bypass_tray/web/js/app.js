@@ -4,6 +4,7 @@ import * as api from "./api.js";
 import * as store from "./store.js";
 import { mount as dashboardView } from "./views/dashboard.js";
 import { mount as profilesView } from "./views/profiles.js";
+import { mount as vpnView } from "./views/vpn.js";
 import { mount as diagnosticsView } from "./views/diagnostics.js";
 import { mount as journalView } from "./views/journal.js";
 import { mount as settingsView } from "./views/settings.js";
@@ -12,6 +13,7 @@ import { mount as wizardView } from "./views/wizard.js";
 const ROUTES = [
   { id: "dashboard", title: "Главная", view: dashboardView },
   { id: "profiles", title: "Профили", view: profilesView },
+  { id: "vpn", title: "VPN", view: vpnView },
   { id: "diagnostics", title: "Диагностика", view: diagnosticsView },
   { id: "journal", title: "Журнал", view: journalView },
   { id: "settings", title: "Настройки", view: settingsView },
@@ -81,6 +83,7 @@ function showToast(text, kind) {
   }, 3500);
 }
 
+// Адрес раздела: "#/vpn" и "#vpn" равнозначны, префикс "#/" снимается.
 function routeId() {
   const raw = (location.hash || "").replace(/^#\/?/, "").trim().toLowerCase();
   return ROUTES.some((route) => route.id === raw) ? raw : "dashboard";

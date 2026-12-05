@@ -70,19 +70,30 @@ jobs:
           Write-Host "OK: $index ($((Get-Item $index).Length) байт)"
 
       - name: Архив
+        id: archive
         shell: pwsh
-        run: Compress-Archive -Path "dist/Обходы/*" -DestinationPath "dist/bypass-tray-windows.zip"
+        run: |
+          $match = Select-String -Path "pyproject.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { Write-Error "Не нашёл version в pyproject.toml"; exit 1 }
+          $version = $match.Matches[0].Groups[1].Value
+          if (-not (Test-Path "dist\Обходы")) { Write-Error "Нет dist\Обходы — собирать нечего"; exit 1 }
+          $zip = "dist/bypass-tray-$version-windows.zip"
+          Remove-Item $zip -ErrorAction SilentlyContinue
+          # Без \* в архив попадает сама папка «Обходы» — её и ждёт update.ps1.
+          Compress-Archive -Path "dist\Обходы" -DestinationPath $zip
+          "zip=$zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Архив: $zip"
 
       - name: Артефакт сборки
         uses: actions/upload-artifact@v4
         with:
           name: bypass-tray-windows
-          path: dist/bypass-tray-windows.zip
+          path: ${{ steps.archive.outputs.zip }}
           if-no-files-found: error
 
       - name: Прикрепить к релизу
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/bypass-tray-windows.zip
+          files: ${{ steps.archive.outputs.zip }}
           generate_release_notes: true

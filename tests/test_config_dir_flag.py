@@ -108,6 +108,9 @@ class MutexNameTests(unittest.TestCase):
 class ApplyConfigDirTests(unittest.TestCase):
     def setUp(self) -> None:
         self.addCleanup(config.set_config_dir, None)
+        # Флаг изоляции — общий на процесс: иначе он протечёт в следующие
+        # тесты и те начнут видеть изолированный профиль без --config-dir.
+        self.addCleanup(config.set_isolated, False)
 
     def test_empty_keeps_default(self) -> None:
         self.assertEqual(_apply_config_dir(""), DEFAULT_MUTEX)

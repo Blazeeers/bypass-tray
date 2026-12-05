@@ -55,10 +55,10 @@ class IndexTests(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.assertTrue((WEB / ref).is_file(), f"нет файла {ref}")
 
-    def test_five_nav_items(self) -> None:
+    def test_six_nav_items(self) -> None:
         views = re.findall(r'data-view="([^"]+)"', self.html)
-        self.assertEqual(views, ["dashboard", "profiles", "diagnostics",
-                                 "journal", "settings"])
+        self.assertEqual(views, ["dashboard", "profiles", "vpn",
+                                 "diagnostics", "journal", "settings"])
 
     def test_single_module_entry(self) -> None:
         scripts = re.findall(r"<script[^>]*>", self.html)
@@ -105,7 +105,7 @@ class LocalOnlyTests(unittest.TestCase):
                     self.assertTrue(target.is_file(), f"нет модуля {ref}")
 
     def test_view_modules_exist(self) -> None:
-        for name in ("dashboard", "profiles", "diagnostics", "journal",
+        for name in ("dashboard", "profiles", "vpn", "diagnostics", "journal",
                      "settings", "wizard"):
             with self.subTest(view=name):
                 self.assertTrue((WEB / "js" / "views" / f"{name}.js").is_file())
@@ -131,11 +131,56 @@ class TokenTests(unittest.TestCase):
         self.assertIn("prefers-color-scheme: light", self.css)
 
 
+class DashboardScenarioAssetsTests(unittest.TestCase):
+    """Главная: подпись сценария и кнопка сравнения сценариев."""
+
+    def test_hint_and_compare_button(self) -> None:
+        text = asset_text(WEB / "js" / "views" / "dashboard.js")
+        self.assertIn('id="dash-scenario-hint"', text)
+        self.assertIn("Чем отличаются?", text)
+        self.assertIn('id="dash-scenario-compare"', text)
+
+
+class ProfilesViewTests(unittest.TestCase):
+    """Каталог профилей: бейджи VPN, чип «Вне РФ», античит и статус в РФ."""
+
+    def setUp(self) -> None:
+        self.text = asset_text(WEB / "js" / "views" / "profiles.js")
+        self.css = asset_text(WEB / "css" / "app.css")
+
+    def test_vpn_badges(self) -> None:
+        for label in ("нужен VPN", "VPN при сбоях", "нужен аккаунт региона"):
+            with self.subTest(label=label):
+                self.assertIn(f'label: "{label}"', self.text)
+        self.assertIn(".badge--muted", self.css)
+
+    def test_outside_rf_chip(self) -> None:
+        self.assertIn('{ id: "outside", title: "Вне РФ" }', self.text)
+        self.assertIn('profile.category === "games"', self.text)
+        self.assertIn('String(profile.vpn || "no") !== "no"', self.text)
+
+    def test_anticheat_row(self) -> None:
+        self.assertIn("античит: ${esc(profile.anticheat)}", self.text)
+
+    def test_rf_status_and_vpn_note(self) -> None:
+        self.assertIn("profile.rf_status", self.text)
+        self.assertIn('class="profile-card__meta profile-card__rf"', self.text)
+        self.assertIn("profile.vpn_note", self.text)
+
+    def test_anticheat_hidden_for_direct_vpn(self) -> None:
+        # Полностью прямой профиль (vpn === "no") не выводит строку античита:
+        # WinDivert его не касается.
+        self.assertIn('profile.anticheat && String(profile.vpn || "no") !== "no"',
+                      self.text)
+
+
 class SettingsViewTests(unittest.TestCase):
-    def test_five_accordions(self) -> None:
+    def test_six_accordions(self) -> None:
         text = asset_text(WEB / "js" / "views" / "settings.js")
-        self.assertEqual(text.count('details("'), 5)
+        self.assertEqual(text.count('details("'), 6)
         self.assertIn("Расширенные", text)
+        self.assertIn("Программа", text)
+        self.assertIn('details("program", sectionProgram()', text)
 
     def test_settings_use_api_actions_only(self) -> None:
         text = asset_text(WEB / "js" / "views" / "settings.js")
@@ -145,44 +190,167 @@ class SettingsViewTests(unittest.TestCase):
                 self.assertNotIn(forbidden, text)
 
 
+class SettingsComponentsTests(unittest.TestCase):
+    """Блок «Компоненты»: переключатель, таблица и действия обновления."""
+
+    def setUp(self) -> None:
+        self.text = asset_text(WEB / "js" / "views" / "settings.js")
+
+    def test_auto_toggle_present(self) -> None:
+        self.assertIn('checkbox("auto_components"', self.text)
+        self.assertIn('change === "auto_components"', self.text)
+        self.assertIn('api.action("set_auto_update_components"', self.text)
+
+    def test_components_table_present(self) -> None:
+        self.assertIn("function sectionComponents()", self.text)
+        self.assertIn("scenario-table", self.text)
+        for header in ("компонент", "установлено", "доступно", "действие"):
+            with self.subTest(header=header):
+                self.assertIn(header, self.text)
+
+    def test_update_and_check_actions(self) -> None:
+        self.assertIn('data-act="component-update"', self.text)
+        self.assertIn('data-act="components-check"', self.text)
+        self.assertIn('data-act="components-ensure"', self.text)
+        for action in ("components_update", "components_check",
+                       "components_ensure"):
+            with self.subTest(action=action):
+                self.assertIn(f'api.action("{action}"', self.text)
+
+
 class WizardViewTests(unittest.TestCase):
-    def test_four_steps(self) -> None:
-        text = asset_text(WEB / "js" / "views" / "wizard.js")
-        for step in ("components", "strategy", "verify", "autostart"):
-            with self.subTest(step=step):
-                self.assertIn(f'"{step}"', text)
+    """Мастер: восемь шагов, действия бэкенда и lifecycle-контракт."""
+
+    def setUp(self) -> None:
+        self.text = asset_text(WEB / "js" / "views" / "wizard.js")
+
+    def test_eight_steps_with_labels(self) -> None:
+        # Порядок шагов совпадает с wizard.STEPS на бэкенде.
+        order = re.findall(r'\{ id: "(\w+)", label: "([^"]+)" \}', self.text)
+        self.assertEqual(
+            [step for step, _ in order],
+            ["transfer", "components", "vpn", "telegram", "profiles",
+             "strategy", "verify", "autostart"],
+        )
+        labels = [label for _, label in order]
+        self.assertEqual(
+            labels,
+            ["Перенос", "Компоненты", "VPN", "Telegram", "Профили",
+             "Стратегия", "Проверка", "Готово"],
+        )
 
     def test_wizard_calls_backend(self) -> None:
-        text = asset_text(WEB / "js" / "views" / "wizard.js")
-        for action in ("wizard_install", "wizard_test", "wizard_finish",
-                       "wizard_skip", "wizard_next", "wizard_back"):
+        for action in ("wizard_install_all", "wizard_transfer_status",
+                       "wizard_transfer", "wizard_vpn_save", "telegram_config",
+                       "profile_apply", "wizard_finish"):
             with self.subTest(action=action):
-                self.assertIn(action, text)
+                self.assertIn(f'"{action}"', self.text)
+        # Живая проба — публичный метод фасада, а не действие белого списка.
+        self.assertIn('api.call("probe_destinations", ["telegram"])', self.text)
 
     def test_wizard_footer_next_and_back(self) -> None:
-        text = asset_text(WEB / "js" / "views" / "wizard.js")
-        # На шаге «Компоненты» актуальные компоненты дают «Далее», а не пустой
-        # низ: без этого мастер невозможно пройти.
-        self.assertIn('button("next", "Далее"', text)
-        self.assertIn('button("next", "Продолжить всё равно"', text)
-        self.assertIn('button("back", "Назад"', text)
-        self.assertIn('class="wizard-footer"', text)
+        self.assertIn('data-action="next"', self.text)
+        self.assertIn('data-action="back"', self.text)
+        self.assertIn('class="wizard-footer"', self.text)
+        # Класс и действие — отдельные признаки: между ними стоит
+        # disabled-выражение, порядок атрибутов контрактом не является.
+        self.assertIn("button--primary", self.text)
+        self.assertIn('data-action="finish"', self.text)
 
-    def test_wizard_steps_are_buttons(self) -> None:
-        # Шаги-индикаторы кликабельны: кнопка с data-step, текущий помечен
-        # aria-current. Не disabled: отказ бэкенда объясняется тостом.
-        text = asset_text(WEB / "js" / "views" / "wizard.js")
-        self.assertIn('<button type="button" class="wizard-step ${state}"', text)
-        self.assertIn('data-step="${item.id}"', text)
-        self.assertIn('aria-current="step"', text)
+    def test_footer_respects_can_back_and_can_next(self) -> None:
+        # Выражение блокировки может быть инлайном или вынесенным в nextState —
+        # проверяем сам признак, а не форму записи.
+        footer = self.text[
+            self.text.index("function renderFooter()"):
+            self.text.index("function renderDone(")
+        ]
+        self.assertRegex(footer, r'!st\.can_back \|\| busy \? "disabled" : ""')
+        self.assertRegex(footer, r'!st\.can_next \|\| busy \? "disabled" : ""')
 
-    def test_wizard_steps_click_handler(self) -> None:
-        text = asset_text(WEB / "js" / "views" / "wizard.js")
-        self.assertIn('closest("button.wizard-step")', text)
-        self.assertIn("async function goToStep(", text)
-        self.assertIn('api.action("wizard_next")', text)
-        self.assertIn('api.action("wizard_back")', text)
-        self.assertIn("MAX_STEP_CALLS", text)
+    def test_destroy_aborts_and_signals(self) -> None:
+        self.assertIn("new AbortController()", self.text)
+        self.assertRegex(self.text, r"destroy\(\)\s*\{\s*controller\.abort\(\);")
+        added = len(re.findall(r"\.addEventListener\(", self.text))
+        signed = len(re.findall(r"signal:\s*controller\.signal", self.text))
+        self.assertGreater(added, 0)
+        self.assertEqual(added, signed)
+
+    def test_no_forbidden_apis(self) -> None:
+        for forbidden in ("pywebview.api.", "cfg[", "localStorage", "http://"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, self.text)
+
+
+class SettingsRemovalTests(unittest.TestCase):
+    """Удаление программы из настроек: чекбокс данных и опасная кнопка."""
+
+    def setUp(self) -> None:
+        self.text = asset_text(WEB / "js" / "views" / "settings.js")
+        start = self.text.index("async function removeProgram()")
+        self.remove = self.text[start:self.text.index("// ---- события", start)]
+
+    def test_removal_section_markup(self) -> None:
+        self.assertIn('data-act="uninstall"', self.text)
+        self.assertIn('id="uninstall-include-data"', self.text)
+        self.assertIn("button--danger", self.text)
+        self.assertIn("Удалить программу", self.text)
+
+    def test_include_data_sent_to_backend(self) -> None:
+        self.assertIn('const includeData = Boolean(', self.remove)
+        self.assertIn('api.action("uninstall", { include_data: includeData })',
+                      self.remove)
+
+    def test_confirm_twice_for_data(self) -> None:
+        # Первый диалог — об удалении, второй (только с данными) — об их потере.
+        self.assertEqual(self.remove.count("await confirmAction({"), 2)
+        self.assertIn("if (!confirmed) return;", self.remove)
+        self.assertIn("if (!sure) return;", self.remove)
+        self.assertLess(self.remove.index("if (!confirmed) return;"),
+                        self.remove.index('api.action("uninstall"'))
+
+    def test_locked_until_answer(self) -> None:
+        # Повторный запуск блокируется флагом, ошибка снимает блокировку.
+        self.assertIn("if (uninstallLocked || uninstallStarted) return;", self.remove)
+        self.assertIn("uninstallStarted = true;", self.remove)
+        self.assertIn("uninstallLocked = false;", self.remove)
+
+    def test_forbidden_apis_absent(self) -> None:
+        for forbidden in ("pywebview.api.", "cfg[", "localStorage", "http://",
+                          "https://"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, self.text)
+
+
+class DialogAssetTests(unittest.TestCase):
+    """Модальное подтверждение: нативный <dialog> в dom.js и стили в app.css."""
+
+    def setUp(self) -> None:
+        self.dom = asset_text(WEB / "js" / "dom.js")
+        self.css = asset_text(WEB / "css" / "app.css")
+
+    def test_dialog_markup(self) -> None:
+        self.assertIn('document.createElement("dialog")', self.dom)
+        self.assertIn('dialog.className = "dialog";', self.dom)
+        self.assertIn('class="dialog__actions"', self.dom)
+
+    def test_native_modal_and_result(self) -> None:
+        self.assertIn("dialog.showModal();", self.dom)
+        self.assertIn("dialog.returnValue === \"confirm\"", self.dom)
+        # Без showModal — запасной window.confirm, а не падение.
+        self.assertIn('typeof dialog.showModal !== "function"', self.dom)
+        self.assertIn("window.confirm(", self.dom)
+
+    def test_cancel_paths(self) -> None:
+        # Escape (нативно) и клик по фону дают close("cancel") и false.
+        self.assertIn('dialog.close("cancel")', self.dom)
+        self.assertIn("dialog.remove();", self.dom)
+        self.assertIn("returnValue", self.dom)
+
+    def test_dialog_css(self) -> None:
+        for rule in (".dialog {", ".dialog::backdrop", ".dialog__actions",
+                     ".dialog__title", ".dialog__text"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, self.css)
 
 
 if __name__ == "__main__":

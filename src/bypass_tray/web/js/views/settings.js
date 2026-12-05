@@ -1,7 +1,7 @@
 // Настройки: аккордеоны от простого к глубокому. Изменения — только через api.action.
 
 import * as api from "../api.js";
-import { esc, failure, icon, notify, percentText } from "../dom.js";
+import { confirmAction, esc, failure, icon, notify, percentText, relativeTime } from "../dom.js";
 
 const YT_MODES = [
   { id: "disabled", title: "выключен" },
@@ -23,11 +23,15 @@ const THEMES = [
   { id: "light", title: "Светлая" },
 ];
 
+// Запасной текст, если снимок ещё не принёс версию установленной программы.
+const VERSION_UNKNOWN = "неизвестна";
+
 const SECTIONS = [
   { id: "connection", title: "Соединение", open: true },
   { id: "dpi", title: "Обход DPI", open: true },
   { id: "ui", title: "Интерфейс", open: false },
   { id: "autostart", title: "Автозапуск", open: false },
+  { id: "program", title: "Программа", open: false },
   { id: "advanced", title: "Расширенные — показать дополнительно", open: false },
 ];
 
@@ -74,6 +78,19 @@ function versionBadge(view) {
   return `<span class="${cls}">${esc(view.text)}</span>`;
 }
 
+// Бейдж строки компонента: ok «актуально», warn «доступно X»,
+// muted «не проверено» / «не удалось проверить».
+function componentBadge(item) {
+  item = item || {};
+  if (!item.installed) return { tone: "warn", text: "не установлен" };
+  if (item.update_available === true) {
+    return { tone: "warn", text: `доступно ${item.latest || "?"}` };
+  }
+  if (item.update_available === false) return { tone: "ok", text: "актуально" };
+  if (item.latest) return { tone: "muted", text: "не удалось проверить" };
+  return { tone: "muted", text: "не проверено" };
+}
+
 function checkbox(change, checked, label, disabled = "") {
   return `
     <label class="switch">
@@ -94,10 +111,14 @@ export function mount(root) {
   const busy = new Set();
   const jobs = new Map(); // ключ действия → id задачи
   const handled = new Set();
+  // Удаление: пока UAC-запрос идёт — кнопка заблокирована; после запуска
+  // скрипта приложение вот-вот закроется, повторять удаление уже нельзя.
+  let uninstallLocked = false;
+  let uninstallStarted = false;
   let stateRef = { jobs: [] };
   let lastRenderKey = "";
   const open = { connection: true, dpi: true, ui: false, autostart: false,
-                 advanced: false };
+                 program: false, advanced: false };
 
   root.innerHTML = `<section id="settings-body"></section>`;
   const body = root.querySelector("#settings-body");
@@ -170,6 +191,13 @@ export function mount(root) {
         <div class="field__hint">${esc(proxy.running
           ? `подключено · ${proxy.server || "сервер не выбран"}`
           : "VPN выключен")}</div>
+      </div>
+      <div class="field">
+        <div class="field__row">
+          <span class="field__label">Настройка VPN и серверов</span>
+          <span class="toolbar__spacer"></span>
+          <button class="button button--small" type="button" data-act="vpn">Открыть раздел</button>
+        </div>
       </div>
       <div class="field">
         ${checkbox("sysproxy", Boolean(cfg.xray_system_proxy), "Системный прокси (Windows)")}
@@ -304,6 +332,134 @@ export function mount(root) {
       </div>`;
   }
 
+  function sectionProgram() {
+    const info = snap.app_update || {};
+    const installed = String(info.installed || "").trim() || VERSION_UNKNOWN;
+    const latest = String(info.latest || "").trim();
+    const error = String(info.error || "").trim();
+    const view = error
+      ? { tone: "muted", text: "не удалось проверить" }
+      : info.update_available
+        ? { tone: "warn", text: `доступна ${latest || "?"}` }
+        : { tone: "ok", text: "актуально" };
+    // Кнопка обновления только когда бэкенд правда ждёт более новую версию.
+    const canUpdate = Boolean(info.update_available) && !error;
+    return `
+      <div class="field">
+        <div class="version-row">
+          <span class="version-row__label">Версия программы:</span>
+          <span class="version-row__value">${esc(installed)}</span>
+          ${versionBadge(view)}
+        </div>
+        ${canUpdate && latest ? `<div class="version-row">
+          <span class="version-row__label">доступно:</span>
+          <span class="version-row__value">${esc(latest)}</span>
+        </div>` : ""}
+        <div class="field__row">
+          <button class="button" type="button" data-act="app-check"
+                  ${busy.has("app-check") ? "disabled" : ""}>Проверить</button>
+          ${canUpdate ? `<button class="button button--primary" type="button"
+                  data-act="app-update" ${busy.has("app-update") ? "disabled" : ""}>Обновить программу</button>` : ""}
+        </div>
+        ${canUpdate ? `<div class="field__hint">Приложение перезапустится, понадобится подтверждение администратора.</div>` : ""}
+      </div>
+      ${sectionRemoval()}`;
+  }
+
+  // Удаление: необратимо, поэтому подтверждение с опасным стилем кнопки.
+  function sectionRemoval() {
+    if (uninstallStarted) {
+      return `
+      <div class="field" data-program="removal">
+        <div class="field__label">Удаление</div>
+        <div class="inline-note">
+          <span class="spinner spinner--sm"></span>
+          Приложение закроется — удаление продолжится в отдельном окне.
+        </div>
+      </div>`;
+    }
+    return `
+      <div class="field" data-program="removal">
+        <div class="field__label">Удаление</div>
+        <label class="switch">
+          <input type="checkbox" id="uninstall-include-data"
+                 ${uninstallLocked ? "disabled" : ""}>
+          <span>также удалить настройки и журналы</span>
+        </label>
+        <div class="field__row">
+          <button class="button button--danger" type="button" data-act="uninstall"
+                  ${uninstallLocked ? "disabled" : ""}>Удалить программу</button>
+        </div>
+        <div class="field__hint">После подтверждения программа закроется, а файлы
+        удалит отдельное окно с правами администратора.</div>
+      </div>`;
+  }
+
+  // Компоненты: таблица «установлено / доступно», обновление по строке и
+  // доустановка отсутствующего. Состояние — из кэша снимка, без сети.
+  function sectionComponents() {
+    const block = snap.components_auto || {};
+    const items = Array.isArray(block.items) ? block.items : [];
+    const admin = Boolean(snap.admin);
+    const task = activeJob();
+    const runningKey = task ? String(task.key) : "";
+    const missing = items.some((item) => !item.installed);
+    const rows = items.map((item) => {
+      const view = componentBadge(item);
+      const key = `component:${item.id}`;
+      const spinning = runningKey === key;
+      const disabled = spinning || item.can_update === false;
+      const adminNote = item.needs_admin && !admin
+        ? `<div class="field__hint">${icon("warn", "icon icon--sm")} нужны права администратора</div>`
+        : "";
+      return `
+        <tr>
+          <td>${esc(item.title || item.id)}</td>
+          <td>${esc(item.version || (item.installed ? "?" : "—"))}</td>
+          <td>${item.latest ? `${esc(item.latest)} ` : ""}${versionBadge(view)}</td>
+          <td>
+            <button class="button button--small" type="button"
+                    data-act="component-update" data-target="${esc(item.id)}"
+                    ${disabled ? "disabled" : ""}>
+              ${spinning ? `<span class="spinner spinner--sm"></span>` : "Обновить"}
+            </button>
+            ${adminNote}
+          </td>
+        </tr>`;
+    }).join("");
+    const table = items.length
+      ? `<div class="scenario-compare">
+           <table class="scenario-table">
+             <thead><tr><th>компонент</th><th>установлено</th><th>доступно</th><th>действие</th></tr></thead>
+             <tbody>${rows}</tbody>
+           </table>
+         </div>`
+      : `<div class="inline-note">Состояние компонентов ещё не получено.</div>`;
+    const jobLine = task && runningKey.startsWith("component:")
+      ? `<div class="inline-note settings-task">
+           <span class="spinner"></span>
+           <span>${esc(task.job.message || "обновляю…")}${task.job.percent != null ? ` · ${esc(percentText(task.job.percent))}` : ""}</span>
+         </div>`
+      : "";
+    return `
+      <div class="field" data-advanced="components">
+        <div class="field__label">Компоненты</div>
+        <div class="kv"><span>zapret</span><span>${esc(cfg.zapret_dir || "путь не задан")}</span></div>
+        <div class="kv"><span>xray</span><span>${esc(cfg.xray_exe || "путь не задан")}</span></div>
+        ${checkbox("auto_components", Boolean(cfg.auto_update_components),
+          "Проверять и обновлять автоматически")}
+        <div class="field__hint">Раз в час в фоне: доустановит отсутствующее и обновит устаревшее.</div>
+        ${table}
+        ${jobLine}
+        <div class="field__row">
+          <button class="button" type="button" data-act="components-check"
+                  ${busy.has("components-check") ? "disabled" : ""}>Проверить обновления</button>
+          ${missing ? `<button class="button" type="button" data-act="components-ensure"
+                  ${busy.has("components-ensure") ? "disabled" : ""}>Доустановить отсутствующие</button>` : ""}
+        </div>
+      </div>`;
+  }
+
   function sectionAdvanced() {
     const counts = routeCounts();
     const tun = Boolean(cfg.tun_enabled);
@@ -325,22 +481,7 @@ export function mount(root) {
           <button class="button" type="button" data-act="journal">Открыть журнал</button>
         </div>
       </div>
-      <div class="field" data-advanced="components">
-        <div class="field__label">Компоненты</div>
-        <div class="kv"><span>zapret</span><span>${esc(cfg.zapret_dir || "путь не задан")}</span></div>
-        <div class="kv"><span>версия zapret</span><span>${versionBadge(zapretVersion(snap.zapret_state || cfg.zapret_state || {}))}</span></div>
-        <div class="kv"><span>xray</span><span>${esc(cfg.xray_exe || "путь не задан")}</span></div>
-        <div class="field__row">
-          <button class="button" type="button" data-act="install"
-                  ${busy.has("install") ? "disabled" : ""}>Установить компоненты</button>
-          <button class="button" type="button" data-act="update-zapret"
-                  ${busy.has("update-zapret") ? "disabled" : ""}>Обновить zapret</button>
-          <button class="button" type="button" data-act="updates"
-                  ${busy.has("updates") ? "disabled" : ""}>Проверить обновления</button>
-          <button class="button" type="button" data-act="update-all"
-                  ${busy.has("update-all") ? "disabled" : ""}>Обновить всё</button>
-        </div>
-      </div>
+      ${sectionComponents()}
       <div class="field" data-advanced="transfer">
         <div class="field__label">Перенос настроек</div>
         <div class="field__row">
@@ -385,6 +526,7 @@ export function mount(root) {
       details("dpi", sectionDpi(), open.dpi),
       details("ui", sectionUi(), open.ui),
       details("autostart", sectionAutostart(), open.autostart),
+      details("program", sectionProgram(), open.program),
       details("advanced", sectionAdvanced(), open.advanced),
     ];
     body.innerHTML = `
@@ -409,11 +551,15 @@ export function mount(root) {
       cfg.zapret_bat, cfg.youtube_ws_mode, cfg.game_filter_mode,
       cfg.game_filter_tcp, cfg.game_filter_udp, cfg.theme_mode,
       cfg.quiet_icon, cfg.autoconnect, cfg.tun_enabled, cfg.droute_enabled,
+      cfg.auto_update_components,
       cfg.telegram_mode, cfg.xray_system_proxy, cfg.has_subscription,
       cfg.discord_via,
       cfg.links_count, proxy.running, proxy.server,
       Boolean(snap.admin), Array.isArray(zapret.bats) ? zapret.bats.length : 0,
       zapret.core, JSON.stringify(snap.zapret_state || {}),
+      JSON.stringify(snap.app_update || {}),
+      JSON.stringify(snap.components_auto || {}),
+      uninstallLocked, uninstallStarted,
     ]);
   }
 
@@ -502,6 +648,47 @@ export function mount(root) {
     kind === "export" ? "Настройки сохранены" : "Настройки импортированы");
   }
 
+  async function removeProgram() {
+    if (uninstallLocked || uninstallStarted) return;
+    const includeData = Boolean((root.querySelector("#uninstall-include-data") || {}).checked);
+    const confirmed = await confirmAction({
+      title: "Удалить программу?",
+      text: "Приложение закроется, папка программы и автозапуск будут удалены.",
+      confirmLabel: "Удалить",
+      cancelLabel: "Отмена",
+      danger: true,
+    });
+    if (!confirmed) return;
+    if (includeData) {
+      const sure = await confirmAction({
+        title: "Удалить вместе с данными?",
+        text: "Будут удалены настройки, профили и журналы. Вернуть их не получится.",
+        confirmLabel: "Удалить всё",
+        cancelLabel: "Отмена",
+        danger: true,
+      });
+      if (!sure) return;
+    }
+    uninstallLocked = true;
+    render();
+    try {
+      const result = await api.action("uninstall", { include_data: includeData });
+      if (!result || result.accepted === false) {
+        uninstallLocked = false;
+        failure((result && result.error) || "удаление не запустилось", "Удаление");
+        render();
+        return;
+      }
+      uninstallStarted = true;
+      notify("Приложение закроется — удаление продолжится в отдельном окне", "ok");
+      render();
+    } catch (err) {
+      uninstallLocked = false;
+      failure(err, "Удаление");
+      render();
+    }
+  }
+
   // ---- события ---------------------------------------------------------
   root.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-act]");
@@ -527,12 +714,31 @@ export function mount(root) {
       run("update-all", () => api.action("update_all"), "Обновление запущено");
     } else if (act === "update-zapret") {
       run("update-zapret", () => api.action("update_zapret"), "Обновление zapret запущено");
+    } else if (act === "component-update") {
+      const target = String(button.dataset.target || "");
+      run(`component:${target}`,
+        () => api.action("components_update", { target }),
+        "Обновление компонента запущено");
+    } else if (act === "components-check") {
+      run("components-check", () => api.action("components_check"),
+        "Проверка обновлений запущена");
+    } else if (act === "components-ensure") {
+      run("components-ensure", () => api.action("components_ensure"),
+        "Доустановка запущена");
     } else if (act === "zapret-recheck") {
       run("zapret-recheck", () => api.action("zapret_recheck"), "Проверка релиза запущена");
+    } else if (act === "app-check") {
+      run("app-check", () => api.action("check_app_update"), "Проверка обновления запущена");
+    } else if (act === "app-update") {
+      run("app-update", () => api.action("update_app"), "Обновление программы запущено");
     } else if (act === "export" || act === "import") {
       transfer(act);
+    } else if (act === "uninstall") {
+      removeProgram();
     } else if (act === "journal") {
       location.hash = "#journal";
+    } else if (act === "vpn") {
+      location.hash = "#/vpn";
     }
   }, { signal: controller.signal });
 
@@ -567,6 +773,10 @@ export function mount(root) {
       run("tun", () => api.action("tun_set", { enabled: el.checked }));
     } else if (change === "droute") {
       run("droute", () => api.action("droute_set", { enabled: el.checked }));
+    } else if (change === "auto_components") {
+      run("auto_components",
+        () => api.action("set_auto_update_components", { value: el.checked }),
+        "Автообновление компонентов обновлено");
     }
   }, { signal: controller.signal });
 

@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -19,7 +20,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from bypass_tray import __version__, updates  # noqa: E402
+from bypass_tray import __version__, app, app_update, config, updates  # noqa: E402
 
 
 def make_zip(path: Path, files: dict[str, bytes]) -> Path:
@@ -111,6 +112,7 @@ class ExtractZipTests(unittest.TestCase):
             base = Path(tmp)
             archive = make_zip(base / "ok.zip", {
                 "project/src/bypass_tray/__init__.py": b"x = 1\n",
+                "project/Обходы.exe": b"exe",
             })
             root = updates.extract_zip(archive, base / "out")
             self.assertEqual(root.name, "project")
@@ -120,7 +122,8 @@ class ExtractZipTests(unittest.TestCase):
 
 class ApplyTests(unittest.TestCase):
     def apply(self, project: Path, source: Path, updates_dir: Path) -> dict:
-        with mock.patch.object(updates, "PROJECT_ROOT", project), \
+        with mock.patch.object(updates.app_paths, "project_root",
+                               return_value=project), \
                 mock.patch.object(updates, "update_dir", lambda: updates_dir), \
                 mock.patch.object(updates.config, "config_dir",
                                   side_effect=AssertionError("APPDATA")):
@@ -208,6 +211,233 @@ class DownloadGuardTests(unittest.TestCase):
     def test_bad_tag_rejected(self) -> None:
         with self.assertRaises(ValueError):
             updates.download_source("../evil")
+
+
+class AppUpdateVersionTests(unittest.TestCase):
+    """Сравнение версий самой программы — числовое, а не строковое."""
+
+    def test_patch_numbers_compare_numerically(self) -> None:
+        self.assertTrue(app_update._is_newer("2.0.9", "2.0.10"))
+        self.assertFalse(app_update._is_newer("2.0.10", "2.0.9"))
+
+    def test_v_prefix_is_ignored(self) -> None:
+        self.assertFalse(app_update._is_newer("2.0.1", "v2.0.1"))
+        self.assertFalse(app_update._is_newer("v2.0.1", "2.0.1"))
+
+    def test_prerelease_suffix_is_dropped(self) -> None:
+        self.assertEqual(app_update._version_tuple("v2.0.1-rc1"), (2, 0, 1))
+        self.assertFalse(app_update._is_newer("2.0.1", "2.0.1-rc2"))
+
+    def test_garbage_is_not_compared(self) -> None:
+        self.assertIsNone(app_update._version_tuple("build-new"))
+        self.assertFalse(app_update._is_newer("", "2.0.1"))
+
+
+class AppUpdateReleaseTests(unittest.TestCase):
+    """Разбор релиза: берём zip-ассет, пререлизы и черновики пропускаем."""
+
+    def release_payload(self, **overrides) -> dict:
+        data = {
+            "tag_name": "v2.0.10",
+            "prerelease": False,
+            "draft": False,
+            "published_at": "2026-12-01T00:00:00Z",
+            "assets": [
+                {"name": "Обходы.exe",
+                 "browser_download_url": "https://github.com/x/y/Обходы.exe"},
+                {"name": "bypass-tray-2.0.10.zip",
+                 "browser_download_url": "https://github.com/x/y/build.zip",
+                 "size": 12345},
+            ],
+        }
+        data.update(overrides)
+        return data
+
+    def test_zip_asset_is_selected(self) -> None:
+        release = app_update._parse_release(self.release_payload())
+        self.assertIsNotNone(release)
+        self.assertEqual(release["version"], "2.0.10")
+        self.assertTrue(release["url"].endswith(".zip"))
+        self.assertEqual(release["size"], 12345)
+
+    def test_prerelease_is_ignored(self) -> None:
+        self.assertIsNone(app_update._parse_release(
+            self.release_payload(prerelease=True)))
+        self.assertIsNone(app_update._parse_release(
+            self.release_payload(draft=True)))
+
+    def test_without_zip_asset_is_ignored(self) -> None:
+        payload = self.release_payload(assets=[
+            {"name": "Обходы.exe",
+             "browser_download_url": "https://github.com/x/y/Обходы.exe"},
+        ])
+        self.assertIsNone(app_update._parse_release(payload))
+
+    def test_foreign_host_is_ignored(self) -> None:
+        payload = self.release_payload(assets=[
+            {"name": "build.zip",
+             "browser_download_url": "https://evil.example/build.zip"},
+        ])
+        self.assertIsNone(app_update._parse_release(payload))
+
+    def test_fresh_cache_does_not_touch_network(self) -> None:
+        stored = {"tag": "v2.0.10", "version": "2.0.10",
+                  "url": "https://github.com/x/y/build.zip",
+                  "size": 1, "published_at": "",
+                  "checked_at": time.time()}
+        with mock.patch.object(app_update, "_read_cache",
+                               return_value=stored), \
+                mock.patch.object(
+                    app_update, "_fetch_release",
+                    side_effect=AssertionError("сеть запрещена")):
+            release = app_update.latest_release()
+        self.assertIsNotNone(release)
+        self.assertEqual(release["version"], "2.0.10")
+
+    def test_offline_check_returns_error_not_exception(self) -> None:
+        app_update._memo.update({"at": 0.0, "data": None})
+        self.addCleanup(app_update._memo.update, {"at": 0.0, "data": None})
+        with mock.patch.object(app_update, "_read_cache",
+                               return_value=None), \
+                mock.patch.object(app_update, "_fetch_release",
+                                  side_effect=OSError("нет сети")):
+            block = app_update.check()
+        self.assertIn("нет связи", block["error"])
+        self.assertFalse(block["update_available"])
+        self.assertEqual(block["installed"], __version__)
+
+    def test_cached_reads_disk_without_network(self) -> None:
+        app_update._memo.update({"at": 0.0, "data": None})
+        self.addCleanup(app_update._memo.update, {"at": 0.0, "data": None})
+        stored = {"tag": "v2.0.10", "version": "2.0.10",
+                  "url": "https://github.com/x/y/build.zip",
+                  "size": 1, "published_at": "",
+                  "checked_at": time.time()}
+        with mock.patch.object(app_update, "_read_cache",
+                               return_value=stored), \
+                mock.patch.object(
+                    app_update, "_fetch_release",
+                    side_effect=AssertionError("сеть запрещена")):
+            block = app_update.cached()
+        self.assertEqual(block["latest"], "2.0.10")
+        self.assertTrue(block["update_available"])
+
+
+class AppUpdateEnvTests(unittest.TestCase):
+    """BYPASS_TRAY_UPDATE_URL: тестовый релиз без похода в GitHub."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+
+    def env_patch(self, url: str, version: str | None = None):
+        values = {app_update.UPDATE_URL_ENV: url}
+        if version is not None:
+            values[app_update.UPDATE_VERSION_ENV] = version
+        return mock.patch.dict(os.environ, values, clear=True)
+
+    def test_env_url_bypasses_github_and_uses_env_version(self) -> None:
+        archive = make_zip(self.base / "build.zip",
+                           {"Обходы/Обходы.exe": b"exe"})
+        with self.env_patch(str(archive), "9.9.8"), \
+                mock.patch.object(app_update, "_fetch_release",
+                                  side_effect=AssertionError("сеть запрещена")):
+            release = app_update.latest_release()
+        self.assertIsNotNone(release)
+        self.assertEqual(release["version"], "9.9.8")
+        self.assertEqual(release["url"], str(archive))
+        self.assertEqual(release["size"], archive.stat().st_size)
+
+    def test_env_version_from_file_name(self) -> None:
+        archive = make_zip(self.base / "bypass-tray-2.0.2-windows.zip", {})
+        with self.env_patch(str(archive)):
+            release = app_update.latest_release()
+        self.assertEqual(release["version"], "2.0.2")
+
+    def test_env_version_from_pyproject_inside_zip(self) -> None:
+        archive = make_zip(self.base / "release.zip", {
+            "project/pyproject.toml": b'[project]\nversion = "2.0.3"\n',
+        })
+        with self.env_patch(str(archive)):
+            release = app_update.latest_release()
+        self.assertEqual(release["version"], "2.0.3")
+
+    def test_env_default_version(self) -> None:
+        archive = make_zip(self.base / "release.zip", {})
+        with self.env_patch(str(archive)):
+            release = app_update.latest_release()
+        self.assertEqual(release["version"], "9.9.9")
+
+
+class ComponentsAutoTests(unittest.TestCase):
+    """Автопроверка компонентов: флаг, часовой интервал, журнал и сбои."""
+
+    def tray(self, **cfg) -> app.TrayApp:
+        instance = app.TrayApp.__new__(app.TrayApp)
+        instance.cfg = {"auto_update_components": True, **cfg}
+        instance._components_auto_at = 0.0
+        return instance
+
+    @staticmethod
+    def wait(predicate, timeout: float = 1.0) -> bool:
+        deadline = time.time() + timeout
+        while not predicate() and time.time() < deadline:
+            time.sleep(0.01)
+        return predicate()
+
+    def test_disabled_flag_does_not_start(self) -> None:
+        instance = self.tray(auto_update_components=False)
+        with mock.patch.object(app.components_auto, "auto",
+                               side_effect=AssertionError("запуск запрещён")) as auto:
+            instance._maybe_components_auto()
+        auto.assert_not_called()
+
+    def test_not_more_than_once_an_hour(self) -> None:
+        instance = self.tray()
+        started: list[dict] = []
+
+        def auto(cfg: dict) -> dict:
+            started.append(cfg)
+            return {"results": []}
+
+        with mock.patch.object(app.components_auto, "auto",
+                               side_effect=auto), \
+                mock.patch.object(app.activity, "log"):
+            instance._maybe_components_auto()
+            instance._maybe_components_auto()
+            self.assertTrue(self.wait(lambda: len(started) == 1))
+
+        self.assertEqual(len(started), 1)
+        self.assertGreater(instance._components_auto_at, 0.0)
+
+    def test_update_writes_journal_line(self) -> None:
+        result = {"results": [{"id": "zapret", "action": "updated",
+                               "ok": True, "version": "2.0.0",
+                               "latest": "2.0.1"}]}
+        instance = self.tray()
+        with mock.patch.object(app.components_auto, "auto",
+                               return_value=result), \
+                mock.patch.object(app.activity, "log") as log:
+            instance._maybe_components_auto()
+            self.assertTrue(self.wait(lambda: log.called))
+
+        self.assertIn("компоненты обновлены: zapret 2.0.0 → 2.0.1",
+                      log.call_args.args[0])
+        self.assertEqual(log.call_args.kwargs.get("kind"), "ok")
+
+    def test_exception_is_logged_not_raised(self) -> None:
+        instance = self.tray()
+        with mock.patch.object(app.components_auto, "auto",
+                               side_effect=RuntimeError("сеть недоступна")), \
+                mock.patch.object(app.activity, "log") as log:
+            instance._maybe_components_auto()
+            self.assertTrue(self.wait(lambda: log.called))
+
+        text = log.call_args.args[0]
+        self.assertIn("RuntimeError", text)
+        self.assertIn("сеть недоступна", text)
+        self.assertEqual(log.call_args.kwargs.get("kind"), "warn")
 
 
 if __name__ == "__main__":

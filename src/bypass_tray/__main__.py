@@ -241,14 +241,18 @@ def _apply_config_dir(raw: str) -> str:
     """Переключает каталог настроек и возвращает имя мьютекса экземпляра.
 
     Пустая строка — штатный каталог (%APPDATA%\\bypass-tray) и штатный
-    мьютекс. ``set_config_dir`` работает и в сборке PyInstaller: это подмена
-    внутри процесса, привязанная только к пути.
+    мьютекс. Свой каталог включает изоляцию: экземпляр не трогает службу
+    zapret, системный прокси, маршруты и лечение надзирателем — это
+    состояние настоящего трея. ``set_config_dir`` работает и в сборке
+    PyInstaller: это подмена внутри процесса, привязанная только к пути.
     """
     from . import config
 
     if not raw:
+        config.set_isolated(False)
         return DEFAULT_MUTEX
     config.set_config_dir(Path(raw).expanduser())
+    config.set_isolated(True)
     return _mutex_name(config.config_dir())
 
 

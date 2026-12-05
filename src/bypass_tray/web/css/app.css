@@ -285,8 +285,16 @@ textarea {
   background: var(--surface-3);
 }
 
-.button:disabled {
-  opacity: 0.45;
+/* Неактивная кнопка гаснет до нейтральной вторичной: цвет действия
+   (акцент, красный) не должен выглядеть доступным. */
+.button:disabled,
+.button--primary:disabled,
+.button--danger:disabled,
+.button--outline:disabled {
+  border-color: var(--border);
+  background: var(--surface-3);
+  color: var(--text-muted);
+  opacity: 1;
   cursor: default;
 }
 
@@ -427,6 +435,12 @@ textarea {
   border-color: color-mix(in srgb, var(--error) 45%, transparent);
   color: var(--error);
   background: transparent;
+}
+
+.badge--muted {
+  border-color: transparent;
+  background: var(--surface-3);
+  color: var(--text-muted);
 }
 
 /* ---- прогресс-бар ---------------------------------------------------- */
@@ -735,6 +749,11 @@ textarea {
 
 .profile-card__head .badge {
   margin-left: auto;
+}
+
+/* Второй бейдж (режим VPN) стоит вплотную к бейджу пути. */
+.profile-card__head .badge + .badge {
+  margin-left: 0;
 }
 
 .profile-card__icon {
@@ -1201,6 +1220,65 @@ textarea {
   line-height: var(--text-caption-line);
 }
 
+/* Подпись активного сценария и «Чем отличаются?» — одна строка. */
+.scenario-hint-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.scenario-hint-row .scenario-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.scenario-compare {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-2);
+  /* Узкое окно: таблица не ломается по словам, а прокручивается. */
+  overflow-x: auto;
+}
+
+.scenario-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.scenario-table th,
+.scenario-table td {
+  padding: var(--space-2);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.scenario-table th:first-child {
+  width: 120px;
+}
+
+.scenario-table thead th {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.scenario-table tbody th {
+  font-weight: 600;
+}
+
+.scenario-table tbody tr:last-child th,
+.scenario-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
 /* ---- скелетоны карточек ---------------------------------------------- */
 
 .skeleton-card {
@@ -1302,6 +1380,27 @@ textarea {
   color: var(--text-muted);
 }
 
+/* Строка версии в «Программе»: компактнее обычного поля, значение моноширинно. */
+.version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 2px 0;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.version-row__label {
+  color: var(--text-muted);
+}
+
+.version-row__value {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .settings-task {
   display: flex;
   align-items: center;
@@ -1345,6 +1444,12 @@ details:not([open]) > .accordion__body {
 
 .banner__text {
   color: var(--text);
+}
+
+/* Предупреждающий баннер: обновление программы, требует действия. */
+.banner--warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface));
 }
 
 /* ---- мастер ----------------------------------------------------------- */
@@ -1429,6 +1534,63 @@ details:not([open]) > .accordion__body {
   color: var(--warn);
 }
 
+.wizard-step__sub {
+  font-size: var(--text-caption-size);
+  color: var(--text-muted);
+}
+
+.wizard-step.is-skipped {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
+.wizard-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-2);
+}
+
+.wizard-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.wizard-tile.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.wizard-tile__title {
+  font-weight: 600;
+}
+
+.wizard-tile__note {
+  font-size: var(--text-caption-size);
+  color: var(--text-muted);
+}
+
+/* Третья карточка — не профиль, а уход в каталог: та же сетка плиток. */
+.wizard-link-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-control);
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.wizard-link-card:hover {
+  border-color: var(--accent);
+}
+
 .wizard-list {
   margin: 0;
   padding-left: var(--space-4);
@@ -1461,5 +1623,172 @@ details:not([open]) > .accordion__body {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* Причина, почему «Далее» недоступна: своя строка под кнопками. */
+.wizard-footer .inline-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---- VPN: импорт и список серверов ----------------------------------- */
+
+.vpn-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+}
+
+.vpn-actions .button--hero {
+  flex: 1 1 240px;
+}
+
+.vpn-text {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  margin: var(--space-3) 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  resize: vertical;
+}
+
+.vpn-text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.vpn-msg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.vpn-msg:empty {
+  display: none;
+}
+
+.vpn-msg--error {
+  margin: 0;
+  color: var(--error);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.vpn-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.vpn-row:first-child {
+  border-top: 0;
+}
+
+.vpn-row__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vpn-row__name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vpn-row .button {
+  flex: 0 0 auto;
+}
+
+/* ---- Telegram: значения для клиента --------------------------------- */
+
+.tg-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.tg-row__label {
+  flex: 0 0 88px;
+  color: var(--text-2);
+}
+
+.tg-row__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: var(--text-caption-size);
+}
+
+.tg-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+
+.tg-steps {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+  color: var(--text-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-base-line);
+}
+
+/* ---- диалог подтверждения -------------------------------------------- */
+
+.dialog {
+  width: min(420px, calc(100vw - var(--space-5) * 2));
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.dialog__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-subtitle-size);
+  line-height: var(--text-subtitle-line);
+}
+
+.dialog__text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-base-size);
+  line-height: var(--text-base-line);
+}
+
+.dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
 }
 

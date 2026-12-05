@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from bypass_tray import web_window  # noqa: E402
+from bypass_tray import presets, web_window  # noqa: E402
 
 WEB = web_window.web_root()
 
@@ -37,6 +37,13 @@ class MapAssetTests(unittest.TestCase):
         self.assertIn('class="map-chip map-chip--direct', DASH)
         self.assertIn('class="map-chip map-chip--zapret', DASH)
         self.assertIn('class="map-chip map-chip--vpn', DASH)
+
+    def test_profile_owners_include_vpn_path(self) -> None:
+        # Профили с path="vpn" (YouTube, Lost Ark, New World) должны попадать
+        # на схему в ветку VPN.
+        self.assertIn('const PROFILE_OWNERS = { direct: "direct", '
+                      'zapret: "zapret", proxy: "vpn", vpn: "vpn", '
+                      'tun: "tun" };', DASH)
 
     def test_lines_use_viewbox(self) -> None:
         self.assertIn('setAttribute("viewBox"', DASH)
@@ -68,6 +75,16 @@ class BranchActivityTests(unittest.TestCase):
     def test_direct_requires_both_off(self) -> None:
         self.assertEqual(DASH.count(DIRECT_RULE), 2)
         self.assertIn("lineState.direct = directActive;", DASH)
+
+    def test_active_direct_line_flows(self) -> None:
+        # Линия direct красится общим циклом ветвей по lineState.direct:
+        # пока прямой путь работает и движение не отключено — по ней поток.
+        start = DASH.index("const branches = [")
+        branches = DASH[start:DASH.index("];", start)]
+        self.assertIn("[direct, lineState.direct],", branches)
+        loop = DASH.index("for (const [box, active] of branches)")
+        body = DASH[loop:DASH.index("tunTone", loop)]
+        self.assertIn('"is-active map-line--flow"', body)
 
     def test_no_system_proxy_in_activity(self) -> None:
         self.assertNotIn("status.system_proxy", DASH)
@@ -109,9 +126,14 @@ class ChipLabelTests(unittest.TestCase):
                 self.assertNotIn("…", label)
                 self.assertNotIn("...", label)
 
-    def test_direct_chip_disabled_when_active(self) -> None:
-        self.assertIn('directActive ? "Прямой путь уже используется"', DASH)
-        self.assertIn('chip.setAttribute("aria-disabled"', DASH)
+    def test_direct_chip_active_but_not_disabled(self) -> None:
+        # Активный прямой путь — рабочее состояние: чип горит, но остаётся
+        # нажимаемым. Выключается он только пока идёт действие (busy).
+        self.assertIn('setChip("#dash-chip-direct", "Прямой путь",\n'
+                      '            directActive, busy,', DASH)
+        self.assertIn('directActive ? "Прямой путь сейчас работает"', DASH)
+        self.assertNotIn("Прямой путь уже используется", DASH)
+        self.assertIn("chip.disabled = Boolean(disabled);", DASH)
 
     def test_tun_hint_constant(self) -> None:
         self.assertIn("TUN выключает zapret", DASH)
@@ -253,6 +275,39 @@ class DestinationsTests(unittest.TestCase):
                       MAP_CSS)
 
 
+class ScenarioCompareTests(unittest.TestCase):
+    """Подпись под чипами и таблица «Чем отличаются?» на Главной."""
+
+    def test_hint_row_markup(self) -> None:
+        self.assertIn('class="scenario-hint-row"', DASH)
+        self.assertIn('id="dash-scenario-hint"', DASH)
+        self.assertIn('id="dash-scenario-compare"', DASH)
+        self.assertIn('aria-controls="dash-scenario-compare-panel"', DASH)
+        self.assertIn("Чем отличаются?", DASH)
+        self.assertIn('id="dash-scenario-compare-panel" hidden', DASH)
+        # Подпись — summary активного сценария, а не весь hint.
+        self.assertIn("current && current.summary", DASH)
+
+    def test_table_renders_details_columns(self) -> None:
+        self.assertIn('<table class="scenario-table">', DASH)
+        self.assertIn('id="dash-scenario-table"', DASH)
+        self.assertIn('<th scope="row">${esc(item.title || item.id)}</th>', DASH)
+        for key in ("details.includes", "details.needs", "details.who"):
+            with self.subTest(key=key):
+                self.assertIn(f"esc({key})", DASH)
+
+    def test_four_scenarios_have_summary_and_details(self) -> None:
+        # Четыре строки таблицы: тексты берутся из details, а не выдуманы в JS.
+        self.assertEqual(len(presets.SCENARIOS), 4)
+        for item in presets.SCENARIOS:
+            with self.subTest(scenario=item["id"]):
+                self.assertTrue(str(item.get("summary") or "").strip())
+                details = item.get("details") or {}
+                for key in ("includes", "needs", "who"):
+                    with self.subTest(key=key):
+                        self.assertTrue(str(details.get(key) or "").strip())
+
+
 class ProbeCardTests(unittest.TestCase):
     """Карточка адресата: слово статуса одно, время пробы — из снимка."""
 
@@ -282,6 +337,75 @@ class ProbeCardTests(unittest.TestCase):
         # поэтому флаг из снимка и статус/линия рендерятся как у всех.
         self.assertIn("for (const item of dests)", block)
         self.assertNotIn('item.id === "telegram"', block)
+
+
+class AppUpdateBannerTests(unittest.TestCase):
+    """Баннер обновления программы на Главной и его предупреждающий стиль."""
+
+    def setUp(self) -> None:
+        self.css = (WEB / "css" / "app.css").read_text(encoding="utf-8")
+
+    def test_banner_markup_present(self) -> None:
+        self.assertIn('id="dash-app-update"', DASH)
+        self.assertIn("card banner banner--warn", DASH)
+        self.assertIn("renderUpdateBanner(snap)", DASH)
+        self.assertIn("app_update", DASH)
+        self.assertIn("update_available", DASH)
+
+    def test_update_button_calls_backend(self) -> None:
+        self.assertIn('api.action("update_app")', DASH)
+        self.assertIn('id="dash-app-update-run"', DASH)
+        self.assertIn('id="dash-app-update-later"', DASH)
+
+    def test_warn_banner_style(self) -> None:
+        self.assertIn(".banner--warn", self.css)
+        self.assertIn("var(--warn)", self.css)
+
+
+class PanicButtonTests(unittest.TestCase):
+    """Аварийное «Отключить всё»: подтверждение, один вызов, спиннер."""
+
+    def setUp(self) -> None:
+        start = DASH.index("async function runPanic()")
+        self.run_panic = DASH[start:DASH.index('root.querySelector("#dash-check-all")',
+                                                start)]
+        self.render_panic = DASH[
+            DASH.index("function renderPanic()"):
+            DASH.index("// Линии: viewBox")]
+
+    def test_button_markup(self) -> None:
+        self.assertIn('id="dash-panic"', DASH)
+        self.assertIn("Отключить всё</button>", DASH)
+
+    def test_confirm_before_action(self) -> None:
+        # Действие запускается только после ответа в модальном диалоге.
+        self.assertIn("await confirmAction({", self.run_panic)
+        self.assertIn('title: "Отключить всё?"', self.run_panic)
+        self.assertIn("danger: true,", self.run_panic)
+        self.assertIn("if (!confirmed) return;", self.run_panic)
+        self.assertLess(self.run_panic.index("await confirmAction("),
+                        self.run_panic.index('api.action("disable_all")'))
+
+    def test_single_backend_call(self) -> None:
+        self.assertEqual(DASH.count('api.action("disable_all")'), 1)
+        self.assertIn('api.action("disable_all")', self.run_panic)
+
+    def test_result_texts(self) -> None:
+        self.assertIn("Выключено:", DASH)
+        self.assertIn("Интернет напрямую не отвечает", self.run_panic)
+        self.assertIn("internet_direct === false", self.run_panic)
+
+    def test_disabled_and_spinner_while_busy(self) -> None:
+        self.assertIn("button.disabled = panicBusy || pending > 0;", self.render_panic)
+        self.assertIn('<span class="spinner spinner--sm"></span><span>отключаю…</span>',
+                      self.render_panic)
+        # renderPanic вызывается и при старте, и после завершения.
+        self.assertGreaterEqual(DASH.count("renderPanic();"), 2)
+
+    def test_busy_reset_in_finally(self) -> None:
+        # panicBusy снимается в finally — кнопка не остаётся заблокированной.
+        finally_at = self.run_panic.index("} finally {")
+        self.assertIn("panicBusy = false;", self.run_panic[finally_at:])
 
 
 if __name__ == "__main__":

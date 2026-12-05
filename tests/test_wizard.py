@@ -14,18 +14,25 @@ from bypass_tray import wizard  # noqa: E402
 
 
 class TransitionTests(unittest.TestCase):
-    def test_fresh_starts_at_components(self) -> None:
+    def test_order_has_eight_steps(self) -> None:
+        self.assertEqual(wizard.STEPS, (
+            "transfer", "components", "vpn", "telegram", "profiles",
+            "strategy", "verify", "autostart"))
+        self.assertEqual(set(wizard.SKIPPABLE),
+                         set(wizard.STEPS) - {"strategy"})
+
+    def test_fresh_starts_at_transfer(self) -> None:
         state = wizard.Wizard.load({})
-        self.assertEqual(state.current_step(), "components")
+        self.assertEqual(state.current_step(), "transfer")
         self.assertEqual(state.data["schema"], wizard.SCHEMA)
 
     def test_full_run_ends_done(self) -> None:
         state = wizard.Wizard.load({})
-        self.assertEqual(state.advance({"ok": 1}), "strategy")
-        self.assertEqual(state.data["results"]["components"], {"ok": 1})
-        self.assertEqual(state.advance(), "verify")
-        self.assertEqual(state.advance(), "autostart")
-        self.assertEqual(state.advance(), "done")
+        self.assertEqual(state.advance({"ok": 1}), "components")
+        self.assertEqual(state.data["results"]["transfer"], {"ok": 1})
+        for expected in ("vpn", "telegram", "profiles", "strategy",
+                         "verify", "autostart", "done"):
+            self.assertEqual(state.advance(), expected)
         self.assertGreater(state.data["done_at"], 0)
         self.assertTrue(wizard.is_done(state.to_state()))
         # Повторный advance на done ничего не меняет.
@@ -39,31 +46,86 @@ class TransitionTests(unittest.TestCase):
 
     def test_junk_step_falls_back_to_first(self) -> None:
         state = wizard.Wizard.load({"step": "nonsense"})
-        self.assertEqual(state.current_step(), "components")
+        self.assertEqual(state.current_step(), "transfer")
 
     def test_to_state_shape(self) -> None:
         state = wizard.Wizard.load({})
         payload = state.to_state()
         self.assertEqual(set(payload), {"wizard"})
-        self.assertEqual(payload["wizard"]["step"], "components")
+        self.assertEqual(payload["wizard"]["step"], "transfer")
         self.assertEqual(payload["wizard"]["skipped"], [])
         self.assertEqual(payload["wizard"]["results"], {})
 
 
-class SkipTests(unittest.TestCase):
-    def test_cannot_skip_components_or_strategy(self) -> None:
-        state = wizard.Wizard.load({})
+class SchemaMigrationTests(unittest.TestCase):
+    """Старый state.json (схема 1) читается без потери пройденного."""
+
+    def test_schema1_with_known_step_and_skip(self) -> None:
+        legacy = {
+            "schema": 1,
+            "step": "strategy",
+            "done_at": 123.0,
+            "skipped": ["verify"],
+            "results": {"components": {"ok": True}, "strategy": "выбрана"},
+            "notes": {"verify": "старая заметка"},
+        }
+        state = wizard.Wizard.load({"wizard": legacy})
+        self.assertEqual(state.data["schema"], wizard.SCHEMA)
+        self.assertEqual(state.current_step(), "strategy")
+        self.assertEqual(tuple(state.data["skipped"]), ("verify",))
+        self.assertEqual(state.data["results"]["components"], {"ok": True})
+        self.assertEqual(state.data["results"]["strategy"], "выбрана")
+        self.assertEqual(state.data["done_at"], 123.0)
+
+    def test_broken_state_falls_back_without_error(self) -> None:
+        state = wizard.Wizard.load({"step": "мусор", "done_at": "abc",
+                                    "results": [], "skipped": "x",
+                                    "notes": []})
+        self.assertEqual(state.current_step(), "transfer")
+        self.assertEqual(state.data["done_at"], 0.0)
+        self.assertEqual(state.data["results"], {})
+        self.assertEqual(state.data["skipped"], [])
+        self.assertEqual(state.data["notes"], {})
+
+
+class ResultAndResetTests(unittest.TestCase):
+    def test_set_result_and_note_do_not_move(self) -> None:
+        state = wizard.Wizard.load({"wizard": {"step": "vpn"}})
+        self.assertEqual(state.set_result("vpn", {"links_count": 2}), "vpn")
+        self.assertEqual(state.note("vpn", "2 сервера"), "vpn")
+        self.assertEqual(state.current_step(), "vpn")
+        self.assertEqual(state.data["results"]["vpn"], {"links_count": 2})
+        self.assertEqual(state.data["notes"]["vpn"], "2 сервера")
         with self.assertRaises(ValueError):
-            state.skip("components")
-        state.advance()
+            state.set_result("nope", 1)
+        with self.assertRaises(ValueError):
+            state.note("nope", "x")
+
+    def test_reset_clears_everything(self) -> None:
+        state = wizard.Wizard.load({"wizard": {
+            "step": "verify", "skipped": ["telegram"],
+            "results": {"vpn": 1}, "notes": {"vpn": "ок"}}})
+        self.assertEqual(state.reset(), "transfer")
+        self.assertEqual(state.data["schema"], wizard.SCHEMA)
+        self.assertEqual(state.data["results"], {})
+        self.assertEqual(state.data["notes"], {})
+        self.assertEqual(state.data["skipped"], [])
+
+
+class SkipTests(unittest.TestCase):
+    def test_cannot_skip_strategy_only(self) -> None:
+        state = wizard.Wizard.load({"wizard": {"step": "strategy"}})
         with self.assertRaises(ValueError):
             state.skip("strategy")
         self.assertEqual(state.current_step(), "strategy")
 
-    def test_can_skip_verify(self) -> None:
+    def test_cannot_skip_not_current_step(self) -> None:
         state = wizard.Wizard.load({})
-        state.advance()  # strategy
-        state.advance()  # verify
+        with self.assertRaises(ValueError):
+            state.skip("verify")  # сейчас другой шаг
+
+    def test_can_skip_verify(self) -> None:
+        state = wizard.Wizard.load({"wizard": {"step": "verify"}})
         self.assertEqual(state.skip(), "autostart")
         self.assertIn("verify", state.data["skipped"])
 
@@ -72,10 +134,8 @@ class SkipTests(unittest.TestCase):
         self.assertEqual(state.skip("autostart"), "done")
         self.assertTrue(wizard.is_done(state.to_state()))
 
-    def test_skip_wrong_or_unknown_step(self) -> None:
+    def test_skip_unknown_step(self) -> None:
         state = wizard.Wizard.load({})
-        with self.assertRaises(ValueError):
-            state.skip("verify")  # сейчас другой шаг
         with self.assertRaises(ValueError):
             state.skip("nope")
 
@@ -85,17 +145,27 @@ class NextBackTests(unittest.TestCase):
 
     def test_next_advances_without_result(self) -> None:
         state = wizard.Wizard.load({})
-        self.assertEqual(state.next(), "strategy")
-        self.assertNotIn("components", state.data["results"])
+        self.assertEqual(state.next(), "components")
+        self.assertNotIn("transfer", state.data["results"])
 
     def test_next_from_done_refused(self) -> None:
         state = wizard.Wizard.load({"wizard": {"step": "done"}})
         with self.assertRaises(ValueError):
             state.next()
 
+    def test_can_back_false_on_first_step(self) -> None:
+        self.assertFalse(wizard.Wizard.load({}).can_back())
+        self.assertFalse(wizard.Wizard.load(
+            {"wizard": {"step": "done"}}).can_back())
+
+    def test_can_next_last_step_closes_with_finish(self) -> None:
+        state = wizard.Wizard.load({"wizard": {"step": "autostart"}})
+        self.assertTrue(state.can_back())
+        self.assertFalse(state.can_next())
+
     def test_back_returns_to_previous(self) -> None:
         state = wizard.Wizard.load({"wizard": {"step": "strategy"}})
-        self.assertEqual(state.back(), "components")
+        self.assertEqual(state.back(), "profiles")
 
     def test_back_from_first_or_done_refused(self) -> None:
         with self.assertRaises(ValueError):
@@ -117,7 +187,7 @@ class FailTests(unittest.TestCase):
         self.assertEqual(state.data["results"]["components"]["error"],
                          "нет сети")
         # После успешного повтора отметка снимается и мастер идёт дальше.
-        self.assertEqual(state.advance({"ok": True}), "strategy")
+        self.assertEqual(state.advance({"ok": True}), "vpn")
 
     def test_fail_unknown_step(self) -> None:
         with self.assertRaises(ValueError):

@@ -1,7 +1,7 @@
 // Главный экран: схема WAN → DIRECT / ZAPRET / VPN / TGWS / TUN, сценарии и профили.
 
 import * as api from "../api.js";
-import { esc, failure, icon, latencyText, notify, timeText } from "../dom.js";
+import { confirmAction, esc, failure, icon, latencyText, notify, timeText } from "../dom.js";
 
 const PROFILES_TTL = 5000;
 // Проба адресатов: первый запрос запускает проверку, дальше опрос раз в 1.5 с,
@@ -15,6 +15,8 @@ let profilesAt = 0;
 let scenarios = [];
 let scenarioState = { id: "", manual: [] };
 let scenarioJob = null;
+// Панель «Чем отличаются?»: открыта/закрыта, переживает перерисовку чипов.
+let scenarioCompareOpen = false;
 
 function dotClass(tone) {
   return tone === "ok" ? "dot dot--on"
@@ -29,7 +31,7 @@ function dotClass(tone) {
 const DEST_OWNERS = { direct: "direct", zapret: "zapret", vpn: "vpn", tgws: "tgws" };
 // Профиль привязан к узлу своим ``path``: ``proxy`` — это ветка VPN, ``tun`` —
 // ветка TUN. Иных путей каталог не знает.
-const PROFILE_OWNERS = { direct: "direct", zapret: "zapret", proxy: "vpn", tun: "tun" };
+const PROFILE_OWNERS = { direct: "direct", zapret: "zapret", proxy: "vpn", vpn: "vpn", tun: "tun" };
 // Иконка чипа профиля — по ветке, к которой он привязан.
 const PROFILE_ICONS = { direct: "arrow", zapret: "zap", vpn: "lock", tun: "route" };
 const DEST_STATES = {
@@ -37,6 +39,23 @@ const DEST_STATES = {
   fail: { tone: "fail", dot: "dot dot--bad", word: "не отвечает" },
   unknown: { tone: "unknown", dot: "dot dot--off", word: "не проверено" },
 };
+
+// Короткие имена шагов panic для итогового тоста «Выключено: …».
+const PANIC_NAMES = {
+  proxy: "системный прокси",
+  vpn: "VPN",
+  tun: "TUN",
+  zapret: "обход DPI",
+  droute: "Droute",
+  tgws: "tg-ws-proxy",
+};
+
+function disabledText(results) {
+  const list = (Array.isArray(results) ? results : [])
+    .filter((item) => item && item.ok)
+    .map((item) => PANIC_NAMES[item.id] || String(item.title || item.id || ""));
+  return list.length ? `Выключено: ${list.join(", ")}` : "Обходы выключены";
+}
 
 function destView(item) {
   const raw = String((item && item.path) || "").toLowerCase();
@@ -113,9 +132,30 @@ function renderScenarios(root) {
   }).join("");
   const current = scenarios.find((item) => item.id === active);
   if (hint) {
-    hint.textContent = current && current.hint
-      ? current.hint
-      : "Выберите сценарий — настройки применятся сразу, обход перезапустится.";
+    // Строка под чипами — короткая суть активного сценария, не весь hint.
+    hint.textContent = current && current.summary
+      ? current.summary
+      : current && current.hint
+        ? current.hint
+        : "Выберите сценарий — настройки применятся сразу, обход перезапустится.";
+  }
+  const table = root.querySelector("#dash-scenario-table");
+  if (table) {
+    table.innerHTML = scenarios.map((item) => {
+      const details = item.details || {};
+      return `<tr>
+        <th scope="row">${esc(item.title || item.id)}</th>
+        <td>${esc(details.includes)}</td>
+        <td>${esc(details.needs)}</td>
+        <td>${esc(details.who)}</td>
+      </tr>`;
+    }).join("");
+  }
+  const compare = root.querySelector("#dash-scenario-compare");
+  const panel = root.querySelector("#dash-scenario-compare-panel");
+  if (compare && panel) {
+    panel.hidden = !scenarioCompareOpen;
+    compare.setAttribute("aria-expanded", scenarioCompareOpen ? "true" : "false");
   }
   if (mark) {
     mark.textContent = applying ? "применяю…" : (manual.length ? "настройки правлены вручную" : "");
@@ -187,6 +227,10 @@ export function mount(root) {
   let probeTimer = 0;
   let probeDeadline = 0;
   let probeIds = [];
+  // «Позже» прячет баннер обновления до перезапуска приложения.
+  let appUpdateDismissed = false;
+  // Пока идёт аварийное выключение — спиннер на кнопке, повтор игнорируем.
+  let panicBusy = false;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   root.innerHTML = `
@@ -194,6 +238,16 @@ export function mount(root) {
       <span class="banner__text">Настройка не завершена — осталось пройти мастер.</span>
       <button class="button button--primary" id="dash-wizard-go"
               type="button">Продолжить</button>
+    </section>
+
+    <section class="card banner banner--warn" id="dash-app-update" hidden>
+      <span class="banner__text" id="dash-app-update-text">Доступна новая версия программы.</span>
+      <div class="field__row">
+        <button class="button button--primary" type="button"
+                id="dash-app-update-run">Обновить</button>
+        <button class="button" type="button"
+                id="dash-app-update-later">Позже</button>
+      </div>
     </section>
 
     <section class="card map-card">
@@ -208,7 +262,25 @@ export function mount(root) {
         <button class="button button--small" type="button"
                 id="dash-check-all">Проверить всё</button>
       </div>
-      <p class="scenario-hint" id="dash-scenario-hint"></p>
+      <div class="scenario-hint-row">
+        <p class="scenario-hint" id="dash-scenario-hint"></p>
+        <button class="button button--small" type="button"
+                id="dash-scenario-compare" aria-expanded="false"
+                aria-controls="dash-scenario-compare-panel">Чем отличаются?</button>
+      </div>
+      <div class="scenario-compare" id="dash-scenario-compare-panel" hidden>
+        <table class="scenario-table">
+          <thead>
+            <tr>
+              <th scope="col">Сценарий</th>
+              <th scope="col">Что включает</th>
+              <th scope="col">Что нужно</th>
+              <th scope="col">Для кого</th>
+            </tr>
+          </thead>
+          <tbody id="dash-scenario-table"></tbody>
+        </table>
+      </div>
 
       <div class="map" id="dash-map">
         <svg class="map-svg" id="dash-lines" preserveAspectRatio="none"
@@ -310,7 +382,11 @@ export function mount(root) {
         </div>
       </div>
 
-      <div class="map-status" id="dash-status"></div>
+      <div class="map-status-row">
+        <div class="map-status" id="dash-status"></div>
+        <button class="button button--small button--outline map-status__panic"
+                type="button" id="dash-panic">Отключить всё</button>
+      </div>
     </section>
   `;
 
@@ -576,9 +652,11 @@ export function mount(root) {
     const vpnRunning = Boolean(proxy.running);
     const directActive = !vpnRunning && !zapretRunning;
 
+    // Активный прямой путь — рабочее состояние, а не выключенная кнопка:
+    // чип горит, но остаётся нажимаемым (повторное нажатие ничего не ломает).
     setChip("#dash-chip-direct", "Прямой путь",
-            directActive, busy || directActive,
-            directActive ? "Прямой путь уже используется"
+            directActive, busy,
+            directActive ? "Прямой путь сейчас работает"
               : "Переключить на прямой путь — выключит VPN и zapret");
 
     setChip("#dash-chip-zapret",
@@ -635,16 +713,48 @@ export function mount(root) {
               ${pending ? "disabled" : ""}>Повторить</button>`;
   }
 
+  function renderUpdateBanner(snap) {
+    const banner = root.querySelector("#dash-app-update");
+    if (!banner) return;
+    const info = (snap && snap.app_update) || {};
+    const available = Boolean(snap && snap.app_update
+      && snap.app_update.update_available);
+    if (appUpdateDismissed || !available) {
+      banner.hidden = true;
+      return;
+    }
+    const latest = String(info.latest || "").trim();
+    const text = root.querySelector("#dash-app-update-text");
+    if (text) {
+      text.textContent = latest
+        ? `Доступна новая версия программы: ${latest}.`
+        : "Доступна новая версия программы.";
+    }
+    banner.hidden = false;
+  }
+
   function render(state) {
     const snap = state.snapshot;
+    renderUpdateBanner(snap);
     renderMap(snap);
     renderDestinations(snap);
     renderProfileChips(snap);
     syncChips(snap);
     renderStatus(state, snap);
+    renderPanic();
     const checkAll = root.querySelector("#dash-check-all");
     if (checkAll) checkAll.disabled = pending > 0;
     scheduleDraw();
+  }
+
+  // Кнопка аварийного выключения: disabled и спиннер, пока panic идёт.
+  function renderPanic() {
+    const button = root.querySelector("#dash-panic");
+    if (!button) return;
+    button.disabled = panicBusy || pending > 0;
+    button.innerHTML = panicBusy
+      ? '<span class="spinner spinner--sm"></span><span>отключаю…</span>'
+      : "Отключить всё";
   }
 
   // Линии: viewBox = размер контейнера, координаты — CSS-пиксели элементов.
@@ -881,8 +991,48 @@ export function mount(root) {
     runAction("Проверка не запустилась", () => api.action("health_check"));
   }, { signal: controller.signal });
 
+  // ---- аварийное выключение ---------------------------------------------
+
+  async function runPanic() {
+    if (panicBusy || pending) return;
+    const confirmed = await confirmAction({
+      title: "Отключить всё?",
+      text: "VPN, обход DPI, TUN и прокси будут выключены, "
+        + "системный прокси вернётся в исходное состояние",
+      confirmLabel: "Отключить всё",
+      cancelLabel: "Отмена",
+      danger: true,
+    });
+    if (!confirmed) return;
+    panicBusy = true;
+    renderPanic();
+    try {
+      const result = await api.action("disable_all");
+      if (!result || result.accepted === false) {
+        failure((result && result.error) || "не удалось", "Отключить всё");
+        return;
+      }
+      notify(disabledText(result.results), "ok");
+      if (result.internet_direct === false) {
+        notify("Интернет напрямую не отвечает — проверьте подключение", "warn");
+      } else if (result.internet_direct === null) {
+        notify("Проверить прямой интернет не удалось", "warn");
+      }
+    } catch (err) {
+      failure(err, "Отключить всё");
+    } finally {
+      panicBusy = false;
+      await load();
+      render(lastState);
+    }
+  }
+
   root.querySelector("#dash-check-all").addEventListener("click", () => {
     runAction("Проверка не запустилась", () => api.action("health_check"));
+  }, { signal: controller.signal });
+
+  root.querySelector("#dash-panic").addEventListener("click", () => {
+    runPanic();
   }, { signal: controller.signal });
 
   root.querySelector("#dash-scenarios").addEventListener("click", (event) => {
@@ -891,8 +1041,28 @@ export function mount(root) {
     applyScenario(root, chip.dataset.scenario);
   }, { signal: controller.signal });
 
+  root.querySelector("#dash-scenario-compare").addEventListener("click", () => {
+    scenarioCompareOpen = !scenarioCompareOpen;
+    renderScenarios(root);
+  }, { signal: controller.signal });
+
   root.querySelector("#dash-wizard-go").addEventListener("click", () => {
     location.hash = "#wizard";
+  }, { signal: controller.signal });
+
+  root.querySelector("#dash-app-update-run").addEventListener("click", () => {
+    runAction("Обновление программы", async () => {
+      const result = await api.action("update_app");
+      if (result && result.accepted !== false) {
+        notify("Обновление запущено — приложение перезапустится", "ok");
+      }
+      return result;
+    });
+  }, { signal: controller.signal });
+
+  root.querySelector("#dash-app-update-later").addEventListener("click", () => {
+    appUpdateDismissed = true;
+    renderUpdateBanner(lastState.snapshot);
   }, { signal: controller.signal });
 
   // Тема меняет только цвет: линии перечерчиваем, чтобы не ждать resize.

@@ -14,16 +14,21 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
+import os
 import sys
 import threading
 import time
 import types
 from pathlib import Path
 
-from . import (actions, activity, blocked, components, config, diagnostics,
-               health, presets, profiles, routes, secrets, status, strategy,
-               traffic, transfer, tun, wizard, xray, zapret_core)
+from . import (actions, activity, app_update, blocked, components,
+               components_auto, config, custom_profiles, diagnostics, health,
+               panic, presets, profile_templates, profiles, routes, secrets,
+               self_update, status, strategy, telegram_config, traffic,
+               transfer, tun, uninstall, vpn_import, wizard, xray,
+               zapret_core)
 from .jobs import JobRunner
 
 #: Публичные методы фасада. Список заморожен: ``test_api_contract`` сверяет
@@ -62,6 +67,7 @@ ACTIONS = (
     "tun_set",
     "droute_set",
     "telegram_mode",
+    "telegram_config",
     "set_youtube_via_vpn",
     "set_system_proxy",
     "set_discord_via",
@@ -69,9 +75,19 @@ ACTIONS = (
     "scenario_preview",
     "profile_apply",
     "profile_remove",
+    "profile_create",
+    "profile_update",
+    "profile_delete",
+    "profile_templates",
+    "profile_from_template",
     "health_check",
     "check_target",
     "install_components",
+    "components_status",
+    "components_check",
+    "components_update",
+    "components_ensure",
+    "set_auto_update_components",
     "updates_check",
     "update_all",
     "update_zapret",
@@ -87,9 +103,22 @@ ACTIONS = (
     "wizard_skip",
     "wizard_next",
     "wizard_back",
+    "wizard_install_all",
+    "wizard_vpn_save",
+    "wizard_transfer",
+    "wizard_transfer_status",
+    "wizard_reset",
     "relaunch_elevated",
     "set_youtube_ws",
     "set_game_filter",
+    "update_app",
+    "check_app_update",
+    "disable_all",
+    "uninstall",
+    "vpn_import",
+    "vpn_save",
+    "vpn_servers",
+    "vpn_clear",
 )
 
 #: Действия, которые выполняются фоновой задачей, а не в вызове.
@@ -98,11 +127,16 @@ JOB_ACTIONS = (
     "health_check",
     "check_target",
     "install_components",
+    "components_check",
+    "components_update",
+    "components_ensure",
     "update_all",
     "update_zapret",
     "zapret_recheck",
     "wizard_install",
     "wizard_test",
+    "wizard_install_all",
+    "check_app_update",
 )
 
 #: Вердикт health → трёхцветный уровень (как ``ui.report_level``, но без Tk).
@@ -187,6 +221,45 @@ def _links_count(value) -> int:
     if isinstance(value, (list, tuple)):
         return sum(1 for item in value if str(item or "").strip())
     return 0
+
+
+def _vpn_link_list(value) -> list[str]:
+    """Ссылки из аргумента UI: строка или список → проверенный список.
+
+    Разбор тот же, что при импорте: мусор и повторы отбрасываются, иначе
+    в конфиг попало бы то, что Xray потом не разберёт.
+    """
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, (list, tuple)):
+        text = "\n".join(str(item) for item in value
+                         if isinstance(item, str) and item.strip())
+    else:
+        return []
+    return xray.links_from_text(text)[:vpn_import.MAX_LINKS]
+
+
+def _vpn_active(app) -> tuple[str, str]:
+    """Текущий выбор сервера: ``(ссылка, имя)`` из состояния Xray.
+
+    ``xray-state.json`` пишется при старте и хранит ссылку поднятого сервера;
+    пока прокси не поднимался, остаётся только имя из ``app.proxy``.
+    """
+    link = name = ""
+    try:
+        saved = xray.saved_server() or {}
+    except (OSError, ValueError, TypeError, KeyError):  # состояние не читается
+        saved = {}
+    if isinstance(saved, dict):
+        link = str(saved.get("link") or "")
+        name = str(saved.get("name") or "")
+    if not name:
+        proxy = getattr(app, "proxy", None)
+        proxy = proxy if isinstance(proxy, dict) else {}
+        name = str(proxy.get("server") or "")
+    if not name:
+        name = str(getattr(app, "server_selected", "") or "")
+    return link, name
 
 
 def _profiles_payload(cfg) -> dict:
@@ -395,6 +468,7 @@ class Api:
             "tun_set": self._a_tun_set,
             "droute_set": self._a_droute_set,
             "telegram_mode": self._a_telegram_mode,
+            "telegram_config": self._a_telegram_config,
             "set_youtube_via_vpn": self._a_set_youtube_via_vpn,
             "set_system_proxy": self._a_set_system_proxy,
             "set_discord_via": self._a_set_discord_via,
@@ -402,9 +476,19 @@ class Api:
             "scenario_preview": self._a_scenario_preview,
             "profile_apply": self._a_profile_apply,
             "profile_remove": self._a_profile_remove,
+            "profile_create": self._a_profile_create,
+            "profile_update": self._a_profile_update,
+            "profile_delete": self._a_profile_delete,
+            "profile_templates": self._a_profile_templates,
+            "profile_from_template": self._a_profile_from_template,
             "health_check": self._a_health_check,
             "check_target": self._a_check_target,
             "install_components": self._a_install_components,
+            "components_status": self._a_components_status,
+            "components_check": self._a_components_check,
+            "components_update": self._a_components_update,
+            "components_ensure": self._a_components_ensure,
+            "set_auto_update_components": self._a_set_auto_update_components,
             "updates_check": self._a_updates_check,
             "update_all": self._a_update_all,
             "update_zapret": self._a_update_zapret,
@@ -420,9 +504,22 @@ class Api:
             "wizard_skip": self._a_wizard_skip,
             "wizard_next": self._a_wizard_next,
             "wizard_back": self._a_wizard_back,
+            "wizard_install_all": self._a_wizard_install_all,
+            "wizard_vpn_save": self._a_wizard_vpn_save,
+            "wizard_transfer": self._a_wizard_transfer,
+            "wizard_transfer_status": self._a_wizard_transfer_status,
+            "wizard_reset": self._a_wizard_reset,
             "relaunch_elevated": self._a_relaunch_elevated,
             "set_youtube_ws": self._a_set_youtube_ws,
             "set_game_filter": self._a_set_game_filter,
+            "update_app": self._a_update_app,
+            "check_app_update": self._a_check_app_update,
+            "disable_all": self._a_disable_all,
+            "uninstall": self._a_uninstall,
+            "vpn_import": self._a_vpn_import,
+            "vpn_save": self._a_vpn_save,
+            "vpn_servers": self._a_vpn_servers,
+            "vpn_clear": self._a_vpn_clear,
         }
 
     # ---- подключение моста -------------------------------------------------
@@ -1014,6 +1111,10 @@ class Api:
             "busy": _clone(getattr(app, "busy", None) or {}),
             "admin": admin,
             "updates": self._guarded(getattr(app, "updates_report", None), True),
+            # Только кэш релиза программы: как и ``zapret_state``, без сети.
+            "app_update": self._app_update_block(),
+            # Снимок компонентов — тоже только кэш тегов, без сети.
+            "components_auto": self._components_auto_block(cfg),
             "sweep": self._guarded(getattr(app, "sweep", None), True),
             # Только кэш релиза: снимок опрашивается каждую секунду, сеть здесь
             # недопустима. Полную проверку делает wizard_status/zapret_recheck.
@@ -1036,7 +1137,27 @@ class Api:
         else:
             cfg["links_count"] = 0
         cfg["zapret_state"] = self._zapret_state(cfg)
+        cfg["app_update"] = self._app_update_block()
+        cfg["components_auto"] = self._components_auto_block(cfg)
         return _redact(cfg)
+
+    @staticmethod
+    def _app_update_block() -> dict:
+        """Последний известный релиз программы без сети (кэш ``app_update``)."""
+        try:
+            return _clone(app_update.cached())
+        except Exception:  # noqa: BLE001 - кэш не должен ронять снимок
+            return {}
+
+    @staticmethod
+    def _components_auto_block(cfg: dict) -> dict:
+        """Компоненты в снимке: только кэш тегов (без сети) и флаг автоправки."""
+        try:
+            items = components_auto.status(cfg)
+        except Exception:  # noqa: BLE001 - снимок не должен падать из-за кэша
+            items = []
+        return {"items": items,
+                "auto": bool((cfg or {}).get("auto_update_components"))}
 
     @staticmethod
     def _zapret_state(cfg: dict, blocking: bool = True) -> dict:
@@ -1097,6 +1218,14 @@ class Api:
         done = wizard.is_done(slice_)
         cfg = getattr(self.app, "cfg", None)
         cfg = cfg if isinstance(cfg, dict) else {}
+        step = handle.current_step()
+        failed = str(data.get("step") or "").startswith("failed:")
+        reason = ""
+        try:
+            ok, reason = self._wizard_ready(step, cfg)
+            ready = not failed and ok
+        except Exception:  # noqa: BLE001
+            ready = False
         try:
             needs = wizard.needs_run(slice_, cfg)
         except Exception:  # noqa: BLE001
@@ -1106,14 +1235,22 @@ class Api:
         except Exception:  # noqa: BLE001
             installed_now = {}
         return {
-            "step": handle.current_step(),
+            "schema": int(data.get("schema") or wizard.SCHEMA),
+            "step": step,
             "raw": str(data.get("step") or ""),
             "done": bool(done),
+            "is_done": bool(done),
             "needs_run": bool(needs),
+            "can_back": handle.can_back(),
+            "can_next": bool(ready and handle.can_next()),
+            # Причина, почему «Далее» недоступна: показывается строкой под
+            # кнопками, чтобы не жить только в title.
+            "reason": "" if ready else str(reason or ""),
             "steps": list(wizard.STEPS),
             "skippable": list(wizard.SKIPPABLE),
             "skipped": list(data.get("skipped") or []),
             "results": _copy(data.get("results") or {}),
+            "notes": _copy(data.get("notes") or {}),
             "done_at": float(data.get("done_at") or 0.0),
             # Для шага «Компоненты»: установлено ли и какое ядро.
             "components": {
@@ -1181,7 +1318,14 @@ class Api:
                 "error": value.get("error"),
             }
             for key in ("reason", "result", "steps", "warnings", "preview",
-                        "value", "restarted"):
+                        "value", "restarted", "version", "restarting",
+                        "results", "internet_direct", "script", "servers",
+                        "links", "links_count", "subscription", "kind",
+                        "items", "templates", "errors", "clean",
+                        "mode", "xray", "tgws", "active", "notes",
+                        "instructions", "backup", "installed", "updated",
+                        "legacy_found", "legacy_path", "has_settings",
+                        "current"):
                 if key in value:
                     out[key] = value[key]
             return out
@@ -1382,6 +1526,74 @@ class Api:
             return {"accepted": False, "error": error}
         return True
 
+    # ---- экран VPN: импорт и сохранение серверов ---------------------------
+    def _a_vpn_import(self, args: dict) -> dict:
+        """Разобрать вставленный текст без сети: URL, ссылки, JSON, base64."""
+        return vpn_import.parse_input(args.get("text"))
+
+    def _a_vpn_save(self, args: dict) -> dict:
+        """Сохранить подписку и/или свои ссылки в конфиг."""
+        update: dict = {}
+        subscription = args.get("subscription")
+        if subscription is not None:
+            url = str(subscription or "").strip()
+            if url and vpn_import.parse_input(url).get("kind") != "subscription":
+                return {"accepted": False,
+                        "error": "подписка должна быть http(s)-ссылкой"}
+            update["xray_subscription"] = url
+        links = args.get("links")
+        if links is not None:
+            update["xray_links"] = _vpn_link_list(links)
+        if not update:
+            return {"accepted": False, "error": "нечего сохранять"}
+        if not self._store_cfg(update):
+            return {"accepted": False, "error": "конфиг не сохранён"}
+        self._changed()
+        cfg = self._cfg_locked(copy_value=True)
+        return {"ok": True,
+                "subscription": bool(
+                    str(cfg.get("xray_subscription") or "").strip()),
+                "links_count": _links_count(cfg.get("xray_links"))}
+
+    def _a_vpn_servers(self, args: dict) -> dict:
+        """Серверы из своих ссылок конфига: без сети, без самих ссылок."""
+        cfg = self._cfg_locked(copy_value=True)
+        active_link, active_name = _vpn_active(self.app)
+        servers: list[dict] = []
+        for index, link in enumerate(xray.user_links(cfg), start=1):
+            try:
+                server = xray.parse_link(link)
+            except (ValueError, KeyError, TypeError):
+                # Битая ссылка в конфиге не должна прятать остальные.
+                continue
+            name = str(server.get("name") or "")
+            if active_link:
+                active = link == active_link
+            else:
+                active = (bool(active_name)
+                          and name.casefold() == active_name.casefold())
+            servers.append({
+                "index": index,
+                "name": name,
+                "protocol": link.split("://", 1)[0].strip().lower(),
+                "host": str(server.get("host") or ""),
+                "port": server.get("port"),
+                "active": bool(active),
+            })
+        return _redact({
+            "ok": True,
+            "servers": servers,
+            "subscription": bool(
+                str(cfg.get("xray_subscription") or "").strip()),
+        })
+
+    def _a_vpn_clear(self, args: dict) -> dict:
+        """Убрать подписку и свои ссылки из конфига."""
+        if not self._store_cfg({"xray_subscription": "", "xray_links": []}):
+            return {"accepted": False, "error": "конфиг не сохранён"}
+        self._changed()
+        return {"ok": True, "subscription": False, "links_count": 0}
+
     def _a_zapret_start(self, args: dict) -> dict:
         ok, error = self._invoke("start_zapret")
         self._changed()
@@ -1444,6 +1656,17 @@ class Api:
         ok, error = self._invoke("set_telegram_mode", mode)
         self._changed()
         return True if ok else {"accepted": False, "error": error}
+
+    def _a_telegram_config(self, args: dict) -> dict:
+        """Готовые значения для Telegram: SOCKS5 Xray или ссылка MTProto.
+
+        Синхронное чтение файлов моста; секрет отдаётся в ответе на действие
+        намеренно — пользователь копирует его в клиент, — но не через
+        ``snapshot``/``get_config`` и не в журнал.
+        """
+        data = telegram_config.current(dict(self._cfg_of()))
+        data["ok"] = True
+        return data
 
     def _a_set_youtube_via_vpn(self, args: dict) -> dict:
         value = bool(args.get("value", args.get("enabled", False)))
@@ -1583,10 +1806,39 @@ class Api:
             "values": dict(plan["cfg"].get("scenario_snapshot") or {}),
         }}
 
+    @staticmethod
+    def _profile_data(args: dict) -> dict:
+        """Данные профиля из аргументов: вложенный объект или плоские поля."""
+        data = args.get("profile")
+        if not isinstance(data, dict):
+            data = args.get("data")
+        if isinstance(data, dict):
+            return dict(data)
+        return {key: value for key, value in args.items()
+                if key not in ("id", "profile_id", "source", "template")}
+
+    @staticmethod
+    def _is_custom(profile_id: str, source) -> bool:
+        """Пользовательский профиль: явный ``source`` или префикс ``custom-``."""
+        source = str(source or "").strip()
+        if source == "custom":
+            return True
+        if source == "builtin":
+            return False
+        return str(profile_id).startswith(custom_profiles.CUSTOM_PREFIX)
+
     def _a_profile_apply(self, args: dict) -> dict:
         profile_id = str(args.get("id") or args.get("profile") or "").strip()
-        plan = profiles.apply_profile(self._cfg_of(), profile_id)
-        if plan["cfg"] is getattr(self.app, "cfg", None):
+        cfg = self._cfg_of()
+        if self._is_custom(profile_id, args.get("source")):
+            plan = custom_profiles.apply(cfg, profile_id)
+        else:
+            plan = profiles.apply_profile(cfg, profile_id)
+            # Без source id пользовательского профиля узнаём по префиксу;
+            # встроенный каталог его не знает — пробуем свою ветку.
+            if plan["cfg"] is cfg and custom_profiles.get(cfg, profile_id):
+                plan = custom_profiles.apply(cfg, profile_id)
+        if plan["cfg"] is cfg:
             return {"accepted": False,
                     "error": f"неизвестный профиль: {profile_id}"}
         outcome = self._start_plan(plan, f"profile:{profile_id}",
@@ -1604,7 +1856,11 @@ class Api:
         profile_id = str(args.get("id") or args.get("profile") or "").strip()
         if not profile_id:
             return {"accepted": False, "error": "не указан профиль"}
-        plan = profiles.remove_profile(self._cfg_of(), profile_id)
+        cfg = self._cfg_of()
+        if self._is_custom(profile_id, args.get("source")):
+            plan = custom_profiles.remove(cfg, profile_id)
+        else:
+            plan = profiles.remove_profile(cfg, profile_id)
         outcome = self._start_plan(plan, f"profile:{profile_id}",
                                    f"Профиль: {profile_id}")
         self._changed()
@@ -1614,6 +1870,100 @@ class Api:
                 "steps": outcome.get("steps"),
                 "result": {"routes_remove": plan.get("routes_remove"),
                            "warnings": outcome.get("warnings")}}
+
+    def _a_profile_create(self, args: dict) -> dict:
+        result = custom_profiles.create(
+            self._cfg_of(), self._profile_data(args))
+        if not result.get("ok"):
+            return {"accepted": False, "error": result.get("error"),
+                    "errors": result.get("errors") or []}
+        if not self._store_cfg(
+                {"custom_profiles": result["cfg"]["custom_profiles"]}):
+            return {"accepted": False, "error": "конфиг не сохранён"}
+        self._changed()
+        return {"ok": True, "value": result["profile"],
+                "clean": result["profile"],
+                "warnings": result.get("warnings") or []}
+
+    def _a_profile_update(self, args: dict) -> dict:
+        profile_id = str(args.get("id") or args.get("profile") or "").strip()
+        if not profile_id:
+            return {"accepted": False, "error": "не указан профиль"}
+        result = custom_profiles.update(
+            self._cfg_of(), profile_id, self._profile_data(args))
+        if not result.get("ok"):
+            return {"accepted": False, "error": result.get("error"),
+                    "errors": result.get("errors") or []}
+        record = result["profile"]
+        cfg = result["cfg"]
+        enabled = record["id"] in (cfg.get("profiles") or [])
+        if enabled:
+            # Профиль уже включён: маршруты должны следовать новым полям.
+            plan = custom_profiles.apply(cfg, record["id"])
+            outcome = self._start_plan(plan, f"profile:{record['id']}",
+                                       f"Профиль: {record['id']}")
+            self._changed()
+            return {"accepted": bool(outcome.get("accepted")),
+                    "job": outcome.get("job"),
+                    "error": outcome.get("error"),
+                    "steps": outcome.get("steps"),
+                    "value": record,
+                    "warnings": outcome.get("warnings")}
+        if not self._store_cfg({"custom_profiles": cfg["custom_profiles"]}):
+            return {"accepted": False, "error": "конфиг не сохранён"}
+        self._changed()
+        return {"ok": True, "value": record, "clean": record,
+                "warnings": result.get("warnings") or []}
+
+    def _a_profile_delete(self, args: dict) -> dict:
+        profile_id = str(args.get("id") or args.get("profile") or "").strip()
+        if not profile_id:
+            return {"accepted": False, "error": "не указан профиль"}
+        plan = custom_profiles.delete(self._cfg_of(), profile_id)
+        if not plan.get("ok"):
+            return {"accepted": False, "error": plan.get("error"),
+                    "errors": plan.get("errors") or []}
+        outcome = self._start_plan(plan, f"profile:{profile_id}",
+                                   f"Профиль: {profile_id}")
+        self._changed()
+        return {"accepted": bool(outcome.get("accepted")),
+                "job": outcome.get("job"),
+                "error": outcome.get("error"),
+                "steps": outcome.get("steps"),
+                "value": plan.get("profile"),
+                "result": {"routes_remove": plan.get("routes_remove"),
+                           "warnings": outcome.get("warnings")}}
+
+    def _a_profile_templates(self, args: dict) -> dict:
+        return {"ok": True, "templates": profile_templates.list_templates()}
+
+    def _a_profile_from_template(self, args: dict) -> dict:
+        template_id = str(
+            args.get("template") or args.get("id") or "").strip()
+        template = profile_templates.get(template_id)
+        if template is None:
+            return {"accepted": False,
+                    "error": f"неизвестный шаблон: {template_id}"}
+        data = {
+            "title": template["title"],
+            "note": template.get("description", ""),
+            "path": template["path"],
+            "domains": template["domains"],
+            "ports": template["ports"],
+            "game_filter": template["game_filter"],
+            "tun": template["tun"],
+        }
+        result = custom_profiles.create(self._cfg_of(), data)
+        if not result.get("ok"):
+            return {"accepted": False, "error": result.get("error"),
+                    "errors": result.get("errors") or []}
+        if not self._store_cfg(
+                {"custom_profiles": result["cfg"]["custom_profiles"]}):
+            return {"accepted": False, "error": "конфиг не сохранён"}
+        self._changed()
+        return {"ok": True, "value": result["profile"],
+                "clean": result["profile"],
+                "warnings": result.get("warnings") or []}
 
     # ---- действия: фоновые задачи -----------------------------------------
     def _a_install_components(self, args: dict) -> dict:
@@ -1644,6 +1994,112 @@ class Api:
                     "result": result}
 
         return self._submit("install_components", fn, "Установка компонентов")
+
+    # ---- компоненты: снимок, проверка, установка и обновление --------------
+    @staticmethod
+    def _component_progress(progress):
+        """Прогресс ``components_auto`` (stage, text, percent) → job."""
+        def report(stage, text="", percent=0):
+            try:
+                value = int(percent or 0)
+            except (TypeError, ValueError):
+                value = 0
+            progress(text=str(text or ""), percent=value,
+                     step=str(stage or "components"))
+        return report
+
+    def _persist_component_paths(self, cfg: dict) -> None:
+        """Сохранить найденные установщиком пути, не перетирая прочий конфиг."""
+        merged = dict(getattr(self.app, "cfg", None) or {})
+        changed = False
+        for key in ("zapret_dir", "tgws_exe"):
+            value = str((cfg or {}).get(key) or "").strip()
+            if value and value != merged.get(key):
+                merged[key] = value
+                changed = True
+        if changed:
+            self._store_cfg(merged)
+
+    def _a_components_status(self, args: dict) -> dict:
+        """Снимок компонентов без сети: только кэш тегов и диск."""
+        cfg = self._cfg_locked(copy_value=True)
+        try:
+            items = components_auto.status(cfg)
+        except Exception as exc:  # noqa: BLE001
+            return {"accepted": False,
+                    "error": f"{type(exc).__name__}: {exc}"}
+        return {"ok": True, "items": items}
+
+    def _a_components_check(self, args: dict) -> dict:
+        """Проверка релизов с походом в GitHub — фоновой задачей."""
+        def fn(progress) -> dict:
+            progress(text="проверяю релизы компонентов…", percent=10,
+                     step="components")
+            cfg = self._cfg_locked(copy_value=True)
+            items = components_auto.check(cfg, force=True)
+            progress(text="готово", percent=100, step="done")
+            return {"ok": True, "items": items}
+
+        return self._submit("components_check", fn,
+                            "Проверка обновлений компонентов")
+
+    def _a_components_update(self, args: dict) -> dict:
+        """Обновить один компонент или все (``all``) в фоновой задаче."""
+        target = str(args.get("target") or "").strip().lower()
+        allowed = tuple(components_auto.IDS) + ("all",)
+        if target not in allowed:
+            return {"accepted": False,
+                    "error": f"неизвестный компонент: {target or '—'}"}
+
+        def fn(progress) -> dict:
+            cfg = self._cfg_locked(copy_value=True)
+            progress(text="обновляю компоненты…", percent=5, step="components")
+            result = components_auto.update(
+                cfg, target, on_progress=self._component_progress(progress))
+            self._persist_component_paths(cfg)
+            progress(text="готово", percent=100, step="done")
+            items = list(result.get("results") or [])
+            failed = [str(item.get("id") or "") for item in items
+                      if not item.get("ok")]
+            return {"ok": bool(result.get("ok")),
+                    "error": "" if not failed
+                    else "не обновились: " + ", ".join(failed),
+                    "results": items}
+
+        return self._submit("components_update", fn,
+                            "Обновление компонентов")
+
+    def _a_components_ensure(self, args: dict) -> dict:
+        """Доустановить отсутствующее в фоновой задаче."""
+        def fn(progress) -> dict:
+            cfg = self._cfg_locked(copy_value=True)
+            progress(text="доустанавливаю компоненты…", percent=5,
+                     step="components")
+            result = components_auto.ensure(
+                cfg, on_progress=self._component_progress(progress))
+            self._persist_component_paths(cfg)
+            progress(text="готово", percent=100, step="done")
+            items = list(result.get("results") or [])
+            failed = [str(item.get("id") or "") for item in items
+                      if not item.get("ok")]
+            return {"ok": bool(result.get("ok")),
+                    "error": "" if not failed
+                    else "не установились: " + ", ".join(failed),
+                    "results": items}
+
+        return self._submit("components_ensure", fn,
+                            "Доустановка компонентов")
+
+    def _a_set_auto_update_components(self, args: dict) -> dict:
+        """Переключатель «Проверять и обновлять автоматически»."""
+        value = config.normalise_auto_update_components(
+            args.get("value", args.get("enabled", False)))
+        cfg = self._cfg_locked(copy_value=True)
+        cfg["auto_update_components"] = value
+        if not self._store_cfg(cfg):
+            return {"accepted": False, "error": "конфиг не сохранён"}
+        self._changed()
+        return {"ok": True, "value": value}
 
     def _a_sweep_strategies(self, args: dict) -> dict:
         def fn(progress) -> dict:
@@ -1930,7 +2386,7 @@ class Api:
     def _a_wizard_finish(self, args: dict) -> dict:
         handle = self._wizard()
         step = handle.current_step()
-        if step in ("components", "strategy"):
+        if step != "done" and step not in ("verify", "autostart"):
             return {"accepted": False,
                     "error": f"сначала пройдите шаг «{step}»"}
         autostart = bool(args.get("autostart", True))
@@ -1960,10 +2416,11 @@ class Api:
     def _a_wizard_next(self, args: dict) -> dict:
         """«Далее» без установки: перейти на следующий шаг мастера.
 
-        С «Компонентов» — только когда zapret установлен: без него обход не
-        работает. «Стратегия» и «Проверка» пускают вперёд сразу — выбор уже
-        сделан. С «Автозапуска» (его закрывает «Завершить») и с «done», а
-        также после ошибки шага — отказ.
+        Условия перехода: ``transfer``/``telegram``/``profiles`` — всегда;
+        ``components`` — установлены zapret (ядро 2.0), tg-ws-proxy и Xray;
+        ``vpn`` — сохранены серверы (свои ссылки или подписка) либо шаг
+        пропущен; ``strategy``/``verify`` — как раньше. С ``autostart`` (его
+        закрывает «Завершить») и с ``done``, а также после ошибки шага — отказ.
         """
         handle = self._wizard()
         raw = str(handle.data.get("step") or "")
@@ -1971,18 +2428,13 @@ class Api:
         if raw.startswith("failed:"):
             return {"accepted": False,
                     "error": f"шаг «{step}» завершился ошибкой — повторите его"}
-        if step not in ("components", "strategy", "verify"):
+        if not handle.can_next():
             return {"accepted": False,
                     "error": f"на шаге «{step}» кнопки «Далее» нет"}
-        if step == "components":
-            cfg = self._cfg_locked(copy_value=True)
-            try:
-                installed = components.installed(cfg)
-            except Exception:  # noqa: BLE001
-                installed = {}
-            if not installed.get("zapret"):
-                return {"accepted": False,
-                        "error": "zapret не установлен — сначала установите компоненты"}
+        cfg = self._cfg_locked(copy_value=True)
+        ready, error = self._wizard_ready(step, cfg)
+        if not ready:
+            return {"accepted": False, "error": error}
         try:
             handle.next()
         except ValueError as exc:
@@ -1990,6 +2442,141 @@ class Api:
         self._save_wizard(handle)
         self._changed()
         return {"accepted": True, "result": self.wizard_status()}
+
+    def _a_wizard_reset(self, args: dict) -> dict:
+        """Сбросить мастер к первому шагу: результаты и заметки стираются."""
+        handle = self._wizard()
+        handle.reset()
+        self._save_wizard(handle)
+        self._changed()
+        return {"ok": True, "result": self.wizard_status()}
+
+    def _a_wizard_transfer_status(self, args: dict) -> dict:
+        """Найдены ли настройки прежней установки и что уже есть сейчас.
+
+        Ничего не копирует: только смотрит файлы. Старые настройки — это
+        ``config.json`` в ``%LOCALAPPDATA%\\bypass-tray`` или копия
+        ``config.json.bak-*`` рядом с текущим конфигом. Собственный
+        ``state.json`` (кэш проверок, который пишется ещё до мастера)
+        легаси не считается.
+        """
+        cfg = self._cfg_locked(copy_value=True)
+        legacy = self._legacy_settings_path()
+        try:
+            servers = len(xray.user_links(cfg))
+        except Exception:  # noqa: BLE001
+            servers = _links_count(cfg.get("xray_links"))
+        current = {
+            "servers": servers,
+            "subscription": bool(
+                str(cfg.get("xray_subscription") or "").strip()),
+            "profiles": len(profiles.enabled(cfg)),
+            "zapret_dir": (str(cfg.get("zapret_dir") or "").strip() or None),
+        }
+        return {
+            "ok": True,
+            "legacy_found": legacy is not None,
+            "legacy_path": str(legacy) if legacy is not None else None,
+            "has_settings": bool(current["servers"] or current["subscription"]
+                                 or current["profiles"] or current["zapret_dir"]),
+            "current": current,
+        }
+
+    def _a_wizard_transfer(self, args: dict) -> dict:
+        """Шаг переноса: ``keep`` ничего не меняет, ``reset`` — к умолчаниям.
+
+        Сброс идёт только после копии ``config.json.bak-<время>`` (её делает
+        механизм переноса настроек): без копии отказываем, иначе настройки
+        пропали бы безвозвратно.
+        """
+        mode = str(args.get("mode") or "").strip().lower()
+        if mode not in ("keep", "reset"):
+            return {"accepted": False, "error": "режим: keep или reset"}
+        if mode == "keep":
+            return {"ok": True, "mode": "keep", "backup": ""}
+        existed = config.CONFIG_FILE.exists()
+        backup = transfer._backup_config()
+        if existed and not backup:
+            return {"accepted": False,
+                    "error": "не удалось сделать резервную копию config.json"}
+        cfg = copy.deepcopy(config.DEFAULTS)
+        if not config.save_config(cfg):
+            return {"accepted": False,
+                    "error": (config.last_write_error()
+                              or "конфиг не сохранён")}
+        lock = getattr(self.app, "_cfg_lock", None)
+        if lock is None:
+            self.app.cfg = cfg
+        else:
+            with lock:
+                self.app.cfg = cfg
+        status.invalidate()
+        self._changed()
+        return {"ok": True, "mode": "reset", "backup": backup}
+
+    def _a_wizard_install_all(self, args: dict) -> dict:
+        """Шаг компонентов: доставить отсутствующее и обновить устаревшее."""
+        def fn(progress) -> dict:
+            cfg = self._cfg_locked(copy_value=True)
+            progress(text="проверяю компоненты…", percent=2,
+                     step="components")
+            ensured = components_auto.ensure(
+                cfg, on_progress=self._component_progress(progress))
+            self._persist_component_paths(cfg)
+            progress(text="обновляю устаревшие…", percent=55,
+                     step="components")
+            updated = components_auto.update(
+                cfg, "all", on_progress=self._component_progress(progress))
+            self._persist_component_paths(cfg)
+            results = (list(ensured.get("results") or [])
+                       + list(updated.get("results") or []))
+            installed = [str(item.get("id") or "")
+                         for item in ensured.get("results") or []
+                         if item.get("ok")
+                         and item.get("action") == "installed"]
+            refreshed = [str(item.get("id") or "")
+                         for item in updated.get("results") or []
+                         if item.get("ok")
+                         and item.get("action") == "updated"]
+            failed = [str(item.get("id") or "") for item in results
+                      if not item.get("ok")]
+            ok = bool(ensured.get("ok")) and bool(updated.get("ok"))
+            progress(text="готово" if ok else "не всё установилось",
+                     percent=100, step="done")
+            return {"ok": ok, "results": results, "installed": installed,
+                    "updated": refreshed,
+                    "error": "" if not failed
+                    else "не установились: " + ", ".join(failed)}
+
+        return self._submit("wizard_install_all", fn,
+                            "Мастер: все компоненты")
+
+    def _a_wizard_vpn_save(self, args: dict) -> dict:
+        """Шаг VPN: разобрать вставку и, если она годна, сохранить.
+
+        Разбор и проверки — те же, что у ``vpn_import``/``vpn_save``:
+        подписка обязана быть http(s)-ссылкой, ссылки — поддерживаемых схем.
+        """
+        payload = vpn_import.parse_input(args.get("text"))
+        kind = str(payload.get("kind") or "")
+        warnings = list(payload.get("warnings") or [])
+        links = list(payload.get("links") or [])
+        servers = list(payload.get("servers") or [])
+        if not payload.get("ok"):
+            return {"ok": False, "kind": kind, "links_count": 0,
+                    "servers": len(servers), "warnings": warnings,
+                    "error": str(payload.get("error")
+                                 or "вставка пустая или не распознана")}
+        subscription = str(payload.get("subscription") or "").strip()
+        update = ({"xray_subscription": subscription} if subscription
+                  else {"xray_links": links})
+        if not self._store_cfg(update):
+            return {"ok": False, "kind": kind, "links_count": 0,
+                    "servers": len(servers), "warnings": warnings,
+                    "error": "конфиг не сохранён"}
+        self._changed()
+        return {"ok": True, "kind": kind, "links_count": len(links),
+                "servers": len(servers), "warnings": warnings, "error": ""}
 
     def _a_wizard_back(self, args: dict) -> dict:
         """«Назад»: вернуться на предыдущий шаг, ничего не отменяя."""
@@ -2078,7 +2665,190 @@ class Api:
         self._toast("перезапуск с правами администратора…")
         return {"accepted": True}
 
+    # ---- действия: обновление самой программы ------------------------------
+    #: Пауза перед штатным выходом: ответ на ``update_app`` должен дойти до
+    #: UI, а ``update.ps1`` ждёт именно завершения этого процесса.
+    STOP_DELAY = 0.5
+    #: Пауза перед выходом после запуска удаления: скрипт ждёт этот PID.
+    UNINSTALL_STOP_DELAY = 1.0
+
+    def _stop_soon(self, delay: float | None = None) -> None:
+        """Штатный выход (``app.stop``) после ответа — его ждёт update.ps1."""
+        if self._shutting_down:
+            return
+        pause = self.STOP_DELAY if delay is None else max(0.0, float(delay))
+
+        def worker() -> None:
+            time.sleep(pause)
+            stop = getattr(self.app, "stop", None)
+            if not callable(stop):
+                return
+            try:
+                stop()
+            except Exception:  # noqa: BLE001 - выход не должен падать
+                pass
+
+        threading.Thread(target=worker, daemon=True,
+                         name="update-app-stop").start()
+
+    def _a_update_app(self, args: dict) -> dict:
+        """Обновить собранную программу и выйти: её ждёт ``update.ps1``.
+
+        ``self_update.start`` сам вызывает ``app_update.prepare`` (скачивание
+        архива и проверка ``Обходы.exe``), пишет скрипт и запускает его с UAC.
+        В исходниках самообновление недоступно — вернётся отказ без выхода.
+        """
+        if self._shutting_down:
+            return {"ok": False, "version": "", "restarting": False,
+                    "error": "приложение закрывается"}
+        try:
+            release = app_update.latest_release()
+        except Exception as exc:  # noqa: BLE001 - сеть не должна ронять UI
+            return {"ok": False, "version": "", "restarting": False,
+                    "error": f"{type(exc).__name__}: {exc}"}
+        if not release:
+            return {"ok": False, "version": "", "restarting": False,
+                    "error": "нет связи с GitHub или релиза сборки"}
+        version = str(release.get("version") or "")
+        installed = app_update.current_version()
+        if not app_update._is_newer(installed, version):
+            return {"ok": False, "version": version, "restarting": False,
+                    "error": (f"установлена последняя версия ({installed}); "
+                              "обновлять нечего")}
+        result = self_update.start(release)
+        if not result.get("ok"):
+            return {"ok": False, "version": version, "restarting": False,
+                    "error": str(result.get("reason")
+                                 or "обновление не запустилось")}
+        self._stop_soon()
+        return {"ok": True, "version": version, "restarting": True}
+
+    def _a_check_app_update(self, args: dict) -> dict:
+        """Проверка релиза программы: сеть в фоновой задаче, не в снимке."""
+
+        def fn(progress) -> dict:
+            progress(text="проверяю обновление программы…", percent=10,
+                     step="app_update")
+            block = app_update.check()
+            progress(text="готово", percent=100, step="done")
+            error = str(block.get("error") or "")
+            return {"ok": not error, "error": error, "result": block}
+
+        return self._submit("check_app_update", fn,
+                            "Проверка обновления программы")
+
+    # ---- аварийное выключение и удаление -----------------------------------
+    def _a_disable_all(self, args: dict) -> dict:
+        """Снять все обходы: ``panic`` гасит их и проверяет прямой интернет.
+
+        ``panic._stop_droute`` меняет флаг только в словаре конфига, поэтому
+        файл сохраняем сами — и только когда флаг действительно поменялся.
+        """
+        cfg = self._cfg_locked()
+        before = bool(cfg.get("droute_enabled"))
+        result = panic.disable_all(cfg)
+        if bool(cfg.get("droute_enabled")) != before:
+            self._store_cfg(cfg)
+        self._changed()
+        results = list(result.get("results") or ())
+        failed = [str(item.get("title") or item.get("id") or "")
+                  for item in results if not item.get("ok")]
+        text = ("аварийное выключение: все обходы сняты" if not failed
+                else "аварийное выключение, не удалось: "
+                     + ", ".join(title for title in failed if title))
+        if result.get("internet_direct") is False:
+            text += "; прямой интернет не отвечает"
+        activity.log(text, kind="ok" if result.get("ok") else "warn")
+        return {"ok": bool(result.get("ok")), "results": results,
+                "internet_direct": result.get("internet_direct")}
+
+    def _a_uninstall(self, args: dict) -> dict:
+        """Удаление программы: скрипт с UAC, при успехе — штатный выход.
+
+        Скрипт ждёт завершения этого процесса, поэтому выход ставится
+        отдельным потоком после ответа UI: иначе удаление упрётся в занятую
+        папку. ``restarting`` всегда ``False`` — программа не вернётся.
+        """
+        if self._shutting_down:
+            return {"ok": False, "restarting": False,
+                    "error": "приложение закрывается"}
+        include_data = bool(args.get("include_data"))
+        try:
+            outcome = uninstall.start(include_data)
+        except Exception as exc:  # noqa: BLE001 - ответ фасаду, не падение
+            return {"ok": False, "restarting": False,
+                    "error": f"{type(exc).__name__}: {exc}"}
+        if not outcome.get("ok"):
+            return {"ok": False, "restarting": False,
+                    "error": str(outcome.get("error")
+                                 or "удаление не запустилось")}
+        self._stop_soon(self.UNINSTALL_STOP_DELAY)
+        return {"ok": True, "restarting": False, "error": None}
+
     # ---- мастер: служебное -------------------------------------------------
+    @staticmethod
+    def _wizard_ready(step: str, cfg: dict) -> tuple[bool, str]:
+        """Условие перехода «Далее» с шага; только диск, без сети."""
+        if step in ("transfer", "telegram", "profiles", "strategy", "verify"):
+            return True, ""
+        if step == "vpn":
+            if str(cfg.get("xray_subscription") or "").strip():
+                return True, ""
+            if _links_count(cfg.get("xray_links")):
+                return True, ""
+            return False, ("нет сохранённых серверов — добавьте их "
+                           "или пропустите шаг")
+        if step == "components":
+            try:
+                rows = components_auto.status(cfg)
+            except Exception:  # noqa: BLE001
+                rows = []
+            by_id = {str(row.get("id") or ""): row
+                     for row in rows if isinstance(row, dict)}
+            missing = [components_auto.TITLES.get(name, name)
+                       for name in components_auto.IDS
+                       if not (by_id.get(name) or {}).get("installed")]
+            if missing:
+                return False, "не установлены: " + ", ".join(missing)
+            try:
+                core = str(components.installed(cfg).get("zapret_core")
+                           or zapret_core.CORE_UNKNOWN)
+            except Exception:  # noqa: BLE001
+                core = zapret_core.CORE_UNKNOWN
+            if core != zapret_core.CORE_V2:
+                return False, ("нужно ядро zapret 2.0 — обновите компоненты")
+            return True, ""
+        return False, f"на шаге «{step}» кнопки «Далее» нет"
+
+    @staticmethod
+    def _legacy_settings_path() -> Path | None:
+        """Следы прежних настроек: локальный конфиг или бэкап рядом с текущим.
+
+        Текущий ``state.json`` легаси не считается: приложение пишет его само
+        ещё до мастера (кэш проверок), и на свежем конфиге это давало ложное
+        «найдены прежние настройки».
+        """
+        base = os.environ.get("LOCALAPPDATA") or ""
+        if base:
+            candidate = Path(base) / config.APP_NAME / "config.json"
+            try:
+                if candidate.is_file():
+                    return candidate
+            except OSError:
+                pass
+        try:
+            backups = sorted(
+                config.CONFIG_FILE.parent.glob("config.json.bak-*"))
+        except OSError:
+            backups = []
+        for candidate in backups:
+            try:
+                if candidate.is_file():
+                    return candidate
+            except OSError:
+                continue
+        return None
+
     def _wizard(self) -> wizard.Wizard:
         return wizard.Wizard.load(getattr(self.app, "state", None))
 

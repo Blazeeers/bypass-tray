@@ -1,16 +1,21 @@
-"""``strategy.extract_command`` принимает ядро zapret 2.0 (winws2.exe)."""
+"""``strategy.extract_command`` принимает ядро zapret 2.0 (winws2.exe).
+
+Плюс проверка раскладки архива 2.0: сборка пакуется «как есть» — exe и
+``_internal`` в корне zip, без общего каталога-обёртки.
+"""
 
 from __future__ import annotations
 
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from bypass_tray import strategy  # noqa: E402
+from bypass_tray import strategy, updates  # noqa: E402
 
 
 class ExtractCommandV2Tests(unittest.TestCase):
@@ -62,6 +67,23 @@ class ExtractCommandV2Tests(unittest.TestCase):
     def test_without_start_line_is_empty(self) -> None:
         bat = self.write_bat("plain.bat", "@echo off\nrem ничего\n")
         self.assertEqual(strategy.extract_command(bat, timeout=20), "")
+
+
+class PackageZipV2Tests(unittest.TestCase):
+    """Архив сборки 2.0: ``Обходы.exe`` и ``_internal`` лежат в корне."""
+
+    def test_flat_package_extracts_as_is(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            archive = base / "build.zip"
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("Обходы.exe", b"exe")
+                handle.writestr("_internal/python312.dll", b"dll")
+            dest = base / "out"
+            root = updates.extract_zip(archive, dest)
+            self.assertEqual(root, dest)
+            self.assertTrue((root / "Обходы.exe").is_file())
+            self.assertTrue((root / "_internal" / "python312.dll").is_file())
 
 
 if __name__ == "__main__":

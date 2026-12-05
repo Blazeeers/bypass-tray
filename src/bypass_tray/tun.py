@@ -644,6 +644,25 @@ def stop() -> dict:
     return {"ok": True, "adapter": str(state.get("adapter") or "")}
 
 
+def set_enabled(enabled: bool, restore_proxy: bool = True) -> dict:
+    """Включает/снимает TUN одним вызовом — для аварийного выключателя.
+
+    При выключении снимок системного прокси возвращается только когда
+    ``restore_proxy`` истинно. Паника возвращает прокси сама (из бэкапа),
+    поэтому двойное восстановление из снимка TUN ей не нужно.
+    """
+    if enabled:
+        return start()
+    if restore_proxy:
+        return stop()
+    state = _load_state()
+    if not state:
+        return {"ok": True, "already": True, "adapter": ""}
+    _cleanup(state, restore_proxy=False)
+    activity.log("TUN выключен: маршруты и DNS восстановлены", kind="ok")
+    return {"ok": True, "adapter": str(state.get("adapter") or "")}
+
+
 def _cleanup(state: dict, restore_proxy: bool) -> None:
     """Снимает всё, что записано в состоянии; шаги не роняют друг друга."""
     pid = 0

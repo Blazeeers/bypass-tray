@@ -407,6 +407,11 @@ def heal(cfg: dict, status_state: dict, proxy: dict,
     """Лечит то, что можно вылечить без UAC. Возвращает список действий."""
     if not (cfg or {}).get("guard_enabled", True):
         return []
+    if config.is_isolated():
+        # В изолированном профиле лечить нельзя: zapret, TUN, маршруты и
+        # серверы принадлежат настоящему экземпляру и его тумблерам.
+        _log_throttled("изолированный профиль: лечить не буду", kind="info")
+        return []
     try:
         from . import strategy
 
