@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -18,8 +20,8 @@ except ImportError:  # pragma: no cover
 
 from . import (
     actions, activity, autostart, config, diagnose, droute, guard, health, history,
-    icons, networks, routes, scheduled_task, secrets, status, strategy, telegram,
-    tun, updates, xray,
+    icons, networks, routes, runtime, scheduled_task, secrets, status,
+    startup_log, strategy, telegram, tun, updates, xray,
 )
 from .theme import STATE_COLORS
 from .ui import clean_server_name, report_level
@@ -72,6 +74,30 @@ _ACTION_TEXTS = {
 #: включает меняющееся имя сервера или адрес, и словарь копил бы их вечно.
 THROTTLE_LIMIT = 200
 
+#: Задержка перед первым показом окна: к этому моменту ``panel.run()`` уже
+#: создал окно, а ``panel.open()`` не возвращается вхолостую.
+WINDOW_SHOW_DELAY = 0.3
+
+#: Сколько раз поднимаем иконку трея после падения и пауза между попытками.
+TRAY_RUN_ATTEMPTS = 3
+TRAY_RETRY_DELAY = 2.0
+
+
+def should_show_on_start(argv=None, state: dict | None = None) -> bool:
+    """Показывать ли окно сразу после старта.
+
+    Показываем при первом запуске (``state.json`` ещё без ``shown_once``) и
+    при обычном ручном запуске. Автозапуск окно не открывает — иначе оно
+    всплывало бы поверх работы при каждом входе в Windows. ``--hidden`` гасит
+    показ всегда; признак автозапуска — аргумент ``--autostart``.
+    """
+    args = [str(item) for item in (sys.argv if argv is None else argv)]
+    if "--hidden" in args:
+        return False
+    if not bool((state or {}).get("shown_once")):
+        return True
+    return "--autostart" not in args
+
 
 def _trim_throttle(mapping: dict, limit: int = THROTTLE_LIMIT) -> None:
     """Вытесняет самые давние записи: словарь хранит порядок добавления."""
@@ -84,16 +110,19 @@ class TrayApp:
         # Конфиг читают UI-поток, задачи и API; заменяем его только под замком,
         # чтобы снимок не поймал наполовину собранный dict.
         self._cfg_lock = threading.RLock()
+        #: Что не прочиталось на старте: в урезанном режиме окно покажем сами.
+        self._startup_failed: list[str] = []
         with self._cfg_lock:
-            self.cfg = config.load_config()
-        self.state = config.load_state()
+            self.cfg = self._init_default("конфиг", config.load_config, {})
+        self.state = self._init_default("состояние", config.load_state, {})
         self.status: dict = {}
         self.last_check = 0.0
         self.sweep: dict = {"running": False, "message": ""}
         self.proxy: dict = {"running": False, "server": "", "port": xray.DEFAULT_PORT}
         self._stream_since: float | None = None
         self._health_fallback_at: float = 0.0
-        self.servers: list = xray.cached_servers()
+        self.servers: list = self._init_default(
+            "список серверов", xray.cached_servers, [])
         self.server_selected: str = ""
         self._servers_loading = False
         self._failed_servers: set[str] = set()
@@ -131,6 +160,9 @@ class TrayApp:
         self._checking = False
         # Таймер автоподключения и флаг выхода: после stop() ничего не поднимаем.
         self._autoconnect_timer: threading.Timer | None = None
+        # Первый показ окна и событие «показать» от второго экземпляра.
+        self._show_timer: threading.Timer | None = None
+        self._show_event: int | None = None
         self._shutting_down = False
 
         # --- данные проверок и фоновых действий ---
@@ -155,7 +187,8 @@ class TrayApp:
         self._level_hits = 0
         self._level_at = 0.0
         self._user_off = False
-        cached = health.load_cache(self.cfg)
+        cached = self._init_default(
+            "кэш проверок", lambda: health.load_cache(self.cfg), None)
         if cached:
             # Свежий отчёт с прошлого запуска: не показываем «нет данных».
             self.health_report = cached
@@ -171,6 +204,21 @@ class TrayApp:
         self._notified: dict[str, tuple[float, str]] = {}
         # Последние предупреждения в журнал: (время, текст) по ключу.
         self._logged: dict[str, tuple[float, str]] = {}
+
+    def _init_default(self, what: str, call, default):
+        """Чтение на старте: сбой пишем в журнал, а не роняем приложение.
+
+        Настройки с чужими правами, повреждённый файл кэша или WinAPI без
+        доступа не повод исчезать; запоминаем, что старт урезан, — окно
+        тогда покажем сами.
+        """
+        try:
+            return call()
+        except Exception as exc:  # noqa: BLE001
+            startup_log.write(
+                "init", f"{what} не прочитан: {type(exc).__name__}: {exc}")
+            self._startup_failed.append(what)
+            return default
 
     # ---- прокси Xray -------------------------------------------------------
     def set_proxy(self, enable: bool) -> None:
@@ -3448,9 +3496,15 @@ class TrayApp:
                 config.save_config(self.cfg)
         except Exception:  # noqa: BLE001
             pass
-        self.sync_proxy_state()
+        try:
+            self.sync_proxy_state()
+        except Exception as exc:  # noqa: BLE001 - старт важнее синхронизации
+            startup_log.write(
+                "start", f"прокси не синхронизирован: "
+                         f"{type(exc).__name__}: {exc}")
         icon = icons.make_icon("off", STATE_COLORS["dim"])
-        self._icon = pystray.Icon("bypass-tray", icon, "bypass-tray", menu=self.build_menu())
+        self._icon = pystray.Icon("bypass-tray", icon, "bypass-tray",
+                                  menu=self._start_menu())
         threading.Thread(target=self._loop, daemon=True).start()
         if self.cfg.get("autoconnect") and not self.proxy.get("running"):
             timer = threading.Timer(3.0, self._autoconnect)
@@ -3462,30 +3516,173 @@ class TrayApp:
             # pywebview требует webview.start() из главного потока: его цикл
             # занимает main, а трей уходит в фоновый поток.
             self._run_tray_in_thread()
+            self._start_show_watch()
             self.panel.run()
-            # Цикл окна вернулся: окно закрыто на выходе приложения.
-            self._shutting_down = True
+            if self._shutting_down:
+                return
+            # Цикл вернулся сам, без нашего выхода: окно не создалось, движок
+            # не поднялся или цикл упал. Молча выходить нельзя — трей уже
+            # работает; откатываемся на Tk и остаёмся живыми.
+            reason = (getattr(self.panel, "last_error", "")
+                      or "цикл WebView2 завершился без выхода")
+            startup_log.write("web", f"окно WebView2 не удержалось: {reason}")
+            self._switch_to_tk(reason)
+            self._open_panel_safely()
+            self._hold_main()
             return
-        self._icon.run()
+        try:
+            self._icon.run()
+        except Exception as exc:  # noqa: BLE001 - значок не поднялся
+            startup_log.write(
+                "tray", f"цикл значка упал: {type(exc).__name__}: {exc}")
+            self._open_panel_safely()
+        else:
+            if not self._shutting_down:
+                # Иконка исчезла сама, выхода не просили: без окна приложение
+                # стало бы невидимым.
+                startup_log.write("tray", "цикл значка завершился без выхода")
+                self._open_panel_safely()
+        self._hold_main()
+
+    def _switch_to_tk(self, reason: str) -> None:
+        """Откат на Tk-панель после сбоя WebView2; трей продолжает работать."""
+        from .web_window import tk_or_failsafe
+
+        try:
+            self.panel.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self.panel = tk_or_failsafe(self, f"WebView2: {reason}")
+        startup_log.write(
+            "web", f"панель переключена на {type(self.panel).__name__}")
+        try:
+            if self._icon is not None:
+                self._icon.menu = self._start_menu()
+                self._icon.update_menu()
+        except Exception as exc:  # noqa: BLE001 - старое меню тоже рабочее
+            startup_log.write("web", f"меню не обновлено: {type(exc).__name__}")
+
+    def _start_menu(self):
+        """Меню трея; сбой статусов не должен оставить пользователя без входа."""
+        try:
+            return self.build_menu()
+        except Exception as exc:  # noqa: BLE001
+            startup_log.write(
+                "start", f"меню не собрано: {type(exc).__name__}: {exc}")
+            return pystray.Menu(
+                pystray.MenuItem("Открыть панель",
+                                 lambda icon, item: self._open_panel_safely(),
+                                 default=True),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Выход", lambda icon, item: self.stop()),
+            )
+
+    def _hold_main(self) -> None:
+        """Держать процесс, пока окно и трей живут в своих потоках."""
+        while not self._shutting_down:
+            time.sleep(0.5)
 
     def _run_tray_in_thread(self) -> None:
         """Трей в фоновом потоке, пока main занят циклом WebView2.
 
-        pystray на Windows поднимает свой message-loop в вызывающем потоке;
-        если конкретная сборка так не умеет — переходим на ``run_detached``.
+        ``pystray`` поднимает message-loop в вызывающем потоке. Раньше
+        исключение здесь глоталось, иконка исчезала, а окно оставалось
+        скрытым — пользователь был заперт. Теперь падение видно в журнале,
+        иконка поднимается заново, а при полном провале открывается окно.
         """
-        icon = self._icon
+        threading.Thread(target=self._tray_worker, daemon=True,
+                         name="tray").start()
 
-        def worker() -> None:
+    def _tray_worker(self) -> None:
+        """Держит иконку: перезапуск после падения, не больше трёх попыток."""
+        icon = self._icon
+        for attempt in range(1, TRAY_RUN_ATTEMPTS + 1):
+            if self._shutting_down:
+                return
             try:
                 icon.run()
-            except Exception:  # noqa: BLE001
-                try:
-                    icon.run_detached()
-                except Exception:  # noqa: BLE001
-                    pass
+                return
+            except Exception:  # noqa: BLE001 - трей обязан подняться снова
+                startup_log.write(
+                    "tray",
+                    f"иконка упала (попытка {attempt} из {TRAY_RUN_ATTEMPTS}):\n"
+                    + traceback.format_exc().strip())
+                if attempt < TRAY_RUN_ATTEMPTS:
+                    time.sleep(TRAY_RETRY_DELAY)
+        startup_log.write(
+            "tray",
+            "иконка не поднялась после трёх попыток — открываю окно, "
+            "чтобы приложение не осталось без управления")
+        self._open_panel_safely()
+        # Окно могло ещё создаваться: повторяем показ чуть позже.
+        timer = threading.Timer(TRAY_RETRY_DELAY, self._open_panel_safely)
+        timer.daemon = True
+        timer.name = "tray-fallback-show"
+        timer.start()
 
-        threading.Thread(target=worker, daemon=True, name="tray").start()
+    # ---- окно при старте и по просьбе второго экземпляра -------------------
+    def _start_show_watch(self) -> None:
+        """Поднимает первый показ окна и слушает событие второго экземпляра."""
+        handle = runtime.create_show_event()
+        self._show_event = handle
+        if handle is None:
+            startup_log.write("show", "событие показа не создано")
+        else:
+            threading.Thread(target=self._watch_show_event, args=(handle,),
+                             daemon=True, name="show-event").start()
+        if not self._should_show_at_start():
+            startup_log.write("show", "окно при старте не показываю "
+                                      "(автозапуск или --hidden)")
+            return
+        timer = threading.Timer(WINDOW_SHOW_DELAY, self._initial_show)
+        timer.daemon = True
+        timer.name = "first-show"
+        self._show_timer = timer
+        timer.start()
+
+    def _should_show_at_start(self) -> bool:
+        try:
+            state = config.load_state()
+        except Exception as exc:  # noqa: BLE001 - решение не должно падать
+            startup_log.write("show", f"state.json не прочитан: {exc}")
+            state = {}
+        if self._startup_failed:
+            # Старт урезан (конфиг, кэш, серверы): окно показываем всегда,
+            # чтобы человек видел приложение, а не только мигнувший значок.
+            return True
+        return should_show_on_start(sys.argv, state)
+
+    def _initial_show(self) -> None:
+        """Первый показ: окно уже создано ``panel.run()`` в главном потоке."""
+        if self._shutting_down:
+            return
+        startup_log.write("show", "показываю окно при старте")
+        self._open_panel_safely()
+        self._mark_shown_once()
+
+    def _mark_shown_once(self) -> None:
+        """Помнит, что окно уже показывали: автозапуск больше его не откроет."""
+        try:
+            state = config.load_state()
+            if state.get("shown_once") is True:
+                return
+            state["shown_once"] = True
+            config.save_state(state)
+        except Exception as exc:  # noqa: BLE001
+            startup_log.write("show", f"shown_once не записан: {exc}")
+
+    def _watch_show_event(self, handle) -> None:
+        """Ждёт событие от второго экземпляра и открывает окно."""
+        if runtime.wait_show_event(
+                handle, should_stop=lambda: self._shutting_down):
+            startup_log.write("show", "второй экземпляр просит показать окно")
+            self._open_panel_safely()
+
+    def _open_panel_safely(self) -> None:
+        try:
+            self.panel.open()
+        except Exception as exc:  # noqa: BLE001 - без окна остаётся трей
+            startup_log.write("show", f"окно не открылось: {exc}")
 
     def _autoconnect(self) -> None:
         """Подключение при входе; если ядро уже живёт — только прокси."""
@@ -3558,6 +3755,14 @@ class TrayApp:
         if timer is not None:
             timer.cancel()
             self._autoconnect_timer = None
+        # Первый показ и событие от второго экземпляра больше не нужны.
+        show_timer = self._show_timer
+        if show_timer is not None:
+            show_timer.cancel()
+            self._show_timer = None
+        if self._show_event is not None:
+            runtime.close_show_event(self._show_event)
+            self._show_event = None
         # Не оставляем мёртвый системный прокси после выхода.
         try:
             xray.stop(port=int(self.proxy.get("port") or 10818))

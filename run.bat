@@ -11,7 +11,11 @@ rem --- 1) Elevate: TUN (wintun) and zapret service need administrator ---
 net session >nul 2>&1
 if errorlevel 1 (
   echo Requesting administrator rights...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  if "%~1"=="" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  ) else (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -ArgumentList '%*' -Verb RunAs"
+  )
   exit /b 0
 )
 
@@ -36,8 +40,11 @@ if not exist "%PY%" (
 if not exist "%LOGDIR%" mkdir "%LOGDIR%"
 
 rem --- 4) Launch elevated, hidden, with logs so failures are visible ---
+rem Arguments from the shortcut (autostart passes --autostart) go to the tray.
+set "TRAY_ARGS=-m','bypass_tray"
+if not "%~1"=="" set "TRAY_ARGS=%TRAY_ARGS%','%~1"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "Start-Process -FilePath '%PY%' -ArgumentList '-m','bypass_tray' -WorkingDirectory '%ROOT%' -WindowStyle Hidden -RedirectStandardOutput '%LOGDIR%\tray-out.log' -RedirectStandardError '%LOGDIR%\tray-err.log' | Out-Null"
+  "Start-Process -FilePath '%PY%' -ArgumentList '%TRAY_ARGS%' -WorkingDirectory '%ROOT%' -WindowStyle Hidden -RedirectStandardOutput '%LOGDIR%\tray-out.log' -RedirectStandardError '%LOGDIR%\tray-err.log' | Out-Null"
 
 rem --- 5) Verify the process stays alive for several seconds (a silent
 rem        early exit - e.g. the single-instance guard - must be visible) ---

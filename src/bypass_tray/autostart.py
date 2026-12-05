@@ -85,6 +85,8 @@ def enable() -> bool:
         + _ps_quote(str(temp)) + ");"
         "$s.TargetPath = " + _ps_quote(str(executable)) + ";"
         "$s.WorkingDirectory = " + _ps_quote(str(workdir)) + ";"
+        # Признак автозапуска: окно при входе в Windows не открывается.
+        + "$s.Arguments = '--autostart';"
         + ("$s.IconLocation = " + _ps_quote(str(executable) + ",0") + ";"
            if frozen else "")
         + "$s.Description = 'Обходы';$s.Save()"

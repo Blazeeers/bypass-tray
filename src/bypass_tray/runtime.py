@@ -20,6 +20,14 @@ from pathlib import Path
 
 APP_NAME = "bypass-tray"
 
+#: Событие «покажи окно»: второй экземпляр сигналит им первому, у которого
+#: окно спрятано в трей. Имя фиксировано на пользователя, как и мьютекс.
+SHOW_EVENT_NAME = "Local\\Blazeeers.BypassTray.show"
+
+#: Коды ``WaitForSingleObject``.
+_WAIT_OBJECT_0 = 0x00000000
+_WAIT_FAILED = 0xFFFFFFFF
+
 
 def is_frozen() -> bool:
     """True, когда запущено из собранного PyInstaller-файла."""
@@ -97,6 +105,83 @@ def ensure_streams() -> None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+
+
+def create_show_event(name: str = SHOW_EVENT_NAME) -> int | None:
+    """Создаёт (или открывает существующее) событие показа окна.
+
+    ``None`` — событие создать не удалось: вызывающий пишет причину в журнал
+    и продолжает обычный запуск без него.
+    """
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateEventW.restype = ctypes.c_void_p
+        kernel32.CreateEventW.argtypes = [
+            wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        handle = kernel32.CreateEventW(None, False, False, name)
+        return int(handle) if handle else None
+    except Exception:  # noqa: BLE001 - WinAPI недоступен: работаем без события
+        return None
+
+
+def close_show_event(handle) -> None:
+    if not handle or not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(int(handle)))
+    except Exception:  # noqa: BLE001 - закрытие при выходе не должно падать
+        return
+
+
+def signal_show_event(name: str = SHOW_EVENT_NAME) -> bool:
+    """Будит первый экземпляр: показать окно. ``False`` — события нет."""
+    handle = create_show_event(name)
+    if handle is None:
+        return False
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.kernel32.SetEvent(ctypes.c_void_p(handle)))
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        close_show_event(handle)
+
+
+def wait_show_event(handle, interval_ms: int = 1000,
+                    should_stop=None) -> bool:
+    """Ждёт событие показа окна; ``True`` — его подали.
+
+    Ждём кусками по ``interval_ms``, а не вечно: вызывающий поток должен
+    уметь выйти по ``should_stop``, когда приложение закрывается.
+    """
+    if not handle or not sys.platform.startswith("win"):
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        while True:
+            if should_stop is not None and should_stop():
+                return False
+            result = kernel32.WaitForSingleObject(
+                wintypes.HANDLE(int(handle)), int(interval_ms))
+            if result == _WAIT_OBJECT_0:
+                return True
+            if result == _WAIT_FAILED:
+                return False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def enable_dpi_awareness() -> bool:

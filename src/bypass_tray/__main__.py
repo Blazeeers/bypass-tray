@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import sys
@@ -18,23 +19,99 @@ from pathlib import Path
 #: именно его держит работающий трей.
 DEFAULT_MUTEX = "Local\\Blazeeers.BypassTray.v2"
 
+#: Файл-дубль отчёта ``--diagnose`` рядом с config.json. Туда же уходит вывод,
+#: если stdout непригоден: у собранного без консоли .exe он открыт на devnull.
+DIAGNOSE_FILE = "diagnose.txt"
 
-def _print_json(payload: dict) -> None:
-    """Печатает JSON для диагностики.
+#: True на время ``--diagnose``: каждая строка пишется и в файл, и в stdout.
+_MIRROR_TO_FILE = False
 
-    При перенаправлении вывода Python берёт локальную кодировку (cp1251 на
-    русской Windows), а в detail встречаются символы вроде «·». Поэтому stdout
-    переключается на UTF-8: на настоящей консоли это ничего не меняет,
-    а в файле/пайпе JSON остаётся читаемым и печать не падает.
-    """
+
+def _diagnose_path() -> Path:
+    from . import config
+
+    return config.config_dir() / DIAGNOSE_FILE
+
+
+def _append_diagnose(text: str) -> None:
+    """Дописывает текст в diagnose.txt; сбой записи не валит процесс."""
     try:
-        sys.stdout.reconfigure(encoding="utf-8")
+        with _diagnose_path().open("a", encoding="utf-8") as stream:
+            stream.write(text)
+    except OSError:
+        pass
+
+
+def _emit(text: str) -> None:
+    """Печатает строку и никогда не падает из-за печати.
+
+    ``sys.stdout`` у .exe без консоли равен ``None`` (после ensure_streams —
+    файл os.devnull), и ``write`` даёт ``OSError [Errno 22]``. Тогда строка
+    уходит в diagnose.txt. При ``--diagnose`` она пишется туда всегда.
+    """
+    written = False
+    stream = sys.stdout
+    if stream is not None:
+        try:
+            stream.write(text)
+            stream.flush()
+            written = True
+        except Exception:  # noqa: BLE001 - печать не должна валить процесс
+            written = False
+    if not written or _MIRROR_TO_FILE:
+        _append_diagnose(text)
+
+
+def _configure_cli_stdout() -> None:
+    """UTF-8 для перенаправленного stdout.
+
+    Без этого русская Windows подставляет cp1251 и кириллица в файле/пайпе
+    превращается в «?». ``errors="replace"`` — чтобы неожиданный символ не
+    ронял печать.
+    """
+    stream = sys.stdout
+    if stream is None:
+        return
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is not None:
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+            return
+        except (AttributeError, ValueError):
+            pass
+    buffer = getattr(stream, "buffer", None)
+    if buffer is None:
+        return
+    try:
+        sys.stdout = io.TextIOWrapper(buffer, encoding="utf-8",
+                                      errors="replace")
     except (AttributeError, ValueError):
         pass
+
+
+def _begin_diagnose() -> None:
+    """Начало ``--diagnose``: файл отчёта очищается, вывод дублируется в него."""
+    global _MIRROR_TO_FILE
+
+    _MIRROR_TO_FILE = True
+    try:
+        _diagnose_path().write_text("", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _print_json(payload: dict, emit=None) -> None:
+    """Печатает JSON для диагностики.
+
+    ``emit`` подменяет вывод (``--diagnose`` пишет ещё и в diagnose.txt);
+    по умолчанию — безопасный :func:`_emit`, переживающий мёртвый stdout.
+    """
+    _configure_cli_stdout()
     from .secrets import redact_obj
 
     payload = redact_obj(payload)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    (emit or _emit)(text)
 
 
 def enable_autostart() -> bool:
@@ -224,16 +301,21 @@ def _clear_tray_pid(pid: int) -> None:
 def _run_tray(ui_engine: str | None = None,
               mutex_name: str = DEFAULT_MUTEX) -> int:
     """Запускает GUI-трей, не давая стартовать второму живому экземпляру."""
+    from . import runtime, startup_log
     from .app import TrayApp
 
     pid = _read_tray_pid()
     if _tray_pid_alive(pid):
+        # Работающий трей уже есть: будим его, чтобы он показал окно.
+        _ask_first_instance_to_show()
         return 0
     mutex, first = _acquire_single_instance(name=mutex_name)
     if not first:
         # Настоящий второй экземпляр (или честный ERROR_ALREADY_EXISTS):
-        # выходим тихо, без MessageBox.
+        # просим показать окно и выходим тихо, без MessageBox.
+        _ask_first_instance_to_show()
         return 0
+    startup_log.write("main", f"интерфейс: {ui_engine or 'из конфига'}")
     _write_tray_pid(os.getpid())
     try:
         TrayApp(ui_engine=ui_engine).start()
@@ -241,6 +323,16 @@ def _run_tray(ui_engine: str | None = None,
         _clear_tray_pid(os.getpid())
         _release_single_instance(mutex)
     return 0
+
+
+def _ask_first_instance_to_show() -> None:
+    """Второй экземпляр: событие «показать окно», обычный выход при сбое."""
+    from . import runtime, startup_log
+
+    if runtime.signal_show_event():
+        startup_log.write("main", "второй экземпляр: прошу показать окно")
+    else:
+        startup_log.write("main", "второй экземпляр: событие показа не создано")
 
 
 def _set_app_user_model_id() -> None:
@@ -254,6 +346,70 @@ def _set_app_user_model_id() -> None:
             "Blazeeers.BypassTray")
     except Exception:  # noqa: BLE001
         pass
+
+
+def _winws_processes() -> list[str]:
+    """Имена запущенных ядер zapret: ``winws.exe`` и/или ``winws2.exe``."""
+    try:
+        import psutil
+    except ImportError:
+        return []
+    found: set[str] = set()
+    try:
+        for proc in psutil.process_iter(["name"]):
+            name = str(proc.info.get("name") or "").lower()
+            if name in ("winws.exe", "winws2.exe"):
+                found.add(name)
+    except Exception:  # noqa: BLE001 - защищённые процессы psutil не отдаёт
+        return sorted(found)
+    return sorted(found)
+
+
+def startup_report() -> list[str]:
+    """Строки ``--diagnose``: всё, что нужно, чтобы понять сбой запуска."""
+    from . import actions, config, startup_log, status, web_window
+
+    lines = [f"версия: {startup_log.version()}",
+             f"конфиг: {config.config_dir()}"]
+    available, reason = web_window.webview_available()
+    lines.append("WebView2: " + ("есть" if available else f"нет — {reason}"))
+    lines.append("администратор: " + ("да" if status.is_admin() else "нет"))
+    lines.append("служба zapret: " + actions.service_state())
+    cores = _winws_processes()
+    lines.append("winws: " + (", ".join(cores) if cores else "не запущен"))
+    cfg = config.load_config()
+    try:
+        port = int(cfg.get("xray_port") or 10818)
+    except (TypeError, ValueError):
+        port = 10818
+    listener = "открыт" if status.port_open(port) else "закрыт"
+    lines.append(f"порт {port}: {listener}")
+    lines.append("startup.log: " + str(startup_log.log_file()))
+    tail = startup_log.tail(20)
+    lines.extend(tail if tail else ["(журнал пуст)"])
+    return lines
+
+
+def _print_startup_report() -> None:
+    for line in startup_report():
+        _emit(line + "\n")
+
+
+def _print_diagnosis_json() -> None:
+    """Диагноз по последнему отчёту проверки — прежний вывод ``--diagnose``."""
+    from . import config, diagnose, health, history, xray
+
+    cfg = config.load_config()
+    try:
+        result = diagnose.diagnose(
+            health.load_cache(cfg) or {}, xray.status(), cfg,
+            history.summary())
+    except Exception as exc:  # noqa: BLE001
+        result = {"code": "error", "level": "warn",
+                  "title": "Диагноз не удался", "action": None,
+                  "facts": [f"error: {type(exc).__name__}"]}
+    _emit("--- диагноз по последнему отчёту ---\n")
+    _print_json(result, emit=_emit)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -288,7 +444,14 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="разовая проверка адреса (URL или host:port): "
                              "JSON и код 0/1")
     parser.add_argument("--diagnose", action="store_true",
-                        help="напечатать диагноз по последнему отчёту проверки и выйти")
+                        help="показать версию, конфиг, WebView2, права, службу "
+                             "zapret, winws, порт и хвост startup.log, и выйти")
+    parser.add_argument("--verbose", action="store_true",
+                        help="то же плюс сообщения о старте в консоль")
+    parser.add_argument("--autostart", action="store_true",
+                        help="запуск из автозапуска: окно при старте не показывать")
+    parser.add_argument("--hidden", action="store_true",
+                        help="не показывать окно при старте")
     parser.add_argument("--history", action="store_true",
                         help="напечатать стабильность за сутки из истории здоровья и выйти")
     parser.add_argument("--route-audit", action="store_true",
@@ -313,6 +476,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    # Журнал запуска ставим до всех импортов: падение импорта тоже должно
+    # остаться в startup.log, а не исчезнуть вместе с процессом.
+    from . import startup_log
+
+    startup_log.install_hooks(verbose="--verbose" in sys.argv)
+    startup_log.write(
+        "main", f"запуск {startup_log.version()}: {' '.join(sys.argv)}")
     # console=False: sys.stdout/stderr = None, и первый print() упал бы.
     from . import runtime
 
@@ -324,12 +494,26 @@ def main() -> int:
     _set_app_user_model_id()
     args = _build_parser().parse_args()
 
+    # CLI-режимы печатают отчёт в перенаправленный stdout: фиксируем UTF-8,
+    # иначе локальная cp1251 заменит кириллицу на «?».
+    if args.diagnose or args.status or args.export or args.verbose:
+        _configure_cli_stdout()
+
     from . import config
 
     # Свой каталог настроек — свой мьютекс: иначе второй экземпляр молча
     # выходит, как только работает основной трей. До остальных импортов:
     # часть модулей лежит в pathlib-вычислениях на момент импорта.
     mutex_name = _apply_config_dir(args.config_dir)
+
+    if args.diagnose:
+        _begin_diagnose()
+    if args.verbose:
+        _print_startup_report()
+    if args.diagnose:
+        _print_startup_report()
+        _print_diagnosis_json()
+        return 0
 
     from . import status
 
@@ -383,22 +567,6 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             result = {"checked": time.time(), "items": [], "verdict": "warn",
                       "error": f"{type(exc).__name__}: {exc}"}
-        _print_json(result)
-        return 0
-
-    if args.diagnose:
-        # Без сети: диагноз строится по последнему отчёту, как в панели и трее.
-        from . import diagnose, health, history, xray
-
-        cfg = config.load_config()
-        try:
-            result = diagnose.diagnose(
-                health.load_cache(cfg) or {}, xray.status(), cfg,
-                history.summary())
-        except Exception as exc:  # noqa: BLE001
-            result = {"code": "error", "level": "warn",
-                      "title": "Диагноз не удался", "action": None,
-                      "facts": [f"error: {type(exc).__name__}"]}
         _print_json(result)
         return 0
 

@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import activity, bridge, config, runtime
+from . import activity, bridge, config, runtime, startup_log
 
 #: MIME по расширениям: браузеру нужен честный тип, иначе модули не грузятся.
 MIME_TYPES = {
@@ -293,6 +293,9 @@ class WebPanel:
         self._window = None
         self._server: StaticServer | None = None
         self._started = False
+        #: Цикл WebView2 хоть раз прошёл целиком: по этому признаку TrayApp
+        #: отличает штатный выход от раннего возврата после сбоя окна.
+        self.ever_started = False
         self._destroying = False
         #: Подсказку «свёрнуто в трей» показываем только один раз.
         self._hide_hint_shown = False
@@ -318,6 +321,7 @@ class WebPanel:
             import webview  # ленивый импорт: без движка модуль не нужен
         except ImportError as exc:
             self.last_error = f"pywebview не установлен: {exc}"
+            startup_log.write("web", f"окно не поднялось: {self.last_error}")
             return
         try:
             root = web_root()
@@ -330,12 +334,15 @@ class WebPanel:
                 width=1040, height=720, min_size=(900, 620), hidden=True)
         except Exception as exc:  # noqa: BLE001
             self.last_error = f"окно WebView2 не создано: {exc}"
+            startup_log.write(
+                "web", f"окно не создано: {type(exc).__name__}: {exc}")
             server, self._server = self._server, None
             if server is not None:
                 server.stop()
             return
         self._window = window
         self._started = True
+        startup_log.write("web", "окно WebView2 создано")
         try:
             self.bridge.attach(window)
         except Exception:  # noqa: BLE001 - мост уже стартовал бы сам
@@ -346,8 +353,13 @@ class WebPanel:
             pass
         try:
             webview.start()
+            # Сюда попадаем, только когда окно уничтожено; штатный путь —
+            # выход из трея (TrayApp.stop ставит _shutting_down и рвёт окно).
+            self.ever_started = True
         except Exception as exc:  # noqa: BLE001
             self.last_error = f"цикл WebView2 упал: {exc}"
+            startup_log.write(
+                "web", f"цикл WebView2 упал: {type(exc).__name__}: {exc}")
         finally:
             self._started = False
             server, self._server = self._server, None
@@ -524,21 +536,81 @@ class WebPanel:
         return False
 
 
-def make_panel(app, engine: str):
-    """Панель по движку из конфига.
+class FailsafePanel:
+    """Заглушка вместо окна: интерфейс не поднялся, но трей жив.
 
-    ``tk`` — существующий ``ui.Panel``. ``web`` — ``WebPanel``, а если движок
-    недоступен, — Tk-панель с причиной в ``web_fallback_reason``.
+    Если не поднялись ни WebView2, ни Tk (в сборке нет Tcl/Tk, сломан
+    ``_tkinter``), приложение не должно исчезать молча: «Открыть панель»
+    покажет MessageBox с причиной и путём журнала.
     """
-    mode = config.normalise_ui_engine(engine)
-    if mode != "web":
-        return _make_tk(app)
-    available, reason = webview_available()
-    if not available:
+
+    is_web = False
+
+    def __init__(self, reason: str = "") -> None:
+        self.reason = reason or "интерфейс недоступен"
+        self.last_error = self.reason
+        self.web_fallback_reason = self.reason
+
+    def open(self) -> None:
+        startup_log.write("web", f"показ ошибки интерфейса: {self.reason}")
+        _error_box(
+            "Не удалось открыть окно приложения.\n\n"
+            f"{self.reason}\n\n"
+            f"Журнал запуска: {startup_log.log_file()}")
+
+    def show_settings(self) -> None:
+        self.open()
+
+    def close(self) -> None:
+        return None
+
+    def run(self) -> None:
+        return None
+
+    def ask_yesno(self, *args, **kwargs) -> bool:
+        # Без окна нет и диалога: безопасный отказ, как у веб-панели.
+        return False
+
+
+def _error_box(text: str, title: str = "Обходы") -> None:
+    """Окно ошибки без Tk: WinAPI есть всегда, tkinter — не всегда."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x10)
+    except (AttributeError, OSError):
+        pass
+
+
+def tk_or_failsafe(app, reason: str = ""):
+    """Tk-панель, а если и она не поднялась — заглушка с ошибкой."""
+    try:
         panel = _make_tk(app)
+    except Exception as exc:  # noqa: BLE001
+        startup_log.write(
+            "web", f"Tk-панель не поднялась: {type(exc).__name__}: {exc}")
+        detail = f"Tk: {type(exc).__name__}: {exc}"
+        return FailsafePanel(f"{detail} · WebView2: {reason}"
+                             if reason else detail)
+    if reason:
         try:
             panel.web_fallback_reason = reason
         except Exception:  # noqa: BLE001
             pass
-        return panel
+    return panel
+
+
+def make_panel(app, engine: str):
+    """Панель по движку из конфига.
+
+    ``tk`` — существующий ``ui.Panel``. ``web`` — ``WebPanel``, а если движок
+    недоступен, — Tk-панель с причиной в ``web_fallback_reason``. Если не
+    поднялась и Tk, возвращается ``FailsafePanel``: старт не умирает молча.
+    """
+    mode = config.normalise_ui_engine(engine)
+    if mode != "web":
+        return tk_or_failsafe(app)
+    available, reason = webview_available()
+    if not available:
+        return tk_or_failsafe(app, reason)
     return WebPanel(app)
