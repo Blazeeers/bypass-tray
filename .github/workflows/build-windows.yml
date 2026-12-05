@@ -50,8 +50,24 @@ jobs:
       - name: Иконка
         run: python packaging/make_icon.py
 
+      # Тесты сами кладут src в sys.path, PYTHONPATH не нужен.
+      - name: Тесты
+        run: python -m unittest discover -s tests -p "test_*.py"
+
       - name: Сборка
         run: pyinstaller --clean --noconfirm packaging/bypass-tray.spec
+
+      # web/ кладётся в корень onedir (contents_directory="."): web_window
+      # ищет <exe>/web. Пустой каталог = интерфейс уйдёт в fallback на Tk.
+      - name: Проверка web-ассетов в сборке
+        shell: pwsh
+        run: |
+          $index = "dist/Обходы/web/index.html"
+          if (-not (Test-Path $index)) {
+            Write-Error "Нет $index — web-интерфейс в сборку не попал"
+            exit 1
+          }
+          Write-Host "OK: $index ($((Get-Item $index).Length) байт)"
 
       - name: Архив
         shell: pwsh
