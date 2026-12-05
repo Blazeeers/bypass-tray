@@ -22,3 +22,9 @@ tools/out/
 # Секреты окружения.
 *.env
 tools/bench-out/
+
+# мусор UIA-автоматизации
+@AutomationLog.txt
+*AutomationLog.txt
+# локальные заметки инструментов
+tools/*.log

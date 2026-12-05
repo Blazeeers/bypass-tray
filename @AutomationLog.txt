@@ -1,1 +1,0 @@
-2026-12-05 22:26:31.265 <string>[6] <module> -> Find Control Timeout(10s): {Name: 'Обходы', ControlType: WindowControl}
