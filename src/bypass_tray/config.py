@@ -423,6 +423,10 @@ DEFAULTS: dict = {
     # Куда вести Telegram: "xray" — SOCKS5 локального Xray, "tgws" — MTProto
     # tg-ws-proxy. Клиент выбирает прокси сам; ключ задаёт серверную сторону.
     "telegram_mode": "xray",
+    # Ручная остановка tg-ws-proxy (кнопка «Остановить» или аварийное
+    # выключение). Переживает перезапуск: сторож и авто-логика не поднимают
+    # прокси, пока пользователь не включит его сам.
+    "tgws_manual_off": False,
     "refresh_seconds": 5,
     "update_check_hours": 24,
     # Тема панели: auto — по системной теме Windows, либо принудительно
@@ -800,6 +804,17 @@ def normalise_auto_update_components(value) -> bool:
     return False
 
 
+def normalise_tgws_manual_off(value) -> bool:
+    """Флаг ручной остановки tg-ws-proxy: строки "1"/"true" тоже считаем."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return False
+
+
 def normalise_tun_engine(value) -> str:
     """Движок TUN: имя компонента или путь; пусто — «tun2socks»."""
     text = value.strip() if isinstance(value, str) else ""
@@ -1054,6 +1069,10 @@ def load_config() -> dict:
     cfg["tun_dns"] = normalise_tun_dns(cfg.get("tun_dns"))
     cfg["tun_bypass_subnets"] = normalise_tun_bypass(
         cfg.get("tun_bypass_subnets"))
+    # Флаг ручной остановки tg-ws-proxy: переживает перезапуск, иначе сторож
+    # поднял бы прокси, который пользователь только что погасил.
+    cfg["tgws_manual_off"] = normalise_tgws_manual_off(
+        cfg.get("tgws_manual_off"))
     # Автообновление компонентов: отсутствие ключа — умолчание True, мусор
     # в правленом вручную конфиге выключает, а не включает фоновую установку.
     cfg["auto_update_components"] = normalise_auto_update_components(

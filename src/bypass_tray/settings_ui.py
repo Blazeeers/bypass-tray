@@ -18,7 +18,7 @@ from tkinter import filedialog, messagebox
 
 from . import (
     actions, activity, blocked, components, config, droute, health, presets,
-    routes, scheduled_task, status, transfer, tun, xray,
+    routes, runtime, scheduled_task, status, transfer, tun, xray,
 )
 from .theme import SPACE, Theme
 from .widgets import (
@@ -2578,13 +2578,17 @@ class SettingsWindow:
     def open(self) -> None:
         if self.window is not None:
             try:
-                self.window.deiconify()
-                self.window.lift()
+                if not runtime.is_test_mode():
+                    self.window.deiconify()
+                    self.window.lift()
                 return
             except tk.TclError:
                 self.window = None
         window = tk.Toplevel(self.master)
         self.window = window
+        if runtime.is_test_mode():
+            # В тестах окно настроек создаётся скрытым и никогда не всплывает.
+            window.withdraw()
         window.title("Настройки — Обходы")
         window.configure(bg=self.theme.bg)
         window.resizable(False, False)

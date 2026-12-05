@@ -34,6 +34,10 @@ const DEST_OWNERS = { direct: "direct", zapret: "zapret", vpn: "vpn", tgws: "tgw
 const PROFILE_OWNERS = { direct: "direct", zapret: "zapret", proxy: "vpn", vpn: "vpn", tun: "tun" };
 // Иконка чипа профиля — по ветке, к которой он привязан.
 const PROFILE_ICONS = { direct: "arrow", zapret: "zap", vpn: "lock", tun: "route" };
+// Бейдж на карточке включённого профиля: короткая подпись ветки, по которой
+// он ходит. У прямого пути бейджа нет — путь и так виден по синей линии.
+const PROFILE_PATH_BADGES = { zapret: "Обход DPI",
+                              vpn: "VPN", tgws: "мост" };
 const DEST_STATES = {
   ok: { tone: "ok", dot: "dot dot--on", word: "работает" },
   fail: { tone: "fail", dot: "dot dot--bad", word: "не отвечает" },
@@ -55,6 +59,23 @@ function disabledText(results) {
     .filter((item) => item && item.ok)
     .map((item) => PANIC_NAMES[item.id] || String(item.title || item.id || ""));
   return list.length ? `Выключено: ${list.join(", ")}` : "Обходы выключены";
+}
+
+// Статус шага panic: сервер присылает ok/error/skipped, старые ответы — ok.
+// Пропуск (чужой прокси) — не сбой, поэтому отдельный тон и знак.
+const PANIC_TONES = {
+  ok: { mark: "✓", word: "остановлено", tone: "ok" },
+  error: { mark: "!", word: "не удалось", tone: "error" },
+  skipped: { mark: "–", word: "пропущено", tone: "skipped" },
+};
+
+function panicTone(item) {
+  if (item && (item.skipped || item.status === "skipped")) return "skipped";
+  return item && item.ok ? "ok" : "error";
+}
+
+function panicName(item) {
+  return PANIC_NAMES[item.id] || String(item.title || item.id || "шаг");
 }
 
 function destView(item) {
@@ -387,6 +408,7 @@ export function mount(root) {
         <button class="button button--small button--outline map-status__panic"
                 type="button" id="dash-panic">Отключить всё</button>
       </div>
+      <ul class="panic-report" id="dash-panic-report" hidden></ul>
     </section>
   `;
 
@@ -472,9 +494,69 @@ export function mount(root) {
       + `<span>проверяю…</span></span>`;
   }
 
+  // Порядок карточек в колонке: обычные адресаты, под ними блоки включённых
+  // профилей, хвост «и ещё N» — последним.
+  function destRank(item) {
+    if (item.profile) return 1;
+    return String(item.id) === "profile:more" ? 2 : 0;
+  }
+
+  // Карточка одного адресата. Включённый профиль и хвост «и ещё N» —
+  // отдельные виды, остальные идут прежним путём с пробой и статусом.
+  function destCard(item) {
+    const view = destView(item);
+    const owner = view.owner;
+    const title = String(item.title || item.id || "адресат");
+    if (String(item.id) === "profile:more") {
+      // Пометка без линии: атрибута data-owner нет — draw() её пропускает.
+      return `
+        <article class="map-dest map-dest--note" data-dest="${esc(item.id)}">
+          <span class="map-dest__title">${esc(title)}</span>
+        </article>`;
+    }
+    if (item.profile) {
+      const note = String(item.detail || "").trim();
+      // Прямой путь бейджа не получает: он и так виден по синей линии.
+      const badge = PROFILE_PATH_BADGES[owner]
+        ? `<span class="map-dest__badge">${esc(PROFILE_PATH_BADGES[owner])}</span>` : "";
+      return `
+        <article class="map-dest map-dest--profile" data-dest="${esc(item.id)}"
+                 data-owner="${owner}">
+          ${badge}
+          <span class="map-dest__title">${esc(title)}</span>
+          ${note ? `<span class="map-dest__detail">${esc(note)}</span>` : ""}
+        </article>`;
+    }
+    const { state, detail, probeAt, probeAge } = view;
+    // Статус в бейдже уже есть: «не проверено» и в detail, и в бейдже — дубль.
+    const note = detail && detail.trim().toLowerCase() !== state.word
+      ? `<span class="map-dest__detail">${esc(detail)}</span>` : "";
+    const age = probeAgeText({ probeAt, probeAge });
+    const phase = (probeState[item.id] || {}).phase || "idle";
+    const probe = item.probe ? probeView(item) : "";
+    const button = item.probe && phase !== "running"
+      ? `<span class="map-dest__probe"><button class="button button--small `
+        + `map-dest__probe-btn" type="button" data-probe="${esc(item.id)}">`
+        + `Проверить</button></span>` : "";
+    return `
+      <article class="map-dest" data-dest="${esc(item.id)}" data-owner="${owner}">
+        <span class="map-dest__title">${esc(title)}</span>
+        <span class="map-dest__state map-dest__state--${state.tone}">
+          <span class="${state.dot}"></span>${state.word}
+        </span>
+        ${note}
+        ${age ? `<span class="map-dest__detail">${esc(age)}</span>` : ""}
+        ${probe}
+        ${button}
+      </article>`;
+  }
+
   function renderDestinations(snap) {
     const dests = Array.isArray(snap && snap.destinations) ? snap.destinations : [];
-    const signature = JSON.stringify([dests.map((item) => [
+    // Число блоков профилей — в подписи: включили или выключили профиль,
+    // и карточка обязана пересобраться даже при том же наборе обычных.
+    const profileCount = dests.filter((item) => item && item.profile).length;
+    const signature = JSON.stringify([profileCount, dests.map((item) => [
       item && item.id, item && item.path, item && item.status,
       item && item.title, item && item.detail, item && item.probe,
       item && item.probe_at,
@@ -486,36 +568,15 @@ export function mount(root) {
     const groups = { direct: [], zapret: [], vpn: [], tgws: [] };
     for (const item of dests) {
       if (!item || !item.id) continue;
-      const view = destView(item);
-      groups[view.owner].push({ item, ...view });
+      groups[destView(item).owner].push(item);
     }
     for (const owner of Object.keys(groups)) {
       const box = root.querySelector(`#dash-dests-${owner}`);
       if (!box) continue;
-      box.innerHTML = groups[owner].map(({ item, state, detail, probeAt, probeAge }) => {
-        const title = String(item.title || item.id || "адресат");
-        // Статус в бейдже уже есть: «не проверено» и в detail, и в бейдже — дубль.
-        const note = detail && detail.trim().toLowerCase() !== state.word
-          ? `<span class="map-dest__detail">${esc(detail)}</span>` : "";
-        const age = probeAgeText({ probeAt, probeAge });
-        const phase = (probeState[item.id] || {}).phase || "idle";
-        const probe = item.probe ? probeView(item) : "";
-        const button = item.probe && phase !== "running"
-          ? `<span class="map-dest__probe"><button class="button button--small `
-            + `map-dest__probe-btn" type="button" data-probe="${esc(item.id)}">`
-            + `Проверить</button></span>` : "";
-        return `
-          <article class="map-dest" data-dest="${esc(item.id)}" data-owner="${owner}">
-            <span class="map-dest__title">${esc(title)}</span>
-            <span class="map-dest__state map-dest__state--${state.tone}">
-              <span class="${state.dot}"></span>${state.word}
-            </span>
-            ${note}
-            ${age ? `<span class="map-dest__detail">${esc(age)}</span>` : ""}
-            ${probe}
-            ${button}
-          </article>`;
-      }).join("");
+      // Сортировка стабильна: внутри вида порядок остаётся как в снимке.
+      box.innerHTML = groups[owner].slice()
+        .sort((a, b) => destRank(a) - destRank(b))
+        .map(destCard).join("");
     }
   }
 
@@ -747,6 +808,43 @@ export function mount(root) {
     scheduleDraw();
   }
 
+  // Список итогов аварийного выключения: видно, что остановлено, что не
+  // удалось и что пропущено, даже когда часть шагов упала.
+  function renderPanicReport(results, internetDirect) {
+    const box = root.querySelector("#dash-panic-report");
+    if (!box) return;
+    const list = Array.isArray(results) ? results : [];
+    if (!list.length && internetDirect !== false && internetDirect !== null) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    const lines = list.map((item) => {
+      const tone = panicTone(item);
+      const view = PANIC_TONES[tone];
+      const detail = String(item.message || "");
+      return `<li class="panic-line panic-line--${view.tone}">`
+        + `<span class="panic-line__mark">${view.mark}</span>`
+        + `<span class="panic-line__name">${esc(panicName(item))}</span>`
+        + `<span class="panic-line__word">${view.word}</span>`
+        + (detail ? `<span class="panic-line__detail">${esc(detail)}</span>` : "")
+        + "</li>";
+    });
+    if (internetDirect === false) {
+      lines.push('<li class="panic-line panic-line--warning">'
+        + '<span class="panic-line__mark">!</span>'
+        + '<span class="panic-line__name">интернет напрямую</span>'
+        + '<span class="panic-line__word">не отвечает</span></li>');
+    } else if (internetDirect === null) {
+      lines.push('<li class="panic-line panic-line--warning">'
+        + '<span class="panic-line__mark">–</span>'
+        + '<span class="panic-line__name">интернет напрямую</span>'
+        + '<span class="panic-line__word">не проверен</span></li>');
+    }
+    box.innerHTML = lines.join("");
+    box.hidden = !lines.length;
+  }
+
   // Кнопка аварийного выключения: disabled и спиннер, пока panic идёт.
   function renderPanic() {
     const button = root.querySelector("#dash-panic");
@@ -757,10 +855,37 @@ export function mount(root) {
       : "Отключить всё";
   }
 
+  // Чипы веток и панель TUN стоят по центру своей строки сетки, а узлы —
+  // по верху: если строку растягивает столбец адресатов, чип уезжает с линии.
+  // Сдвиг считаем в draw() каждый раз от нуля, иначе transform накапливается.
+  const SHIFT_SELECTORS = ["#dash-chip-direct", "#dash-chip-zapret", "#dash-chip-vpn",
+    "#dash-chip-tgws", ".map-tun-panel"];
+  const CHIP_SELECTORS = { direct: "#dash-chip-direct", zapret: "#dash-chip-zapret",
+    vpn: "#dash-chip-vpn", tgws: "#dash-chip-tgws" };
+
+  function clearShifts() {
+    for (const selector of SHIFT_SELECTORS) {
+      const el = root.querySelector(selector);
+      if (el) el.style.transform = "";
+    }
+  }
+
+  function shiftY(el, dy) {
+    if (!el) return 0;
+    const value = Math.round(dy * 10) / 10;
+    el.style.transform = value ? `translateY(${value}px)` : "";
+    return value;
+  }
+
   // Линии: viewBox = размер контейнера, координаты — CSS-пиксели элементов.
   function draw() {
     const svg = root.querySelector("#dash-lines");
-    if (!svg || svg.offsetParent === null) return;
+    if (!svg) return;
+    // Прошлый сдвиг снимаем до замера: иначе чип «убегает» каждый кадр.
+    clearShifts();
+    // Мобильная раскладка (<900px): SVG скрыт, чипы стоят в потоке — сдвиг не нужен.
+    // offsetParent у SVGElement не работает (undefined), поэтому проверяем по rects.
+    if (!svg.getClientRects().length) return;
     const width = mapEl.clientWidth;
     const height = mapEl.clientHeight;
     if (width < 2 || height < 2) return;
@@ -794,14 +919,14 @@ export function mount(root) {
     const chipLeft = Math.min(...chips.map((chip) => chip.left));
     const spine = chipLeft - 20;
     const branches = [
-      [direct, lineState.direct],
-      [zapretNode, lineState.zapret],
-      [vpn, lineState.vpn],
-      [tgwsNode, lineState.tgws],
+      ["direct", direct, lineState.direct],
+      ["zapret", zapretNode, lineState.zapret],
+      ["vpn", vpn, lineState.vpn],
+      ["tgws", tgwsNode, lineState.tgws],
     ];
     // Шина выходит из WAN и идёт вниз через четыре основные ветки.
     const spineTop = wan.cy;
-    const spineBottom = Math.max(...branches.map(([box]) => box.cy));
+    const spineBottom = Math.max(...branches.map(([, box]) => box.cy));
     const n = (value) => Number(value).toFixed(1);
     const line = (d, extra) => `<path class="map-line${extra ? ` ${extra}` : ""}" d="${d}"/>`;
 
@@ -809,12 +934,23 @@ export function mount(root) {
       line(`M ${n(wan.right)} ${n(wan.cy)} L ${n(spine)} ${n(wan.cy)}`),
       line(`M ${n(spine)} ${n(spineTop)} L ${n(spine)} ${n(spineBottom)}`),
     ];
-    for (const [box, active] of branches) {
-      // Поток — только активной ветке и только если движение не отключено.
-      const tone = active
-        ? (reduceMotion.matches ? "is-active" : "is-active map-line--flow")
-        : "is-muted";
+
+    for (const [owner, box, active] of branches) {
+      // Прямой путь течёт всегда: он есть в любом состоянии. Его линия синяя,
+      // а когда прямой путь реально активен — оранжевая (is-active).
+      // Остальные ветки: активна — акцент и поток, неактивна — приглушённый пунктир.
+      const flow = owner === "direct" || active;
+      const tone = owner === "direct"
+        ? `map-line--direct${active ? " is-active" : ""}${
+          flow && !reduceMotion.matches ? " map-line--flow" : ""}`
+        : `${active ? "is-active" : "is-muted"}${
+          flow && !reduceMotion.matches ? " map-line--flow" : ""}`;
       parts.push(line(`M ${n(spine)} ${n(box.cy)} L ${n(box.left)} ${n(box.cy)}`, tone));
+      // Чип сажаем центром на свою линию: сетка выравнивает его по строке,
+      // а не по узлу, поэтому разницу компенсируем сдвигом.
+      const chipEl = root.querySelector(CHIP_SELECTORS[owner]);
+      const chipBox = rectOf(chipEl);
+      if (chipBox) shiftY(chipEl, box.cy - chipBox.cy);
     }
 
     // Отдельная нижняя линия WAN → TUN: пятая ветвь стоит ниже общей шины.
@@ -823,6 +959,12 @@ export function mount(root) {
       : "is-muted";
     parts.push(line(`M ${n(wan.cx)} ${n(wan.bottom)} L ${n(wan.cx)} ${n(tun.cy)} `
       + `L ${n(tun.left)} ${n(tun.cy)}`, tunTone));
+
+    // Панель TUN (чип + постоянная подсказка) едет целиком: двигаем её по центру
+    // чипа, подсказку «TUN выключает zapret» не отрываем от кнопки.
+    const tunPanel = root.querySelector(".map-tun-panel");
+    const tunChip = rectOf(root.querySelector("#dash-chip-tun"));
+    if (tunPanel && tunChip) shiftY(tunPanel, tun.cy - tunChip.cy);
 
     // Адресаты: тонкая линия от правого края узла-владельца к карточке.
     // Координаты пересчитываются в каждом draw(): сменился path — карточка
@@ -840,7 +982,12 @@ export function mount(root) {
       const elbow = Math.max(node.right + 6, box.left - 14);
       const d = `M ${n(node.right)} ${n(node.cy)} L ${n(elbow)} ${n(node.cy)} `
         + `L ${n(elbow)} ${n(box.cy)} L ${n(box.left)} ${n(box.cy)}`;
-      parts.push(`<path class="map-line map-line--dest${ownerActive[owner] ? " is-active" : " is-muted"}"`
+      // Линии прямого пути — всегда синие (CSS по data-owner), остальным
+      // цвет даёт активность ветки-владельца.
+      const tone = owner === "direct"
+        ? "map-line--dest"
+        : `map-line--dest${ownerActive[owner] ? " is-active" : " is-muted"}`;
+      parts.push(`<path class="map-line ${tone}" data-owner="${esc(owner)}"`
                  + ` data-link="${esc(card.dataset.dest || "")}" d="${d}"/>`);
     }
 
@@ -1008,16 +1155,35 @@ export function mount(root) {
     renderPanic();
     try {
       const result = await api.action("disable_all");
-      if (!result || result.accepted === false) {
+      // Отказ без списка шагов (изоляция, занято) — это ошибка целиком.
+      // Частичный сбой, наоборот, приходит с results — его показываем.
+      if (!result || (result.accepted === false
+        && !Array.isArray(result.results))) {
         failure((result && result.error) || "не удалось", "Отключить всё");
         return;
       }
-      notify(disabledText(result.results), "ok");
-      if (result.internet_direct === false) {
-        notify("Интернет напрямую не отвечает — проверьте подключение", "warn");
+      const results = Array.isArray(result.results) ? result.results : [];
+      renderPanicReport(results, result.internet_direct);
+      const failed = results.filter((item) => panicTone(item) === "error");
+      let text;
+      let tone = "ok";
+      if (failed.length) {
+        text = `Отключено всё, кроме: ${failed.map(panicName).join(", ")}`;
+        tone = "warn";
+      } else if (result.internet_direct === false) {
+        text = "Отключено, но интернет напрямую не отвечает";
+        tone = "warn";
       } else if (result.internet_direct === null) {
-        notify("Проверить прямой интернет не удалось", "warn");
+        text = "Отключено; проверить прямой интернет не удалось";
+        tone = "warn";
+      } else {
+        text = disabledText(results);
       }
+      // Прямой интернет — отдельный факт: он не прячется за списком шагов.
+      if (failed.length && result.internet_direct === false) {
+        text += " · интернет напрямую не отвечает";
+      }
+      notify(text, tone);
     } catch (err) {
       failure(err, "Отключить всё");
     } finally {

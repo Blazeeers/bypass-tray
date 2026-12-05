@@ -1,7 +1,7 @@
 // Профили: каталог, включение/выключение, фильтры по группам, TUN и античиты.
 
 import * as api from "../api.js";
-import { esc, failure, icon, notify, percentText } from "../dom.js";
+import { confirmAction, esc, failure, icon, notify, percentText } from "../dom.js";
 
 const FILTERS = [
   { id: "all", title: "Все" },
@@ -28,6 +28,13 @@ const VPN_BADGES = {
 
 // Иконки путей — те же, что на схеме подключения (dashboard.js).
 const PATH_ICONS = { direct: "arrow", zapret: "zap", proxy: "lock", tun: "route" };
+
+// Радио-карточки формы: значение пути и короткое пояснение под подписью.
+const PATH_OPTIONS = [
+  { value: "direct", title: "Напрямую", hint: "без обхода и без VPN" },
+  { value: "zapret", title: "Через обход DPI", hint: "обходит блокировки провайдера" },
+  { value: "vpn", title: "Через VPN", hint: "трафик идёт через прокси Xray" },
+];
 
 // Легенда под вводным текстом: значок и подпись для каждого пути.
 const LEGEND = [
@@ -124,6 +131,118 @@ function factSectionHtml(modifier, title, items, iconName) {
     </section>`;
 }
 
+// Форма своего профиля: поля, радио-карточки пути, шаблон и ошибка над кнопками.
+function editorDialogHtml() {
+  return `
+    <dialog class="dialog dialog--form" id="profile-editor">
+      <form class="dialog__form" id="profile-form" novalidate>
+        <h2 class="dialog__title" id="profile-editor-title">Новый профиль</h2>
+        <div class="field">
+          <label class="field__label" for="profile-title">Название</label>
+          <input class="search" id="profile-title" name="title" maxlength="60"
+                 autocomplete="off" placeholder="например «Мой World of Tanks»">
+        </div>
+        <div class="field">
+          <label class="field__label" for="profile-note">Заметка</label>
+          <textarea class="search dialog__textarea" id="profile-note" name="note"
+                    rows="2" placeholder="необязательно"></textarea>
+        </div>
+        <div class="field">
+          <span class="field__label">Куда пускать трафик</span>
+          <div class="path-cards" role="radiogroup" aria-label="Куда пускать трафик">
+            ${PATH_OPTIONS.map((item) => `
+              <label class="path-card">
+                <input type="radio" name="path" value="${item.value}"
+                       ${item.value === "zapret" ? "checked" : ""}>
+                <span class="path-card__body">
+                  <span class="path-card__title">${esc(item.title)}</span>
+                  <span class="path-card__hint">${esc(item.hint)}</span>
+                </span>
+              </label>`).join("")}
+          </div>
+        </div>
+        <div class="field">
+          <label class="field__label" for="profile-domains">Домены</label>
+          <textarea class="search dialog__textarea" id="profile-domains"
+                    name="domains" rows="4" spellcheck="false"
+                    placeholder="example.com"></textarea>
+          <span class="field__hint">по одному в строке; можно <code>*.example.com</code>
+            и <code>domain:port</code></span>
+        </div>
+        <div class="field">
+          <label class="field__label" for="profile-ports">Порты</label>
+          <input class="search" id="profile-ports" name="ports" autocomplete="off"
+                 placeholder="например 27015-27050">
+          <span class="field__hint">необязательно; через запятую или пробел,
+            TCP и UDP сразу</span>
+        </div>
+        <div class="field__row">
+          <label class="switch">
+            <input type="checkbox" id="profile-tun" name="tun">
+            <span>Нужен TUN (игры с античитом, UDP)</span>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="profile-game-filter" name="game_filter">
+            <span>Игровой фильтр zapret</span>
+          </label>
+        </div>
+        <div class="field">
+          <label class="field__label" for="profile-template">Шаблон</label>
+          <select class="search" id="profile-template">
+            <option value="">— без шаблона —</option>
+          </select>
+          <span class="field__hint">шаблон заполнит поля, название останется вашим</span>
+        </div>
+        <div class="inline-warn" id="profile-form-error" role="alert" hidden></div>
+        <div class="dialog__actions">
+          <button class="button" type="button" data-dialog="cancel">Отмена</button>
+          <button class="button button--primary" type="submit">Сохранить</button>
+        </div>
+      </form>
+    </dialog>`;
+}
+
+// Экспорт: текст всегда виден и его можно выделить руками, даже без буфера.
+// Тот же JSON можно сохранить файлом в «Загрузки» или скопировать в буфер.
+function exportDialogHtml() {
+  return `
+    <dialog class="dialog dialog--form" id="profile-export">
+      <div class="dialog__form">
+        <h2 class="dialog__title">Экспорт профилей</h2>
+        <p class="inline-note" id="profile-export-note"></p>
+        <textarea class="search dialog__textarea" id="profile-export-text"
+                  rows="10" readonly spellcheck="false"></textarea>
+        <p class="inline-note export-saved" id="profile-export-saved" hidden></p>
+        <div class="dialog__actions">
+          <button class="button button--primary" type="button"
+                  id="profile-export-save">Сохранить файл</button>
+          <button class="button" type="button" id="profile-export-copy">Скопировать</button>
+          <button class="button" type="button" data-dialog="close">Закрыть</button>
+        </div>
+      </div>
+    </dialog>`;
+}
+
+// Импорт: тот же JSON, что отдал экспорт; ошибки остаются в диалоге.
+function importDialogHtml() {
+  return `
+    <dialog class="dialog dialog--form" id="profile-import">
+      <div class="dialog__form">
+        <h2 class="dialog__title">Импорт профилей</h2>
+        <p class="inline-note">Вставьте JSON, полученный кнопкой «Экспорт».</p>
+        <textarea class="search dialog__textarea" id="profile-import-text"
+                  rows="10" spellcheck="false"></textarea>
+        <div class="inline-warn" id="profile-import-error" role="alert" hidden></div>
+        <ul class="dialog__errors" id="profile-import-errors" hidden></ul>
+        <div class="dialog__actions">
+          <button class="button" type="button" data-dialog="cancel">Отмена</button>
+          <button class="button button--primary" type="button"
+                  id="profile-import-run">Импортировать</button>
+        </div>
+      </div>
+    </dialog>`;
+}
+
 function skeleton() {
   return `
     <div class="grid-cards">
@@ -148,13 +267,25 @@ export function mount(root) {
 
   root.innerHTML = `
     <div class="toolbar">
+      <span class="inline-note" id="profiles-count"></span>
+      <span class="toolbar__spacer"></span>
+      <button class="button button--primary" id="profile-new" type="button">
+        <span>Сделать свой профиль</span>
+      </button>
+      <button class="button" id="profile-import-open" type="button">
+        <span>Импорт</span>
+      </button>
+      <button class="button" id="profiles-export" type="button">
+        <span>Экспорт всех</span>
+      </button>
+    </div>
+    <div class="toolbar">
       <div class="chips" id="profiles-filters" role="group" aria-label="Группа профилей">
         ${FILTERS.map((item) => `
           <button class="chip${item.id === "all" ? " is-active" : ""}" type="button"
                   data-filter="${item.id}" aria-pressed="${item.id === "all"}">${esc(item.title)}<span class="chip__count">0</span></button>`).join("")}
       </div>
       <span class="toolbar__spacer"></span>
-      <span class="inline-note" id="profiles-count"></span>
       <button class="button" id="profiles-refresh" type="button">
         ${icon("refresh")}<span>Обновить</span>
       </button>
@@ -172,10 +303,36 @@ export function mount(root) {
     <section id="profiles-list">
       <div class="toolbar"><span class="spinner"></span><span class="inline-note">загружаю профили…</span></div>
       ${skeleton()}
-    </section>`;
+    </section>
+    ${editorDialogHtml()}
+    ${exportDialogHtml()}
+    ${importDialogHtml()}`;
 
   const list = root.querySelector("#profiles-list");
   const count = root.querySelector("#profiles-count");
+  const editor = root.querySelector("#profile-editor");
+  const editorForm = root.querySelector("#profile-form");
+  const editorTitle = root.querySelector("#profile-editor-title");
+  const titleInput = root.querySelector("#profile-title");
+  const noteInput = root.querySelector("#profile-note");
+  const domainsInput = root.querySelector("#profile-domains");
+  const portsInput = root.querySelector("#profile-ports");
+  const tunInput = root.querySelector("#profile-tun");
+  const gameInput = root.querySelector("#profile-game-filter");
+  const templateSelect = root.querySelector("#profile-template");
+  const formError = root.querySelector("#profile-form-error");
+  const exportDialog = root.querySelector("#profile-export");
+  const exportText = root.querySelector("#profile-export-text");
+  const exportNote = root.querySelector("#profile-export-note");
+  const exportSaved = root.querySelector("#profile-export-saved");
+  const importDialog = root.querySelector("#profile-import");
+  const importText = root.querySelector("#profile-import-text");
+  const importError = root.querySelector("#profile-import-error");
+  const importErrors = root.querySelector("#profile-import-errors");
+  let templates = [];
+  let editingId = null;
+  let exportId = null; // чей текст в диалоге экспорта: null — все профили
+  let gameFilterMode = "all"; // tcp/udp/all: чекбокс режим не уточняет
 
   function jobFor(id) {
     const jobId = jobs.get(id);
@@ -281,6 +438,16 @@ export function mount(root) {
     const limitsHtml = factSectionHtml("limits", "Известные ограничения", asStrings(profile.limits), "info");
     const toggleLabel = status.enabled ? "Выключить" : "Включить";
     const toggleClass = status.enabled ? "button button--outline" : "button button--primary";
+    // Правка и экспорт — только у своих профилей: встроенные не изменяются.
+    const editable = String(profile.id || "").startsWith("custom-");
+    const editActions = editable
+      ? `<button class="button button--small" type="button"
+                 data-action="edit" data-id="${esc(profile.id)}">Изменить</button>
+         <button class="button button--small" type="button"
+                 data-action="export" data-id="${esc(profile.id)}">Экспорт</button>
+         <button class="button button--small button--danger" type="button"
+                 data-action="delete" data-id="${esc(profile.id)}">Удалить</button>`
+      : "";
 
     return `
       <article class="profile-card" data-card="${esc(profile.id)}">
@@ -311,6 +478,7 @@ export function mount(root) {
                   data-action="toggle" data-id="${esc(profile.id)}"
                   ${job && !job.done ? "disabled" : ""}>${esc(toggleLabel)}</button>
           ${jobHtml}
+          ${editActions}
         </div>
       </article>`;
   }
@@ -404,13 +572,315 @@ export function mount(root) {
     }
   }
 
+  // ---- свой профиль: форма, шаблоны, экспорт и импорт -------------------
+
+  // Путь в форме — три карточки; catalog-пути proxy/tun показываем как vpn:
+  // для пользователя это один и тот же «через VPN».
+  function setPath(value) {
+    const path = value === "direct" ? "direct"
+      : value === "zapret" ? "zapret" : "vpn";
+    for (const input of editorForm.querySelectorAll('input[name="path"]')) {
+      input.checked = input.value === path;
+    }
+  }
+
+  function pathValue() {
+    const checked = editorForm.querySelector('input[name="path"]:checked');
+    return checked ? checked.value : "zapret";
+  }
+
+  function profileDomains(profile) {
+    const own = asStrings(profile.domains);
+    if (own.length) return own;
+    return [...asStrings(profile.domains_direct), ...asStrings(profile.domains_proxy)];
+  }
+
+  // Полосы портов — одна строка: TCP и UDP получают одинаковый набор,
+  // как в шаблонах и игровом фильтре.
+  function portsText(ports) {
+    if (!ports || typeof ports !== "object") {
+      return Array.isArray(ports) ? ports.map(String).join(", ") : "";
+    }
+    const items = [];
+    for (const proto of ["tcp", "udp"]) {
+      for (const item of asStrings(ports[proto])) {
+        if (!items.includes(item)) items.push(item);
+      }
+    }
+    return items.join(", ");
+  }
+
+  function portsPayload(text) {
+    const items = String(text || "").split(/[\s,;]+/).filter(Boolean);
+    return items.length ? { tcp: items, udp: items } : {};
+  }
+
+  function showFormError(message, errors) {
+    const lines = [message, ...(Array.isArray(errors) ? errors : [])]
+      .map((line) => String(line || "").trim()).filter(Boolean);
+    formError.textContent = lines.join("\n");
+    formError.hidden = false;
+  }
+
+  function clearFormError() {
+    formError.textContent = "";
+    formError.hidden = true;
+  }
+
+  function showImportError(message, errors) {
+    const lines = Array.isArray(errors) ? errors : [];
+    importError.textContent = String(message || "");
+    importError.hidden = !message;
+    importErrors.innerHTML = lines.map((line) => `<li>${esc(line)}</li>`).join("");
+    importErrors.hidden = !lines.length;
+  }
+
+  function openEditor(profile) {
+    const item = profile && typeof profile === "object" ? profile : null;
+    editingId = item ? String(item.id || "") : null;
+    editorTitle.textContent = editingId ? "Изменить профиль" : "Новый профиль";
+    titleInput.value = item ? String(item.title || "") : "";
+    noteInput.value = item ? String(item.note || item.notes || "") : "";
+    const domains = item ? profileDomains(item) : [];
+    domainsInput.value = domains.join("\n");
+    portsInput.value = item ? portsText(item.ports) : "";
+    tunInput.checked = Boolean(item && item.tun);
+    gameFilterMode = (item && item.game_filter) || "all";
+    gameInput.checked = Boolean(item && item.game_filter);
+    setPath(item ? String(item.path || "") : "zapret");
+    templateSelect.value = "";
+    clearFormError();
+    if (!editor.open) editor.showModal();
+    titleInput.focus();
+  }
+
+  async function loadTemplates() {
+    try {
+      const result = await api.action("profile_templates");
+      if (!result || result.accepted === false) {
+        failure((result && result.error) || "шаблоны не получены");
+        return;
+      }
+      templates = Array.isArray(result.templates) ? result.templates : [];
+    } catch (err) {
+      templates = [];
+      failure(err, "Шаблоны не загружены");
+      return;
+    }
+    const current = templateSelect.value;
+    templateSelect.innerHTML = `<option value="">— без шаблона —</option>`
+      + templates.map((item) =>
+        `<option value="${esc(item.id)}">${esc(item.title)}</option>`).join("");
+    templateSelect.value = current;
+  }
+
+  // Шаблон заполняет поля, но не название: его пользователь уже мог задать.
+  function fillTemplate() {
+    const template = templates.find((item) => item.id === templateSelect.value);
+    if (!template) return;
+    domainsInput.value = asStrings(template.domains).join("\n");
+    portsInput.value = portsText(template.ports);
+    noteInput.value = String(template.description || "");
+    setPath(String(template.path || "zapret"));
+    tunInput.checked = Boolean(template.tun);
+    gameFilterMode = template.game_filter || "all";
+    gameInput.checked = Boolean(template.game_filter);
+    clearFormError();
+  }
+
+  async function submitEditor(event) {
+    if (event) event.preventDefault();
+    const data = {
+      title: titleInput.value.trim(),
+      note: noteInput.value.trim(),
+      path: pathValue(),
+      domains: domainsInput.value.split(/\r?\n/)
+        .map((line) => line.trim()).filter(Boolean),
+      ports: portsPayload(portsInput.value),
+      game_filter: gameInput.checked ? (gameFilterMode || "all") : null,
+      tun: Boolean(tunInput.checked),
+    };
+    if (!data.title) {
+      showFormError("Укажите название профиля");
+      titleInput.focus();
+      return;
+    }
+    const submit = editorForm.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      const result = editingId
+        ? await api.action("profile_update", { id: editingId, profile: data })
+        : await api.action("profile_create", { profile: data });
+      if (!result || result.accepted === false) {
+        showFormError((result && result.error) || "профиль не сохранён",
+                      result && result.errors);
+        return;
+      }
+      const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+      if (warnings.length) notify(warnings[0], "warn");
+      if (result.job) {
+        const saved = result.value || result.clean || {};
+        if (saved.id) jobs.set(String(saved.id), result.job);
+      }
+      const created = !editingId;
+      editingId = null;
+      if (editor.open) editor.close();
+      notify(created ? "Профиль создан" : "Профиль изменён", "ok");
+      await load();
+    } catch (err) {
+      failure(err, "Профиль не сохранён");
+    } finally {
+      if (submit) submit.disabled = false;
+    }
+  }
+
+  // Экспорт отдаёт готовый JSON: текст виден в readonly-поле, копируется руками
+  // или сохраняется файлом. Пустой список — тост, а не пустой диалог.
+  async function exportProfiles(id) {
+    try {
+      const result = await api.action("profile_export", id ? { id } : {});
+      if (!result || result.accepted === false) {
+        failure((result && result.error) || "экспорт не удался", "Экспорт");
+        return;
+      }
+      const count = Number(result.count) || 0;
+      if (!id && !count) {
+        notify("Своих профилей нет — экспортировать нечего", "info");
+        return;
+      }
+      exportText.value = String(result.text || "");
+      exportId = id || null;
+      exportSaved.hidden = true;
+      exportSaved.textContent = "";
+      exportNote.textContent = count
+        ? `Профилей в тексте: ${count}. Сохраните файл, скопируйте текст или закройте диалог.`
+        : "Своих профилей нет — экспортировать нечего.";
+      if (!exportDialog.open) exportDialog.showModal();
+    } catch (err) {
+      failure(err, "Экспорт");
+    }
+  }
+
+  // Сохранение тем же текстом, что в поле: файл кладёт бэкенд в «Загрузки».
+  async function saveExportFile() {
+    const button = root.querySelector("#profile-export-save");
+    if (button) button.disabled = true;
+    try {
+      const result = await api.action("profile_export_file",
+                                      exportId ? { id: exportId } : {});
+      if (!result || result.accepted === false) {
+        failure((result && result.error) || "файл не сохранён", "Экспорт");
+        return;
+      }
+      const path = String(result.path || "");
+      exportSaved.textContent = path ? `Сохранено: ${path}` : "Сохранено.";
+      exportSaved.hidden = false;
+      notify("Файл профилей сохранён", "ok");
+    } catch (err) {
+      failure(err, "Экспорт");
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function copyExport() {
+    const text = exportText.value;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      notify("Скопировано в буфер", "ok");
+    } catch (err) {
+      // Буфер недоступен — оставляем текст выделенным, его скопируют руками.
+      exportText.focus();
+      exportText.select();
+      notify("Выделите текст и скопируйте вручную", "warn");
+    }
+  }
+
+  function openImport() {
+    importText.value = "";
+    showImportError("", []);
+    if (!importDialog.open) importDialog.showModal();
+    importText.focus();
+  }
+
+  async function runImport() {
+    const text = importText.value.trim();
+    if (!text) {
+      showImportError("Вставьте JSON из «Экспорта»", []);
+      importText.focus();
+      return;
+    }
+    const button = root.querySelector("#profile-import-run");
+    if (button) button.disabled = true;
+    try {
+      const result = await api.action("profile_import", { text });
+      if (!result || result.accepted === false) {
+        showImportError((result && result.error) || "импорт не удался",
+                        result && result.errors);
+        return;
+      }
+      const imported = Number(result.imported) || 0;
+      const skipped = Number(result.skipped) || 0;
+      const errors = Array.isArray(result.errors) ? result.errors : [];
+      if (imported) await load();
+      // Пропуски и ошибки остаются в диалоге: их читают, а не промахиваются.
+      if (skipped || errors.length) {
+        showImportError(`Импортировано: ${imported}, пропущено: ${skipped}`, errors);
+        if (imported) notify(`Импортировано профилей: ${imported}`, "ok");
+        return;
+      }
+      if (importDialog.open) importDialog.close();
+      notify(imported
+        ? `Импортировано профилей: ${imported}`
+        : "Новых профилей нет", imported ? "ok" : "info");
+    } catch (err) {
+      failure(err, "Импорт");
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function deleteProfile(id) {
+    const profile = profiles.find((item) => item.id === id);
+    const confirmed = await confirmAction({
+      title: "Удалить профиль?",
+      text: `Профиль «${(profile && profile.title) || id}» исчезнет вместе со своими маршрутами.`,
+      confirmLabel: "Удалить",
+      cancelLabel: "Отмена",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      const result = await api.action("profile_delete", { id });
+      if (!result || result.accepted === false) {
+        failure((result && result.error) || "профиль не удалён", "Удаление");
+        return;
+      }
+      if (result.job) {
+        jobs.set(id, result.job);
+        render();
+        return;
+      }
+      notify("Профиль удалён", "ok");
+      await load();
+    } catch (err) {
+      failure(err, "Профиль не удалён");
+    }
+  }
+
   list.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-action]");
     if (!button) return;
     const id = button.dataset.id;
     if (!id) return;
-    if (button.dataset.action === "toggle") toggle(id);
-    else if (button.dataset.action === "tun") enableTun();
+    const action = button.dataset.action;
+    if (action === "toggle") toggle(id);
+    else if (action === "tun") enableTun();
+    else if (action === "edit") {
+      openEditor(profiles.find((item) => item.id === id) || null);
+    } else if (action === "export") exportProfiles(id);
+    else if (action === "delete") deleteProfile(id);
   }, { signal: controller.signal });
 
   root.querySelector("#profiles-filters").addEventListener("click", (event) => {
@@ -429,7 +899,49 @@ export function mount(root) {
     load();
   }, { signal: controller.signal });
 
+  root.querySelector("#profile-new").addEventListener("click", () => {
+    openEditor(null);
+  }, { signal: controller.signal });
+
+  root.querySelector("#profiles-export").addEventListener("click", () => {
+    exportProfiles(null);
+  }, { signal: controller.signal });
+
+  root.querySelector("#profile-export-save").addEventListener("click", () => {
+    saveExportFile();
+  }, { signal: controller.signal });
+
+  root.querySelector("#profile-export-copy").addEventListener("click", () => {
+    copyExport();
+  }, { signal: controller.signal });
+
+  root.querySelector("#profile-import-open").addEventListener("click", () => {
+    openImport();
+  }, { signal: controller.signal });
+
+  root.querySelector("#profile-import-run").addEventListener("click", () => {
+    runImport();
+  }, { signal: controller.signal });
+
+  editorForm.addEventListener("submit", submitEditor, { signal: controller.signal });
+  templateSelect.addEventListener("change", () => {
+    fillTemplate();
+  }, { signal: controller.signal });
+
+  // Общее закрытие диалогов: кнопка data-dialog и клик по затемнённому фону.
+  for (const dialog of [editor, exportDialog, importDialog]) {
+    dialog.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-dialog]");
+      if (button) {
+        if (dialog.open) dialog.close();
+        return;
+      }
+      if (event.target === dialog) dialog.close("cancel");
+    }, { signal: controller.signal });
+  }
+
   load();
+  loadTemplates();
 
   return {
     update(state) {
@@ -449,6 +961,9 @@ export function mount(root) {
     },
     destroy() {
       controller.abort();
+      for (const dialog of [editor, exportDialog, importDialog]) {
+        if (dialog && dialog.open) dialog.close();
+      }
     },
   };
 }

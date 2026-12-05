@@ -538,6 +538,32 @@ def user_links(cfg: dict | None = None) -> list[str]:
     return []
 
 
+def _cache_subscription(links) -> None:
+    """Сохранить узлы подписки для экрана VPN (без ссылок и URL).
+
+    Кэш вспомогательный: его сбой не должен ломать подключение, поэтому
+    ошибка пишется в журнал, а не пробрасывается наверх.
+    """
+    try:
+        from . import vpn_subscription
+
+        vpn_subscription.save_links(links)
+    except Exception as exc:  # noqa: BLE001 - кэш не участвует в VPN
+        activity.log(
+            f"кэш подписки не обновлён: {type(exc).__name__}", kind="warn")
+
+
+def _cache_subscription_error(error: str) -> None:
+    """Отметить в кэше неудачную загрузку подписки, сохранив прежние узлы."""
+    try:
+        from . import vpn_subscription
+
+        vpn_subscription.save_failed(error)
+    except Exception as exc:  # noqa: BLE001 - кэш не участвует в VPN
+        activity.log(
+            f"кэш подписки не обновлён: {type(exc).__name__}", kind="warn")
+
+
 def collect_links(cfg: dict | None = None) -> list[str]:
     """Все доступные ссылки: свои конфиги плюс подписка, без повторов.
 
@@ -550,12 +576,15 @@ def collect_links(cfg: dict | None = None) -> list[str]:
     failure = ""
     if url:
         try:
-            links += fetch_subscription(url)
+            fetched = fetch_subscription(url)
+            links += fetched
+            _cache_subscription(fetched)
         except Exception as exc:  # noqa: BLE001
             # Подписка — дополнительный источник: её сетевые и форматные
             # сбои не должны обнулять уже введённые свои ссылки. В журнал
             # идёт только тип ошибки: в ссылке персональный ключ.
             failure = type(exc).__name__
+            _cache_subscription_error(failure)
     result: list[str] = []
     seen: set[str] = set()
     for link in links:
@@ -2484,8 +2513,11 @@ def refresh_servers(cfg: dict | None = None,
     links = list(user_links(cfg))
     if url:
         try:
-            links += fetch_subscription(url)
+            fetched = fetch_subscription(url)
+            links += fetched
+            _cache_subscription(fetched)
         except Exception as exc:  # noqa: BLE001
+            _cache_subscription_error(type(exc).__name__)
             return {"ok": False, "count": 0,
                     "error": f"подписка не скачалась: {type(exc).__name__}"}
     unique: list[str] = []

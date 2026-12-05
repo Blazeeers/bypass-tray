@@ -15,6 +15,7 @@ droute, tun, created_at}``. ``id`` — ``custom-<8 hex>``, уникальный.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -30,6 +31,10 @@ MAX_PROFILES = 50
 MAX_DOMAINS = 200
 #: Предел длины названия.
 MAX_TITLE = 60
+#: Предел размера текста импорта: как у вставки VPN-ссылок.
+MAX_IMPORT_BYTES = 512 * 1024
+#: Сколько записей принимается за один импорт.
+MAX_IMPORT_ITEMS = 200
 
 #: Куда вести трафик профиля.
 PATHS = ("direct", "zapret", "vpn")
@@ -577,3 +582,103 @@ def list_all(cfg=None) -> list[dict]:
             "enabled": item["id"] in enabled,
         })
     return result
+
+
+def export_text(cfg, id=None) -> str:
+    """Профили пользователя как JSON-текст: с ``id`` — один, без — все.
+
+    В документ попадают только поля профиля из :data:`_FIELDS` и его ``id``;
+    ``created_at`` и прочие служебные ключи остаются в конфиге. Порядок —
+    порядок конфига, он стабилен между вызовами.
+    """
+    stored = load(cfg)[0]
+    wanted = str(id or "").strip()
+    if wanted:
+        stored = [item for item in stored if item["id"] == wanted]
+    records: list[dict] = []
+    for item in stored:
+        record = {"id": item["id"]}
+        for key in _FIELDS:
+            record[key] = item.get(key)
+        records.append(record)
+    return json.dumps(records, ensure_ascii=False, indent=2)
+
+
+def _normalise_import_text(text) -> str:
+    """BOM и все варианты переводов строк → обычный текст с ``\\n``."""
+    if not isinstance(text, str):
+        return ""
+    text = text.replace("\ufeff", "")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def import_text(cfg, text) -> dict:
+    """Импортировать профили из JSON: один объект или массив.
+
+    Возвращает ``{imported, skipped, errors, profiles, cfg}``. Каждая запись
+    проверяется тем же :func:`validate`; битый или занятый ``id`` заменяется
+    новым. Хранилище заполняется до :data:`MAX_PROFILES`, остаток считается
+    пропущенным одной строкой. ``cfg`` — новый конфиг, если есть что записать,
+    иначе исходный: файл не пишется.
+    """
+    raw_text = _normalise_import_text(text)
+    if not raw_text.strip():
+        raise ValueError("пустой текст импорта")
+    if len(raw_text.encode("utf-8")) > MAX_IMPORT_BYTES:
+        raise ValueError(
+            f"текст больше {MAX_IMPORT_BYTES // 1024} КБ — импорт отменён")
+    try:
+        data = json.loads(raw_text)
+    except ValueError as exc:
+        raise ValueError(f"не разобрать JSON: {exc}") from None
+    if isinstance(data, dict):
+        records = [data]
+    elif isinstance(data, list):
+        records = data
+    else:
+        raise ValueError("ожидался объект или массив профилей")
+    if len(records) > MAX_IMPORT_ITEMS:
+        raise ValueError(
+            f"слишком много записей: не больше {MAX_IMPORT_ITEMS} за раз")
+
+    existing, _warnings = load(cfg)
+    taken = {item["id"] for item in existing}
+    slot = max(0, MAX_PROFILES - len(existing))
+    errors: list[str] = []
+    profiles: list[dict] = []
+    imported = 0
+    skipped = 0
+    overflow = 0
+    for index, raw in enumerate(records, start=1):
+        if len(profiles) >= slot:
+            overflow += 1
+            continue
+        if not isinstance(raw, dict):
+            errors.append(f"запись {index}: ожидался объект — пропущена")
+            skipped += 1
+            continue
+        clean, problems = validate(raw)
+        if problems:
+            errors.append(f"запись {index}: " + "; ".join(problems))
+            skipped += 1
+            continue
+        profile_id = str(raw.get("id") or "").strip()
+        if not ID_RE.match(profile_id) or profile_id in taken:
+            profile_id = new_id(taken)
+        taken.add(profile_id)
+        record = {"id": profile_id}
+        record.update(clean)
+        record["created_at"] = time.time()
+        profiles.append(record)
+        imported += 1
+    if overflow:
+        errors.append(
+            f"достигнут предел {MAX_PROFILES} профилей — пропущено {overflow}")
+        skipped += overflow
+
+    merged = cfg
+    if profiles:
+        merged = dict(cfg) if isinstance(cfg, dict) else {}
+        merged["custom_profiles"] = existing + profiles
+    return {"imported": imported, "skipped": skipped, "errors": errors,
+            "profiles": profiles, "cfg": merged}

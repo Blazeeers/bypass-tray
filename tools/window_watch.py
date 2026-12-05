@@ -57,11 +57,18 @@ def main() -> int:
     deadline = time.monotonic() + args.seconds
 
     seen: set[tuple[int, str]] = set()
+    # Окна, уже висевшие на экране до прогона (открытое приложение, трей,
+    # браузер), — не заслуга тестов. Запоминаем их без заголовков и считаем
+    # только то, что появилось во время прогона.
+    baseline = {(hwnd, cls) for hwnd, cls, _title in _visible_windows()}
+    seen.update(baseline)
     polls = 0
+    new_windows = 0
     tk_visible = 0
     with log_path.open("w", encoding="utf-8") as log:
         log.write(f"start {time.strftime('%Y-%m-%d %H:%M:%S')} "
-                  f"pid={ctypes.windll.kernel32.GetCurrentProcessId()}\n")
+                  f"pid={ctypes.windll.kernel32.GetCurrentProcessId()} "
+                  f"baseline_windows={len(baseline)}\n")
         while time.monotonic() < deadline:
             if stop_path is not None and stop_path.exists():
                 break
@@ -71,6 +78,7 @@ def main() -> int:
                 if key in seen:
                     continue
                 seen.add(key)
+                new_windows += 1
                 log.write(f"{time.strftime('%H:%M:%S')} visible "
                           f"hwnd={hwnd:#x} class={cls!r} title={title!r}\n")
                 if cls.strip().lower() in TK_CLASSES:
@@ -78,7 +86,7 @@ def main() -> int:
                     log.write("SUSPICIOUS: видимое окно Tk\n")
                 log.flush()
             time.sleep(POLL_SECONDS)
-        log.write(f"done polls={polls} windows_seen={len(seen)} "
+        log.write(f"done polls={polls} windows_seen={new_windows} "
                   f"tk_visible={tk_visible}\n")
     return 1 if tk_visible else 0
 

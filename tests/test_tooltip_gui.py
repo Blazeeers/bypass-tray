@@ -35,6 +35,7 @@ def _tk_available() -> bool:
 @unittest.skipUnless(_tk_available(), "нужен рабочий Tk")
 class TooltipSingleWindowTests(unittest.TestCase):
     def setUp(self) -> None:
+        enable_test_mode()
         self.root = tk.Tk()
         self.root.withdraw()
         self.theme = theme.Theme(True)

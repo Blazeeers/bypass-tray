@@ -59,6 +59,16 @@
   opacity: 0.8;
 }
 
+/* Прямой путь — синий в любом состоянии; когда он реально работает
+   (ни VPN, ни обход), линия становится оранжевой. */
+.map-line--direct {
+  stroke: var(--map-direct);
+}
+
+.map-line--direct.is-active {
+  stroke: var(--map-direct-active);
+}
+
 /* Линия к адресату: тонкая, цвет узла-владельца; выключенный владелец —
    пунктир и приглушение. Правила идут после .map-line.is-muted, чтобы
    приглушённая линия адресата была тоньше и светлее шинной. */
@@ -73,9 +83,19 @@
   opacity: 0.55;
 }
 
-/* Поток по активной линии — только тем, кто не просил меньше движения. */
+/* От узла «Напрямую» к его адресатам — синяя линия, а не серая: этот путь
+   существует всегда, поэтому не приглушается вместе с временно выключенным. */
+.map-line--dest[data-owner="direct"] {
+  stroke: var(--map-direct);
+  stroke-dasharray: none;
+  opacity: 1;
+}
+
+/* Поток по линии. Прямой путь течёт всегда — класс ставит JS независимо от
+   активности, а цвет берётся из is-active/is-muted. Движение — по желанию
+   системы: prefers-reduced-motion выключает и анимацию, и бегущий пунктир. */
 @media (prefers-reduced-motion: no-preference) {
-  .map-line.is-active.map-line--flow {
+  .map-line.map-line--flow {
     stroke-dasharray: 6 8;
     animation: map-flow 1.6s linear infinite;
   }
@@ -226,18 +246,17 @@
   cursor: default;
 }
 
-/* Длинное имя адресата («Заблокированные сайты») не режем многоточием в одну
-   строку: разрешаем перенос до двух строк, дальше — тот же clamp. */
+/* Имя адресата — ровно одна строка: длинное имя режется многоточием.
+   Перенос по буквам запрещён: от него заголовок скакал в две строки и
+   разъезжалась высота карточки, а колонка адресатов держит шаг схемы. */
 .map-dest__title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  min-width: 0;
   overflow: hidden;
   font-size: var(--text-base-size);
   font-weight: 600;
   line-height: var(--text-base-line);
-  overflow-wrap: anywhere;
-  white-space: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .map-dest__detail {
@@ -249,6 +268,63 @@
   font-size: var(--text-caption-size);
   line-height: var(--text-caption-line);
   overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Включённый профиль — отдельный блок под ветвью своего пути: тише обычной
+   карточки, поэтому приглушённый фон и пунктирная граница. */
+.map-dest--profile {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 2px;
+  border-style: dashed;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+/* Бейдж ветки: короткая пилюля перед именем профиля. */
+.map-dest__badge {
+  flex: 0 0 auto;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: var(--radius-button);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* Имя профиля делит строку с бейджем и потому первым ужимается. */
+.map-dest--profile .map-dest__title {
+  flex: 1 1 auto;
+  font-weight: 500;
+}
+
+/* Пояснение профиля — под бейджем и именем, своей строкой. */
+.map-dest--profile .map-dest__detail {
+  flex: 1 1 100%;
+  -webkit-line-clamp: 1;
+}
+
+/* Хвост «и ещё N»: не карточка, а пометка — без фона и линии. */
+.map-dest--note {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.map-dest--note .map-dest__title {
+  overflow: visible;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
+  text-overflow: clip;
   white-space: normal;
 }
 
@@ -465,7 +541,29 @@
   }
 
   .map-branches {
-    grid-template-columns: minmax(132px, max-content) minmax(190px, 1fr) minmax(200px, 1fr);
+    grid-template-columns: minmax(132px, max-content) minmax(190px, 1fr) minmax(180px, 1fr);
+    /* Колонка адресатов с nowrap-заголовками не должна раздувать сетку. */
+    min-width: 0;
+  }
+
+  /* На узком экране обычное имя адресата — две строки: длинные имена
+     сервисов важнее ровной высоты карточек. */
+  .map-dest:not(.map-dest--profile):not(.map-dest--note) .map-dest__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  /* Имя включённого профиля делит строку с бейджем — остаётся одной. */
+  .map-dest--profile .map-dest__title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -571,6 +669,59 @@
 
 .map-status-row .map-status__panic {
   flex: 0 0 auto;
+}
+
+/* ---- итоги аварийного выключения: список шагов под полосой статуса --- */
+
+.panic-report {
+  display: grid;
+  gap: 4px;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.panic-report[hidden] {
+  display: none;
+}
+
+.panic-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--text-2);
+}
+
+.panic-line__mark {
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+
+.panic-line__name {
+  color: var(--text);
+}
+
+.panic-line__detail {
+  color: var(--text-muted);
+}
+
+.panic-line--ok .panic-line__mark {
+  color: var(--success);
+}
+
+.panic-line--error .panic-line__mark {
+  color: var(--error);
+}
+
+.panic-line--skipped .panic-line__mark {
+  color: var(--text-muted);
+}
+
+.panic-line--warning .panic-line__mark {
+  color: var(--warn);
 }
 
 /* ---- узкий экран: одна колонка, ветки списком, связей SVG нет -------- */

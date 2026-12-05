@@ -33,6 +33,18 @@ UPDATE_VERSION_FALLBACK = "9.9.9"
 #: Имя exe собранной программы: по нему узнаём настоящий архив релиза.
 EXE_NAME = "Обходы.exe"
 
+#: Фиксированное имя релизного архива: CI и локальная сборка дают одно и то
+#: же, а ``latest_release`` выбирает ассет по точному имени, а не «первый zip».
+ASSET_TEMPLATE = "obhody-{version}.zip"
+
+#: Что обязательно должно быть в архиве, иначе обновление не начнём.
+ARCHIVE_REQUIRED = (
+    EXE_NAME,
+    "web/index.html",
+    "bin/tun2socks.exe",
+    "bin/wintun.dll",
+)
+
 #: Каталог скачивания под ``%TEMP%`` (не %APPDATA%: настройки не трогаем).
 DOWNLOAD_DIR_NAME = "bypass-tray-update"
 
@@ -124,6 +136,7 @@ def _release_from(data: dict) -> dict:
         "version": str(data.get("version") or ""),
         "url": str(data.get("url") or ""),
         "size": int(data.get("size") or 0),
+        "digest": str(data.get("digest") or ""),
         "published_at": str(data.get("published_at") or ""),
     }
 
@@ -143,7 +156,12 @@ def _fetch_release(timeout: float = 6.0) -> dict:
 
 
 def _parse_release(data: dict) -> dict | None:
-    """Выбирает релиз и его zip-ассет; пререлизы и черновики пропускает."""
+    """Выбирает релиз и его архив; пререлизы и черновики пропускает.
+
+    Ассет ищется по точному имени ``obhody-<version>.zip``: у разных
+    прогонов сборки могли быть разные архивы, и «первый zip» ставил бы
+    неполный состав.
+    """
     if not isinstance(data, dict):
         return None
     if data.get("prerelease") or data.get("draft"):
@@ -151,12 +169,14 @@ def _parse_release(data: dict) -> dict | None:
     tag = str(data.get("tag_name") or "").strip()
     if not tag:
         return None
+    version = tag.lstrip("vV")
+    wanted = ASSET_TEMPLATE.format(version=version).casefold()
     asset = None
     for item in data.get("assets") or []:
         item = item if isinstance(item, dict) else {}
-        name = str(item.get("name") or "").lower()
+        name = str(item.get("name") or "").casefold()
         url = str(item.get("browser_download_url") or "")
-        if name.endswith(".zip") and url:
+        if name == wanted and url:
             asset = item
             break
     if asset is None:
@@ -168,9 +188,10 @@ def _parse_release(data: dict) -> dict | None:
         return None
     return {
         "tag": tag,
-        "version": tag.lstrip("vV"),
+        "version": version,
         "url": url,
         "size": int(asset.get("size") or 0),
+        "digest": str(asset.get("digest") or ""),
         "published_at": str(data.get("published_at") or ""),
     }
 
@@ -263,7 +284,7 @@ def _env_release(value: str) -> dict | None:
     except OSError:
         pass
     return {"tag": f"v{version}", "version": version, "url": value,
-            "size": size, "published_at": ""}
+            "size": size, "digest": "", "published_at": ""}
 
 
 # ---- проверка --------------------------------------------------------------
@@ -412,31 +433,90 @@ def _download(url: str, target: Path, on_progress=None) -> int:
     return total
 
 
-def _zip_has_exe(path: Path) -> bool:
+def _archive_missing(path: Path) -> list[str]:
+    """Чего не хватает в архиве для запуска и обновления.
+
+    Архив может содержать корневую папку (``Обходы/…``): база берётся от
+    каталога, в котором лежит ``Обходы.exe``. Пустой список — состав полный.
+    """
     try:
         with zipfile.ZipFile(path) as archive:
-            for name in archive.namelist():
-                leaf = PurePosixPath(str(name).replace("\\", "/")).name
-                if leaf.casefold() == EXE_NAME.casefold():
-                    return True
+            names = [str(name).replace("\\", "/")
+                     for name in archive.namelist()]
     except (OSError, zipfile.BadZipFile):
-        return False
-    return False
+        return list(ARCHIVE_REQUIRED)
+    lowered = {name.casefold() for name in names}
+    exe = next((name for name in names
+                if PurePosixPath(name).name.casefold() == EXE_NAME.casefold()),
+               None)
+    if exe is None:
+        return list(ARCHIVE_REQUIRED)
+    root = exe.rsplit("/", 1)[0] + "/" if "/" in exe else ""
+    missing = []
+    for relative in ARCHIVE_REQUIRED:
+        if relative.casefold() == EXE_NAME.casefold():
+            continue
+        if (root + relative).casefold() not in lowered:
+            missing.append(relative)
+    return missing
 
 
-def prepare(asset, on_progress=None) -> Path:
-    """Скачать релизный архив и проверить, что это сборка программы.
+def _zip_has_exe(path: Path) -> bool:
+    """Есть ли в архиве ``Обходы.exe`` (для обратной совместимости)."""
+    return EXE_NAME.casefold() not in (
+        item.casefold() for item in _archive_missing(path))
 
-    ``asset`` — словарь из ``latest_release`` или готовая https-ссылка.
-    Проверяются домен, предел размера, наличие ``Обходы.exe`` и размер
-    (расхождение с API больше 1 % — ошибка загрузки).
+
+def _sha256(path: Path) -> str:
+    """SHA256 файла в hex, потоком: архив бывает до 60 МБ."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _digest_hex(value: str) -> str:
+    """``sha256:<hex>`` → hex; пустая строка — хеша нет или он не sha256."""
+    text = str(value or "").strip().lower()
+    if not text.startswith("sha256:"):
+        return ""
+    hexed = text.split(":", 1)[1].strip()
+    return hexed if len(hexed) == 64 else ""
+
+
+def _warn(text: str) -> None:
+    """Предупреждение в журнал действий; сбой журнала не мешает обновлению."""
+    try:
+        from . import activity
+
+        activity.log(text, kind="warn")
+    except Exception:  # noqa: BLE001 - журнал не важнее обновления
+        pass
+
+
+def prepare(asset, on_progress=None) -> dict:
+    """Скачать релизный архив и проверить его перед привилегированной заменой.
+
+    ``asset`` — словарь из ``latest_release`` (с ``digest``) или готовая
+    https-ссылка. Проверяются домен, предел размера, SHA256 опубликованного
+    ассета и полный состав архива. Возвращает ``{path, verified, sha256,
+    digest}``. ``verified`` = False только когда GitHub не опубликовал digest:
+    такой архив ставим (обратная совместимость), но помечаем непроверенным.
     """
     if isinstance(asset, dict):
         url = str(asset.get("url") or "")
         expected = int(asset.get("size") or 0)
+        published = str(asset.get("digest") or "")
     else:
         url = str(asset or "")
         expected = 0
+        published = ""
     if not url:
         raise ValueError("не указана ссылка на архив обновления")
     updates._safe_url(url)
@@ -450,6 +530,30 @@ def prepare(asset, on_progress=None) -> Path:
     if expected > 0 and abs(downloaded - expected) > expected * 0.01:
         raise ValueError(
             f"размер архива не совпал: {downloaded} вместо {expected} байт")
-    if not _zip_has_exe(target):
-        raise ValueError("в архиве обновления нет Обходы.exe")
-    return target
+
+    actual = _sha256(target)
+    expected_hex = _digest_hex(published)
+    verified = False
+    if expected_hex:
+        if actual != expected_hex:
+            try:
+                target.unlink()
+            except OSError:
+                pass
+            raise ValueError("артефакт не совпал с опубликованным хешем")
+        verified = True
+    else:
+        _warn("обновление программы: GitHub не опубликовал digest, "
+              "хеш архива не проверен")
+
+    missing = _archive_missing(target)
+    if missing:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise ValueError(
+            "в архиве обновления нет: " + ", ".join(missing))
+    return {"path": target, "verified": verified, "sha256": actual,
+            "digest": published}
+

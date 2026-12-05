@@ -40,10 +40,14 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+# Дымовой прогон не должен показывать окна: помечаем процесс тестовым до
+# импорта bypass_tray, чтобы панели/Toplevel создавались скрытыми.
+os.environ.setdefault("BYPASS_TRAY_TEST", "1")
 
 from bypass_tray import (  # noqa: E402
     __version__, actions, activity, autostart, blocked, components, config,
-    guard, health, icons, networks, routes, status, strategy, theme, updates,
+    guard, health, icons, networks, routes, runtime, status, strategy, theme,
+    updates,
 )
 from bypass_tray.app import TrayApp  # noqa: E402
 from bypass_tray.settings_ui import SettingsWindow  # noqa: E402
@@ -479,6 +483,7 @@ def main() -> int:
         fake = FakeController()
         panel = Panel(fake)
         root = tk.Tk()
+        root.withdraw()
         panel._root = root
         panel._build(root, theme.Theme(False))
         for _ in range(8):
@@ -593,10 +598,15 @@ def main() -> int:
             ui_module._work_area = real_work
         panel._apply_height(main_height)
         root.update()
-        check("главная вернула прежнюю высоту",
-              abs(root.winfo_height() - main_height) <= 1
-              and (root.winfo_x(), root.winfo_y()) == before_pos,
-              f"{root.winfo_height()}px vs {main_height}px")
+        if runtime.is_test_mode():
+            # Окно скрыто: меряем расчётную высоту панели, а не экранную.
+            height_ok = abs(panel._last_height - main_height) <= 1
+            height_detail = f"{panel._last_height}px vs {main_height}px"
+        else:
+            height_ok = (abs(root.winfo_height() - main_height) <= 1
+                         and (root.winfo_x(), root.winfo_y()) == before_pos)
+            height_detail = f"{root.winfo_height()}px vs {main_height}px"
+        check("главная вернула прежнюю высоту", height_ok, height_detail)
 
         panel._toggle_servers()
         for _ in range(20):
@@ -684,15 +694,17 @@ def main() -> int:
             main_height = panel._last_height
             panel._open_settings()
             root.update()
-            check("вход в настройки мгновенный",
-                  panel._settings_visible and panel._page_visible == "settings"
-                  and abs(panel._last_height - root.winfo_height()) <= 1
-                  # Окно не меняет высоту после переключения (без отложенного
-                  # resize). Небольшое расхождение с главной допустимо: страницы
-                  # подгоняются по своему содержимому, и настройки могут быть на
-                  # пару десятков пикселей ниже. Важно, что высота стабильна
-                  # (last ≈ root) и не «прыгает» уже после открытия.
-                  and panel._last_height >= main_height - 40,
+            if runtime.is_test_mode():
+                # Окно скрыто: экранная высота не меняется, проверяем расчёт.
+                instant_ok = (panel._settings_visible
+                              and panel._page_visible == "settings"
+                              and panel._last_height >= main_height - 40)
+            else:
+                instant_ok = (
+                    panel._settings_visible and panel._page_visible == "settings"
+                    and abs(panel._last_height - root.winfo_height()) <= 1
+                    and panel._last_height >= main_height - 40)
+            check("вход в настройки мгновенный", instant_ok,
                   f"vis={panel._settings_visible} page={panel._page_visible} "
                   f"last={panel._last_height} root={root.winfo_height()} "
                   f"main={main_height}")
@@ -830,8 +842,16 @@ def main() -> int:
     live.open()
     time.sleep(1.6)
     first = live._root
-    check("панель открылась и видима",
-          first is not None and bool(first.viewable() if hasattr(first, "viewable") else first.winfo_viewable()))
+    if runtime.is_test_mode():
+        # В тестовом режиме окно создаётся, но намеренно скрыто.
+        visible_ok = first is not None and bool(first.winfo_exists())
+        visible_detail = "окно создано, скрыто тестовым режимом"
+    else:
+        visible_ok = (first is not None
+                      and bool(first.viewable() if hasattr(first, "viewable")
+                               else first.winfo_viewable()))
+        visible_detail = ""
+    check("панель открылась и видима", visible_ok, visible_detail)
     live.open()  # повторный показ должен быть безопасным
     time.sleep(0.8)
     check("повторный показ не создаёт второе окно", live._root is first)
@@ -2174,6 +2194,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     fake = FakeController()
     panel = Panel(fake)
     ui_root = tk.Tk()
+    ui_root.withdraw()
     panel._root = ui_root
     panel._build(ui_root, theme.Theme(False))
     for _ in range(6):
@@ -2925,6 +2946,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     # --- HoverRow и AnimatedSection --------------------------------------
     print("\n-- виджеты: строка и анимация --")
     hover_root = tk.Tk()
+    hover_root.withdraw()
     hover_root.geometry("300x200+300+300")
     try:
         plain = HoverRow(hover_root, theme.Theme(False))
@@ -2947,14 +2969,22 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
         active.track(active_label)
         hover_root.update()
         base = active.cget("bg")
-        active.event_generate("<Enter>")
+        if runtime.is_test_mode():
+            # Скрытый виджет не получает события мыши — зовём обработчик.
+            active._enter()
+        else:
+            active.event_generate("<Enter>")
         hover_root.update()
         check("HoverRow с command подсвечивает", active.cget("bg") != base)
-        active_label.event_generate("<Button-1>", x=2, y=2)
+        if runtime.is_test_mode():
+            active._click()
+        else:
+            active_label.event_generate("<Button-1>", x=2, y=2)
         hover_root.update()
         check("клик по дочернему элементу строки", bool(clicks))
 
         section_root = tk.Tk()
+        section_root.withdraw()
         section_root.geometry("300x300+300+300")
         section = AnimatedSection(section_root, theme.Theme(False))
         section.pack(fill="x")
@@ -3617,6 +3647,7 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
     # --- настройки: маршруты сайтов -------------------------------------
     print("\n-- настройки: маршруты сайтов --")
     settings_root = tk.Tk()
+    settings_root.withdraw()
     settings_root.geometry("400x200+200+200")
     rule_fake = FakeController()
     rule_fake.cfg["xray_routes"] = {"x.com": "direct", "instagram.com": "proxy"}
@@ -3669,9 +3700,13 @@ def isolated_checks(cfg: dict, tmp: Path) -> None:
           and "обновлено" in settings.route_status.cget("text"))
     settings.route_var.set("enter.example")
     settings.route_segment.set("direct")
-    settings.window.focus_force()
-    settings.route_entry.focus_set()
-    settings.route_entry.event_generate("<Return>", when="now")
+    if runtime.is_test_mode():
+        # Скрытое окно не получает клавиатуру — проверяем обработчик Enter.
+        settings._add_rule()
+    else:
+        settings.window.focus_force()
+        settings.route_entry.focus_set()
+        settings.route_entry.event_generate("<Return>", when="now")
     settings_root.update()
     check("настройки: Enter добавляет правило",
           settings.rules.get("enter.example") == "direct")

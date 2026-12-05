@@ -30,7 +30,8 @@ LIGHT_PALETTE = (
 REQUIRED_TOKENS = (
     "--bg", "--surface", "--surface-2", "--surface-3", "--border",
     "--border-strong", "--text", "--text-2", "--text-muted", "--accent",
-    "--success", "--warn", "--error", "--radius-panel", "--radius-control",
+    "--success", "--warn", "--error", "--map-direct", "--map-direct-active",
+    "--radius-panel", "--radius-control",
     "--radius-button", "--control-h", "--button-lg-h", "--nav-h",
     "--text-base-size", "--text-caption-size", "--text-subtitle-size",
     "--text-title-size", "--space-1", "--space-2", "--space-3", "--space-4",
@@ -173,6 +174,20 @@ class ProfilesViewTests(unittest.TestCase):
         self.assertIn('profile.anticheat && String(profile.vpn || "no") !== "no"',
                       self.text)
 
+    def test_custom_profile_form_assets(self) -> None:
+        # Форма своего профиля: три варианта пути (радио-карточки), общий
+        # стиль поля и действия экспорта/импорта, которые зовёт фронт.
+        start = self.text.index("const PATH_OPTIONS = [")
+        options = self.text[start:self.text.index("];", start)]
+        self.assertEqual(len(re.findall(r'\{ value: "', options)), 3)
+        for value in ("direct", "zapret", "vpn"):
+            with self.subTest(value=value):
+                self.assertIn(f'value: "{value}"', options)
+        self.assertIn(".path-card {", self.css)
+        self.assertIn(".dialog__textarea", self.css)
+        self.assertIn('"profile_import"', self.text)
+        self.assertIn('"profile_export"', self.text)
+
 
 class SettingsViewTests(unittest.TestCase):
     def test_six_accordions(self) -> None:
@@ -294,6 +309,11 @@ class SettingsRemovalTests(unittest.TestCase):
         self.assertIn('id="uninstall-include-data"', self.text)
         self.assertIn("button--danger", self.text)
         self.assertIn("Удалить программу", self.text)
+
+    def test_removal_dialog_shows_folder(self) -> None:
+        self.assertIn("snap.app_update || {}", self.text)
+        self.assertIn("Будет удалена папка", self.text)
+        self.assertIn("папка ${targetDir}", self.remove)
 
     def test_include_data_sent_to_backend(self) -> None:
         self.assertIn('const includeData = Boolean(', self.remove)

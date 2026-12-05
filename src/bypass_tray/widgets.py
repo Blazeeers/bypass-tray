@@ -587,6 +587,10 @@ class Tooltip:
         background, foreground, border = self._colors()
         try:
             window = tk.Toplevel(widget)
+            if runtime.is_test_mode():
+                # Подсказка создаётся скрытой: в прогоне она не должна
+                # всплывать поверх трея даже на кадр.
+                window.withdraw()
             window.wm_overrideredirect(True)
             window.attributes("-topmost", True)
             frame = tk.Frame(window, bg=border, padx=1, pady=1)
@@ -600,9 +604,6 @@ class Tooltip:
             x = widget.winfo_rootx() + widget.winfo_width() // 2 - 40
             y = widget.winfo_rooty() + widget.winfo_height() + 6
             window.geometry(f"+{max(0, x)}+{max(0, y)}")
-            if runtime.is_test_mode():
-                # Подсказка не должна всплывать поверх трея во время прогона.
-                window.withdraw()
             self._window = window
             Tooltip._visible = self
         except tk.TclError:
@@ -915,6 +916,9 @@ class Dropdown(tk.Canvas):
             popup = tk.Toplevel(self)
         except tk.TclError:
             return
+        if runtime.is_test_mode():
+            # Список создаётся скрытым: наружу он не выходит ни на кадр.
+            popup.withdraw()
         popup.overrideredirect(True)
         popup.configure(bg=theme.btn_border)
         columns = 1 if len(self._items) <= 14 else 2
@@ -947,16 +951,14 @@ class Dropdown(tk.Canvas):
             y = max(0, self.winfo_rooty() - popup_h - 2)
         x = min(x, max(0, self.winfo_screenwidth() - popup_w - 4))
         popup.geometry(f"+{int(x)}+{int(y)}")
-        if runtime.is_test_mode():
-            # Выпадающий список в тестах создаётся, но на экран не выходит.
-            popup.withdraw()
         popup.bind("<Escape>", lambda _event: self._close())
         popup.bind("<FocusOut>", lambda _event: self._close())
         self._popup = popup
-        try:
-            popup.focus_force()
-        except tk.TclError:
-            pass
+        if not runtime.is_test_mode():
+            try:
+                popup.focus_force()
+            except tk.TclError:
+                pass
 
     def _choose(self, value: str) -> None:
         self.set(value, notify=True)

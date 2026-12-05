@@ -38,6 +38,10 @@ echo [5/5] Собираю .exe...
 call ".venv\Scripts\pyinstaller.exe" --clean --noconfirm packaging\bypass-tray.spec
 if errorlevel 1 ( echo [!] Сборка не удалась & pause & exit /b 1 )
 
+echo [6] Упаковываю релизный архив obhody-<версия>.zip...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\make_release.ps1"
+if errorlevel 1 ( echo [!] Архив не собран & pause & exit /b 1 )
+
 echo.
 echo Готово: dist\Обходы\Обходы.exe
 echo Переноси папку dist\Обходы целиком: рядом с exe лежат bin и data.

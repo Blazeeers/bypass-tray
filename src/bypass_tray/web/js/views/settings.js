@@ -368,6 +368,7 @@ export function mount(root) {
 
   // Удаление: необратимо, поэтому подтверждение с опасным стилем кнопки.
   function sectionRemoval() {
+    const targetDir = String((snap.app_update || {}).dir || "").trim();
     if (uninstallStarted) {
       return `
       <div class="field" data-program="removal">
@@ -392,6 +393,8 @@ export function mount(root) {
         </div>
         <div class="field__hint">После подтверждения программа закроется, а файлы
         удалит отдельное окно с правами администратора.</div>
+        ${targetDir ? `<div class="field__hint">Будет удалена папка:
+        <code>${esc(targetDir)}</code></div>` : ""}
       </div>`;
   }
 
@@ -651,9 +654,12 @@ export function mount(root) {
   async function removeProgram() {
     if (uninstallLocked || uninstallStarted) return;
     const includeData = Boolean((root.querySelector("#uninstall-include-data") || {}).checked);
+    const targetDir = String((snap.app_update || {}).dir || "").trim();
     const confirmed = await confirmAction({
       title: "Удалить программу?",
-      text: "Приложение закроется, папка программы и автозапуск будут удалены.",
+      text: targetDir
+        ? `Приложение закроется, папка ${targetDir} и автозапуск будут удалены.`
+        : "Приложение закроется, папка программы и автозапуск будут удалены.",
       confirmLabel: "Удалить",
       cancelLabel: "Отмена",
       danger: true,

@@ -246,19 +246,32 @@ class AppUpdateReleaseTests(unittest.TestCase):
                 {"name": "Обходы.exe",
                  "browser_download_url": "https://github.com/x/y/Обходы.exe"},
                 {"name": "bypass-tray-2.0.10.zip",
+                 "browser_download_url": "https://github.com/x/y/old.zip",
+                 "size": 111},
+                {"name": "obhody-2.0.10.zip",
                  "browser_download_url": "https://github.com/x/y/build.zip",
-                 "size": 12345},
+                 "size": 12345,
+                 "digest": "sha256:" + "a" * 64},
             ],
         }
         data.update(overrides)
         return data
 
-    def test_zip_asset_is_selected(self) -> None:
+    def test_asset_is_selected_by_exact_name(self) -> None:
         release = app_update._parse_release(self.release_payload())
         self.assertIsNotNone(release)
         self.assertEqual(release["version"], "2.0.10")
-        self.assertTrue(release["url"].endswith(".zip"))
+        self.assertTrue(release["url"].endswith("/build.zip"))
         self.assertEqual(release["size"], 12345)
+        self.assertEqual(release["digest"], "sha256:" + "a" * 64)
+
+    def test_other_zip_is_not_selected(self) -> None:
+        payload = self.release_payload(assets=[
+            {"name": "bypass-tray-2.0.10.zip",
+             "browser_download_url": "https://github.com/x/y/old.zip",
+             "size": 111},
+        ])
+        self.assertIsNone(app_update._parse_release(payload))
 
     def test_prerelease_is_ignored(self) -> None:
         self.assertIsNone(app_update._parse_release(
@@ -275,7 +288,7 @@ class AppUpdateReleaseTests(unittest.TestCase):
 
     def test_foreign_host_is_ignored(self) -> None:
         payload = self.release_payload(assets=[
-            {"name": "build.zip",
+            {"name": "obhody-2.0.10.zip",
              "browser_download_url": "https://evil.example/build.zip"},
         ])
         self.assertIsNone(app_update._parse_release(payload))
@@ -321,6 +334,122 @@ class AppUpdateReleaseTests(unittest.TestCase):
             block = app_update.cached()
         self.assertEqual(block["latest"], "2.0.10")
         self.assertTrue(block["update_available"])
+
+
+class ArchiveCompositionTests(unittest.TestCase):
+    """Полный состав архива обязателен: иначе обновление не начнём."""
+
+    def make(self, files: dict[str, bytes]) -> Path:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        return make_zip(Path(self.tmp.name) / "obhody.zip", files)
+
+    def test_complete_archive(self) -> None:
+        archive = self.make({
+            "Обходы/Обходы.exe": b"exe",
+            "Обходы/web/index.html": b"<html>",
+            "Обходы/bin/tun2socks.exe": b"tun",
+            "Обходы/bin/wintun.dll": b"dll",
+        })
+        self.assertEqual(app_update._archive_missing(archive), [])
+
+    def test_flat_archive_complete(self) -> None:
+        archive = self.make({
+            "Обходы.exe": b"exe",
+            "web/index.html": b"<html>",
+            "bin/tun2socks.exe": b"tun",
+            "bin/wintun.dll": b"dll",
+        })
+        self.assertEqual(app_update._archive_missing(archive), [])
+
+    def test_missing_bin_files(self) -> None:
+        archive = self.make({
+            "Обходы/Обходы.exe": b"exe",
+            "Обходы/web/index.html": b"<html>",
+        })
+        self.assertEqual(app_update._archive_missing(archive),
+                         ["bin/tun2socks.exe", "bin/wintun.dll"])
+
+    def test_missing_exe(self) -> None:
+        archive = self.make({"Обходы/web/index.html": b"<html>"})
+        self.assertEqual(app_update._archive_missing(archive),
+                         list(app_update.ARCHIVE_REQUIRED))
+
+
+class PrepareDigestTests(unittest.TestCase):
+    """prepare: хеш опубликованного ассета и отказ при несовпадении."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        patcher = mock.patch.object(app_update, "download_dir",
+                                    return_value=self.base / "download")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        (self.base / "download").mkdir()
+        self.payload = {
+            "Обходы/Обходы.exe": b"exe",
+            "Обходы/web/index.html": b"<html>",
+            "Обходы/bin/tun2socks.exe": b"tun",
+            "Обходы/bin/wintun.dll": b"dll",
+        }
+        self.archive = make_zip(self.base / "src.zip", self.payload)
+        self.data = self.archive.read_bytes()
+
+    def prepare(self, digest: str, warnings: list[str] | None = None) -> dict:
+        asset = {"url": "https://github.com/x/y/obhody-2.0.10.zip",
+                 "size": len(self.data), "digest": digest}
+
+        def fake_download(url, target, on_progress=None):
+            target.write_bytes(self.data)
+            return len(self.data)
+
+        with mock.patch.object(app_update, "_download",
+                               side_effect=fake_download), \
+                mock.patch.object(app_update, "_warn",
+                                  side_effect=(warnings.append
+                                               if warnings is not None
+                                               else lambda text: None)):
+            return app_update.prepare(asset)
+
+    def test_matching_digest_is_verified(self) -> None:
+        import hashlib
+
+        digest = "sha256:" + hashlib.sha256(self.data).hexdigest()
+        result = self.prepare(digest)
+        self.assertTrue(result["verified"])
+        self.assertTrue(Path(result["path"]).is_file())
+
+    def test_mismatched_digest_removes_file(self) -> None:
+        with self.assertRaises(ValueError) as caught:
+            self.prepare("sha256:" + "0" * 64)
+        self.assertIn("не совпал с опубликованным хешем", str(caught.exception))
+        self.assertFalse((self.base / "download" / "obhody.zip").exists())
+
+    def test_missing_digest_warns_and_continues(self) -> None:
+        warnings: list[str] = []
+        result = self.prepare("", warnings)
+        self.assertFalse(result["verified"])
+        self.assertTrue(Path(result["path"]).is_file())
+        self.assertTrue(any("digest" in text for text in warnings))
+
+    def test_unsupported_digest_is_treated_as_missing(self) -> None:
+        warnings: list[str] = []
+        result = self.prepare("md5:" + "a" * 32, warnings)
+        self.assertFalse(result["verified"])
+        self.assertTrue(warnings)
+
+    def test_incomplete_archive_is_rejected(self) -> None:
+        import hashlib
+
+        incomplete = make_zip(self.base / "bad.zip",
+                              {"Обходы/Обходы.exe": b"exe"})
+        self.data = incomplete.read_bytes()
+        digest = "sha256:" + hashlib.sha256(self.data).hexdigest()
+        with self.assertRaises(ValueError) as caught:
+            self.prepare(digest)
+        self.assertIn("bin/tun2socks.exe", str(caught.exception))
 
 
 class AppUpdateEnvTests(unittest.TestCase):

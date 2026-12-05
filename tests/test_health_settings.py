@@ -131,6 +131,7 @@ class SaveOrderTests(_TempData):
     """Порядок и тумблеры из формы попадают в config.json."""
 
     def setUp(self) -> None:
+        enable_test_mode()
         if not _tk_available():
             self.skipTest("Tk недоступен в этой среде")
         super().setUp()
@@ -197,6 +198,7 @@ class PanelVisibilityTests(_TempData):
     """Панель: скрытая строка отсутствует и не считается в плитке."""
 
     def setUp(self) -> None:
+        enable_test_mode()
         super().setUp()
         import tkinter as tk
 

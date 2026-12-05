@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -28,6 +29,10 @@ class FakeApp:
         self.updates_report: dict = {}
         self.calls: list = []
         self.saved: list = []
+        self.pick_result: dict = {}
+        self._servers_loading = False
+        # Как в TrayApp: конфиг публикуется под общим замком.
+        self._cfg_lock = threading.RLock()
 
     def save_config(self, cfg: dict) -> bool:
         self.saved.append(dict(cfg))
@@ -75,6 +80,12 @@ class FakeApp:
 
     def pick_best_server(self):
         return self._record("pick_best_server")
+
+
+class DiskApp(FakeApp):
+    """Приложение без ``save_config``: запись идёт через ``config.save_config``."""
+
+    save_config = None
 
 
 def facade(app: FakeApp | None = None) -> tuple[api.Api, FakeApp]:
@@ -607,6 +618,254 @@ class WizardVpnSaveTests(unittest.TestCase):
         self.assertEqual(app.cfg, before)
         self.assertFalse(app.saved)
 
+    def test_saved_vpn_opens_next(self) -> None:
+        # После сохранения «Далее» активна: готовность шага считается по
+        # новому конфигу, а не по прежнему снимку статуса.
+        instance, app = facade()
+        app.state = {"wizard": {"step": "vpn"}}
+        link = VpnActionTests.vless("de.example.com", "DE")
+        result = instance.action("wizard_vpn_save", {"text": link})
+        self.assertTrue(result["accepted"], result)
+        with mock.patch.object(api.components_auto, "status",
+                               return_value=[]), \
+                mock.patch.object(api.components, "installed",
+                                  return_value={}):
+            status = instance.wizard_status()
+        self.assertTrue(status["can_next"], status)
+        self.assertEqual(status["step"], "vpn")
+
+
+class WizardComponentsContractTests(unittest.TestCase):
+    """``wizard_status.components``: одна структура для таблицы и «Далее»."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-wizcmp-")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(config.set_config_dir, None)
+        config.set_config_dir(Path(self._tmp.name))
+
+    @staticmethod
+    def row(name: str, installed: bool, version: str = "",
+            latest: str | None = None,
+            update: bool | None = None) -> dict:
+        return {"id": name, "title": api.components_auto.TITLES[name],
+                "installed": installed, "version": version,
+                "latest": latest, "update_available": update}
+
+    def status(self, rows: list[dict], installed: dict) -> dict:
+        instance, app = facade()
+        app.state = {"wizard": {"step": "components"}}
+        with mock.patch.object(api.components_auto, "status",
+                               return_value=rows), \
+                mock.patch.object(api.components, "installed",
+                                  return_value=installed):
+            return instance.wizard_status()
+
+    def test_all_installed_is_ready_and_shown(self) -> None:
+        rows = [self.row("zapret", True, "2.0.0", "2.0.9", True),
+                self.row("tgws", True, "1.0.0", "1.0.0", False),
+                self.row("xray", True, "25.1.0", "25.1.0", False)]
+        data = self.status(rows, {"zapret": True, "tgws": True,
+                                  "zapret_core": "v2"})
+        comps = data["components"]
+        self.assertTrue(comps["zapret"]["installed"])
+        self.assertEqual(comps["zapret"]["core"], "v2")
+        self.assertEqual(comps["zapret"]["version"], "2.0.0")
+        self.assertEqual(comps["zapret"]["latest"], "2.0.9")
+        self.assertTrue(comps["zapret"]["update_available"])
+        self.assertEqual(comps["tgws"],
+                         {"installed": True, "version": "1.0.0",
+                          "latest": "1.0.0", "update_available": False})
+        self.assertTrue(comps["xray"]["installed"])
+        self.assertTrue(data["can_next"], data)
+        # Алиас прежнего плоского вида оставлен, но помечен deprecated.
+        self.assertEqual(data["components_legacy"],
+                         {"zapret": True, "core": "v2", "tgws": True})
+
+    def test_missing_one_is_not_ready_and_names_it(self) -> None:
+        rows = [self.row("zapret", True, "2.0.0", "2.0.0", False),
+                self.row("tgws", True, "1.0.0", "1.0.0", False),
+                self.row("xray", False)]
+        data = self.status(rows, {"zapret": True, "tgws": True,
+                                  "zapret_core": "v2"})
+        self.assertTrue(data["components"]["zapret"]["installed"])
+        self.assertTrue(data["components"]["tgws"]["installed"])
+        self.assertFalse(data["components"]["xray"]["installed"])
+        self.assertFalse(data["can_next"], data)
+        self.assertIn("ядро Xray", data["reason"])
+
+    def test_old_core_is_not_ready(self) -> None:
+        rows = [self.row("zapret", True, "1.10.4", "2.0.0", True),
+                self.row("tgws", True, "1.0.0", "1.0.0", False),
+                self.row("xray", True, "25.1.0", "25.1.0", False)]
+        data = self.status(rows, {"zapret": True, "tgws": True,
+                                  "zapret_core": "v1"})
+        self.assertEqual(data["components"]["zapret"]["core"], "v1")
+        self.assertFalse(data["can_next"], data)
+        self.assertIn("2.0", data["reason"])
+
+
+class WizardVerifyTests(unittest.TestCase):
+    """``wizard_test``: результат виден, шаг сам не двигается."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-wizver-")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(config.set_config_dir, None)
+        config.set_config_dir(Path(self._tmp.name))
+
+    @staticmethod
+    def item(name: str, state: str, ms: int = 1000) -> dict:
+        return {"id": name, "state": state, "detail": f"{name}: {state}",
+                "ms": ms}
+
+    def run_verify(self, items: list[dict], streams: dict):
+        instance, app = facade()
+        app.state = {"wizard": {"step": "verify"}}
+        report = {"items": items, "verdict": "ok"}
+        with mock.patch.object(api.health, "collect",
+                               return_value=report), \
+                mock.patch.object(api.health, "probe_streams",
+                                  return_value=streams):
+            result = instance.action("wizard_test")
+            self.assertTrue(result["accepted"], result)
+            job = wait_job(instance, result["job"])
+        return job, app, instance
+
+    def test_all_ok_shows_three_services(self) -> None:
+        job, app, instance = self.run_verify(
+            [self.item("youtube", "ok"), self.item("discord", "ok"),
+             self.item("telegram", "ok")],
+            {"youtube": True, "discord": True})
+        self.assertTrue(job["ok"], job)
+        services = job["result"]["services"]
+        self.assertEqual([row["state"] for row in services],
+                         ["ok", "ok", "ok"])
+        self.assertEqual([row["title"] for row in services],
+                         ["YouTube", "Discord", "Telegram"])
+        self.assertTrue(all(row["ms"] > 0 for row in services))
+        raw = str((app.state.get("wizard") or {}).get("step") or "")
+        self.assertEqual(raw, "verify")
+        self.assertEqual(
+            wizard.Wizard.load(app.state).data["results"]["verify"]
+            ["services"][0]["state"], "ok")
+        self.assertTrue(instance.wizard_status()["can_next"])
+
+    def test_partial_failure_shows_hint(self) -> None:
+        job, app, _instance = self.run_verify(
+            [self.item("youtube", "ok"), self.item("discord", "bad"),
+             self.item("telegram", "ok")],
+            {"youtube": True, "discord": False})
+        services = job["result"]["services"]
+        discord = next(row for row in services if row["id"] == "discord")
+        self.assertEqual(discord["state"], "fail")
+        self.assertIn("Discord", discord["hint"])
+        self.assertEqual(str((app.state.get("wizard") or {}).get("step")),
+                         "verify")
+
+    def test_full_failure_does_not_advance(self) -> None:
+        job, app, instance = self.run_verify(
+            [self.item("youtube", "bad"), self.item("discord", "bad"),
+             self.item("telegram", "bad")],
+            {"youtube": False, "discord": False})
+        self.assertEqual([row["state"] for row in job["result"]["services"]],
+                         ["fail", "fail", "fail"])
+        self.assertEqual(
+            wizard.Wizard.load(app.state).current_step(), "verify")
+        # Шаг закрывается только явным «Далее».
+        result = instance.action("wizard_next")
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(
+            wizard.Wizard.load(app.state).current_step(), "autostart")
+
+
+class WizardTransferImportTests(unittest.TestCase):
+    """``wizard_transfer``: ``import`` копирует найденное и делает бэкап."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-wizimp-")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(config.set_config_dir, None)
+        self.root = Path(self._tmp.name)
+        config.set_config_dir(self.root / "config")
+        self.local = self.root / "local"
+        (self.local / config.APP_NAME).mkdir(parents=True)
+        patcher = mock.patch.dict("os.environ",
+                                  {"LOCALAPPDATA": str(self.local)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write_legacy(self, payload) -> Path:
+        target = self.local / config.APP_NAME / "config.json"
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        target.write_text(text, encoding="utf-8")
+        return target
+
+    def test_import_copies_servers_routes_and_backup(self) -> None:
+        link1 = VpnActionTests.vless("de.example.com", "DE")
+        link2 = VpnActionTests.vless("fi.example.com", "FI")
+        legacy = {
+            "xray_links": [link1, link2],
+            "xray_subscription": "https://sub.example.com/api/abc",
+            "profiles": ["discord"],
+            "profile_routes": {"discord": {"route": "proxy"}},
+            "xray_routes": {"youtube.com": "proxy", "example.org": "direct"},
+            "zapret_dir": r"C:\zapret",
+        }
+        self.write_legacy(legacy)
+        current = dict(config.DEFAULTS)
+        current["theme_mode"] = "dark"
+        config.save_config(current)
+        instance, app = facade(FakeApp(current))
+
+        result = instance.action("wizard_transfer", {"mode": "import"})
+        self.assertTrue(result["accepted"], result)
+        self.assertTrue(result["applied"])
+        self.assertEqual(result["imported"],
+                         {"servers": 2, "subscription": True, "profiles": 1,
+                          "zapret_dir": r"C:\zapret", "routes": 2})
+        self.assertEqual(app.cfg["xray_links"], [link1, link2])
+        self.assertEqual(app.cfg["xray_subscription"],
+                         "https://sub.example.com/api/abc")
+        self.assertEqual(app.cfg["profiles"], ["discord"])
+        self.assertEqual(app.cfg["profile_routes"],
+                         {"discord": {"route": "proxy"}})
+        self.assertEqual(app.cfg["xray_routes"],
+                         {"youtube.com": "proxy", "example.org": "direct"})
+        backup = Path(result["backup"]).resolve()
+        self.assertTrue(backup.is_file(), result)
+        self.assertTrue(backup.name.startswith("config.json.bak-"))
+
+    def test_broken_source_refused_without_changes(self) -> None:
+        self.write_legacy("{это не json")
+        instance, app = facade()
+        before = dict(app.cfg)
+        result = instance.action("wizard_transfer", {"mode": "import"})
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("JSON", result["error"])
+        self.assertEqual(app.cfg, before)
+        self.assertFalse(app.saved)
+
+    def test_status_shows_summary_before_apply(self) -> None:
+        self.write_legacy({"xray_links": ["vless://one"],
+                           "xray_subscription": "https://sub.example.com/x",
+                           "profiles": ["discord", "obs"],
+                           "xray_routes": {"youtube.com": "proxy"}})
+        instance, _app = facade()
+        result = instance.action("wizard_transfer_status")
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(result["legacy"],
+                         {"servers": 1, "subscription": True,
+                          "profiles": 2, "zapret_dir": None, "routes": 1})
+
+    def test_import_without_legacy_refused(self) -> None:
+        instance, app = facade()
+        before = dict(app.cfg)
+        result = instance.action("wizard_transfer", {"mode": "import"})
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("не найдены", result["error"])
+        self.assertEqual(app.cfg, before)
+
 
 class WizardInstallAllTests(unittest.TestCase):
     """``wizard_install_all``: доустановка и обновление одной задачей."""
@@ -881,6 +1140,87 @@ class SimpleActionTests(unittest.TestCase):
         self.assertEqual(app.cfg["theme_mode"], "light")
 
 
+class ConfigStoreTests(unittest.TestCase):
+    """``_store_cfg``: запись на диск до публикации, всё под ``_cfg_lock``."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-cfgstore-")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(config.set_config_dir, None)
+        config.set_config_dir(Path(self._tmp.name))
+
+    def test_parallel_stores_keep_every_key(self) -> None:
+        # FakeApp пишет в ``saved``, а не на диск; здесь нужна настоящая
+        # запись, поэтому у подставного приложения нет save_config.
+        app = DiskApp()
+        instance = api.Api(app)
+        failures: list = []
+
+        def worker(tag: str) -> None:
+            try:
+                for index in range(50):
+                    self.assertTrue(instance._store_cfg({f"{tag}_{index}": index}))
+            except Exception as exc:  # noqa: BLE001 - покажем в основном потоке
+                failures.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(tag,))
+                   for tag in ("a", "b")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(failures, [])
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        expected = {f"{tag}_{index}": index
+                    for tag in ("a", "b") for index in range(50)}
+        for key, value in expected.items():
+            self.assertEqual(app.cfg.get(key), value, key)
+        stored = json.loads(config.CONFIG_FILE.read_text(encoding="utf-8"))
+        # На диске ровно то, что в памяти: ни один ключ не потерян.
+        self.assertEqual(stored, app.cfg)
+
+    def test_write_failure_keeps_cfg_and_status(self) -> None:
+        instance, app = facade()
+        before = dict(app.cfg)
+
+        def boom(cfg: dict) -> bool:
+            raise OSError("диск отвалился")
+
+        app.save_config = boom
+        with mock.patch.object(api.status, "invalidate") as invalidate, \
+                mock.patch.object(api.activity, "log") as log:
+            stored = instance._store_cfg({"theme_mode": "light"})
+        self.assertFalse(stored)
+        self.assertEqual(app.cfg, before)
+        invalidate.assert_not_called()
+        messages = [str(call.args[0]) for call in log.call_args_list if call.args]
+        self.assertTrue(any("не удалось сохранить настройки" in text
+                            for text in messages), messages)
+
+    def test_reset_write_failure_keeps_cfg(self) -> None:
+        instance, app = facade()
+        app.cfg["xray_subscription"] = "https://sub.example.com/api/abc"
+        before = dict(app.cfg)
+        with mock.patch.object(api.config, "save_config",
+                               side_effect=OSError("диск отвалился")):
+            result = instance.action("wizard_transfer", {"mode": "reset"})
+        self.assertFalse(result["accepted"], result)
+        self.assertTrue(result["error"])
+        self.assertEqual(app.cfg, before)
+
+    def test_import_write_failure_keeps_cfg(self) -> None:
+        instance, app = facade()
+        before = dict(app.cfg)
+        with mock.patch.object(
+                api.transfer, "import_settings",
+                side_effect=OSError("диск отвалился")):
+            result = instance.action("import_settings",
+                                     {"path": "C:/tmp/import.json"})
+        self.assertFalse(result["accepted"], result)
+        self.assertTrue(result["error"])
+        self.assertEqual(app.cfg, before)
+
+
 class ComponentsActionTests(unittest.TestCase):
     """Компоненты: снимок без сети и обновление фоновой задачей."""
 
@@ -1030,6 +1370,62 @@ class DisableAllTests(unittest.TestCase):
             instance.action("disable_all")
         self.assertFalse(app.saved)
 
+    def test_disable_all_saves_manual_off_and_tun(self) -> None:
+        cfg = dict(config.DEFAULTS)
+        cfg["tun_enabled"] = True
+        instance, app = facade(FakeApp(cfg))
+
+        def stop_everything(cfg_in: dict) -> dict:
+            cfg_in["tun_enabled"] = False
+            cfg_in["tgws_manual_off"] = True
+            return {"ok": True, "results": [], "internet_direct": True}
+
+        with mock.patch.object(api.panic, "disable_all",
+                               side_effect=stop_everything), \
+                mock.patch.object(api.activity, "log"):
+            instance.action("disable_all")
+        self.assertTrue(app.saved)
+        self.assertFalse(app.saved[-1]["tun_enabled"])
+        self.assertTrue(app.saved[-1]["tgws_manual_off"])
+
+    def test_isolated_profile_refused_before_panic(self) -> None:
+        instance, app = facade()
+        with mock.patch.object(api.config, "is_isolated",
+                               return_value=True), \
+                mock.patch.object(api.panic, "disable_all") as disable, \
+                mock.patch.object(api.activity, "log") as log:
+            result = instance.action("disable_all")
+        self.assertFalse(result["accepted"], result)
+        self.assertEqual(result["error"], api.panic.ISOLATED_ERROR)
+        self.assertEqual(result["results"], [])
+        self.assertIsNone(result["internet_direct"])
+        disable.assert_not_called()
+        log.assert_not_called()
+        self.assertFalse(app.saved)
+
+    def test_partial_failure_returns_results_and_statuses(self) -> None:
+        instance, _app = facade()
+        results = [
+            {"id": "proxy", "title": "Системный прокси", "ok": False,
+             "status": "skipped", "skipped": True,
+             "message": api.panic.FOREIGN_PROXY_REASON},
+            {"id": "vpn", "title": "VPN (Xray)", "ok": False,
+             "status": "error", "message": "сбой vpn"},
+        ]
+        with mock.patch.object(
+                api.panic, "disable_all",
+                return_value={"ok": False, "results": results,
+                              "internet_direct": True}), \
+                mock.patch.object(api.activity, "log") as log:
+            result = instance.action("disable_all")
+        self.assertEqual(result["results"], results)
+        self.assertTrue(result["internet_direct"])
+        self.assertFalse(result["accepted"])  # ok false = что-то упало
+        text = log.call_args.args[0]
+        self.assertIn("не удалось", text)
+        self.assertIn("пропущено", text)
+        self.assertNotIn("другой программой", text)
+
 
 class UninstallActionTests(unittest.TestCase):
     """Удаление: отказ UAC — не ошибка программы, успех — выход после ответа."""
@@ -1075,6 +1471,16 @@ class VpnActionTests(unittest.TestCase):
 
     URL = "https://sub.example.com/api/abc"
     UUID = "11111111-2222-3333-4444-555555555555"
+
+    def setUp(self) -> None:
+        # Кэш подписки читает каталог данных: изолируем, иначе на машине
+        # с настоящей подпиской в списке появятся лишние узлы.
+        self.tmp = tempfile.TemporaryDirectory()
+        config.set_config_dir(Path(self.tmp.name))
+
+    def tearDown(self) -> None:
+        config.set_config_dir(None)
+        self.tmp.cleanup()
 
     @staticmethod
     def vless(host: str, name: str) -> str:
@@ -1128,14 +1534,36 @@ class VpnActionTests(unittest.TestCase):
         self.assertEqual(app.cfg, before)
         self.assertFalse(app.saved)
 
-    def test_vpn_save_clears_links_with_empty_list(self) -> None:
+    def test_vpn_save_refuses_empty_list(self) -> None:
+        # Очистка — отдельное действие vpn_clear: пустой список не должен
+        # затирать рабочие серверы.
         cfg = dict(config.DEFAULTS)
         cfg["xray_links"] = [self.vless("de.example.com", "DE")]
         instance, app = facade(FakeApp(cfg))
+        before = dict(app.cfg)
         result = instance.action("vpn_save", {"links": []})
-        self.assertTrue(result["accepted"], result)
-        self.assertEqual(app.cfg["xray_links"], [])
-        self.assertEqual(result["links_count"], 0)
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("очистка", result["error"])
+        self.assertEqual(app.cfg, before)
+        self.assertFalse(app.saved)
+
+    def test_vpn_save_refuses_unparsable_links(self) -> None:
+        cfg = dict(config.DEFAULTS)
+        cfg["xray_links"] = [self.vless("de.example.com", "DE")]
+        instance, app = facade(FakeApp(cfg))
+        before = dict(app.cfg)
+        bad = f"vless://{self.UUID}@de.example.com:99999#BadPort"
+        result = instance.action("vpn_save", {"links": [bad]})
+        self.assertFalse(result["accepted"], result)
+        self.assertEqual(result["error"], api.vpn_import.NO_SERVERS_ERROR)
+        self.assertEqual(app.cfg, before)
+        self.assertFalse(app.saved)
+
+    def test_vpn_import_garbage_is_not_accepted(self) -> None:
+        instance, _app = facade()
+        result = instance.action("vpn_import", {"text": "просто текст"})
+        self.assertFalse(result["accepted"], result)
+        self.assertEqual(result["error"], api.vpn_import.NO_SERVERS_ERROR)
 
     def test_vpn_servers_marks_active_by_state_link(self) -> None:
         first = self.vless("de.example.com", "DE")
@@ -1170,6 +1598,34 @@ class VpnActionTests(unittest.TestCase):
         self.assertEqual([s["active"] for s in result["servers"]],
                          [False, True])
         self.assertIs(result["subscription"], True)
+
+    def test_connect_best_waits_for_real_proxy(self) -> None:
+        instance, app = facade()
+
+        def pick():
+            app.proxy = {"running": True, "server": "DE", "latency": 12}
+            app.pick_result = {"ok": True, "server": "DE",
+                               "at": time.time() + 1}
+            return True
+
+        app.pick_best_server = pick
+        result = instance.action("connect_best")
+        self.assertTrue(result["accepted"], result)
+        self.assertTrue(result["connected"])
+        self.assertEqual(result["server"], "DE")
+
+    def test_connect_best_returns_backend_error(self) -> None:
+        instance, app = facade()
+
+        def pick():
+            app.pick_result = {"ok": False, "error": "нет доступных серверов",
+                               "at": time.time() + 1}
+            return True
+
+        app.pick_best_server = pick
+        result = instance.action("connect_best")
+        self.assertFalse(result["accepted"], result)
+        self.assertIn("нет доступных", result["error"])
 
     def test_vpn_clear_removes_sources(self) -> None:
         cfg = dict(config.DEFAULTS)

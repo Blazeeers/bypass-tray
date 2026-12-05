@@ -129,6 +129,9 @@ class TrayApp:
         self.servers: list = self._init_default(
             "список серверов", xray.cached_servers, [])
         self.server_selected: str = ""
+        #: Итог последнего автоподбора: экран VPN ждёт его в ``connect_best``,
+        #: иначе «подключено» показывалось бы до реального ответа Xray.
+        self.pick_result: dict = {}
         self._servers_loading = False
         self._failed_servers: set[str] = set()
         self._proxy_failures = 0
@@ -243,7 +246,11 @@ class TrayApp:
                 if enable:
                     result = xray.start(self.cfg)
                 else:
-                    result = xray.stop()
+                    # Активный TUN без Xray оставляет 0.0.0.0/0 в мёртвый
+                    # туннель: сначала снимаем TUN, потом гасим ядро.
+                    tun_error = self._release_tun("перед отключением VPN")
+                    result = ({"ok": False, "error": "TUN не снят: " + tun_error}
+                              if tun_error else xray.stop())
             except Exception as exc:  # noqa: BLE001
                 result = {"ok": False, "error": str(exc)}
             if not isinstance(result, dict):
@@ -312,13 +319,22 @@ class TrayApp:
 
         def worker() -> None:
             try:
-                saved = xray.saved_server()
-                xray.stop(port=int(self.proxy.get("port") or 10818))
-                time.sleep(0.5)
-                if saved is not None:
-                    result = xray.switch_to(saved, self.cfg)
+                tun_error = self._release_tun("перед перезапуском Xray")
+                if tun_error:
+                    result = {"ok": False,
+                              "error": "TUN не снят: " + tun_error}
                 else:
-                    result = xray.start(self.cfg)
+                    if self.cfg.get("tun_enabled"):
+                        # TUN снят: конфиг не должен считать его включённым.
+                        self.cfg["tun_enabled"] = False
+                        config.save_config(self.cfg)
+                    saved = xray.saved_server()
+                    xray.stop(port=int(self.proxy.get("port") or 10818))
+                    time.sleep(0.5)
+                    if saved is not None:
+                        result = xray.switch_to(saved, self.cfg)
+                    else:
+                        result = xray.start(self.cfg)
             except Exception as exc:  # noqa: BLE001
                 result = {"ok": False, "error": str(exc)}
             try:
@@ -560,7 +576,8 @@ class TrayApp:
         перезапускается, итог уходит в журнал. Ручная остановка
         (``_tgws_user_off``) сторожа выключает — с пользователем не воюем.
         """
-        if self._tgws_user_off or self._shutting_down:
+        if (self._tgws_user_off or self._shutting_down
+                or (self.cfg or {}).get("tgws_manual_off")):
             return
         # В режиме xray tg-ws-proxy выключен намеренно: сторож не должен
         # возвращать 1443 против выбора пользователя.
@@ -1615,6 +1632,7 @@ class TrayApp:
         if self.busy.get("servers") or self.busy.get("proxy"):
             return False
         self.busy["servers"] = "подбираю сервер…"
+        self.pick_result = {"pending": True, "at": time.time()}
         self._signature = None
 
         def worker() -> None:
@@ -1627,10 +1645,23 @@ class TrayApp:
                     self.proxy = {**self.proxy, "busy": False, **xray.status()}
                     activity.log(f"подобрал лучший сервер: {name}", kind="ok")
                     self.notify(f"Сервер: {name}")
+                    self.pick_result = {"ok": True, "server": name,
+                                        "at": time.time()}
                 else:
                     self.notify("Не удалось подобрать сервер")
+                    self.pick_result = {
+                        "ok": False,
+                        "error": str(result.get("error")
+                                     or "не удалось подобрать сервер"),
+                        "at": time.time(),
+                    }
             except Exception as exc:  # noqa: BLE001
                 self.notify(f"Сервер не выбран: {type(exc).__name__}")
+                self.pick_result = {
+                    "ok": False,
+                    "error": f"сервер не выбран: {type(exc).__name__}",
+                    "at": time.time(),
+                }
             finally:
                 self.busy.pop("servers", None)
                 self.refresh_activity()
@@ -2342,6 +2373,17 @@ class TrayApp:
     def _disable_tun(self) -> dict:
         """Тело выключения: снять TUN и вернуть прежние прокси/zapret."""
         result = tun.stop()
+        if not result.get("ok"):
+            detail = "; ".join(
+                str(item) for item in (result.get("failures") or []) if item
+            ) or str(result.get("error") or "неизвестная причина")
+            text = "TUN не снят: " + detail
+            activity.log(text, kind="warn")
+            self.refresh_activity()
+            # Флаг оставляем включённым: маршруты/адаптер ещё на месте, и
+            # повтор/надзиратель должны иметь право доделать снятие.
+            self._signature = None
+            raise RuntimeError(text)
         snapshot = self._tun_snapshot()
         self._restore_tun_snapshot(snapshot)
         self._save_tun_snapshot({})
@@ -2799,6 +2841,17 @@ class TrayApp:
             return True
         return self.start_zapret() if enabled else self.stop_zapret()
 
+    def _set_tgws_manual_off(self, flag: bool) -> None:
+        """Фиксирует ручную остановку tg-ws-proxy в конфиге.
+
+        Флаг переживает перезапуск: сторож и авто-логика не поднимают
+        прокси, который пользователь погасил сам или аварийно.
+        """
+        if bool((self.cfg or {}).get("tgws_manual_off")) == bool(flag):
+            return
+        self.cfg["tgws_manual_off"] = bool(flag)
+        config.save_config(self.cfg)
+
     def start_tgws(self) -> bool:
         # Ручной запуск снимает запрет, поставленный «Остановить».
         if self._telegram_mode() != "tgws":
@@ -2807,6 +2860,7 @@ class TrayApp:
             self.refresh_activity()
         self._tgws_user_off = False
         self._tgws_down = False
+        self._set_tgws_manual_off(False)
         return self._run_action_busy("tgws", "запускаю tg-ws-proxy…",
                                      actions.start_tgws, self.cfg)
 
@@ -2817,12 +2871,14 @@ class TrayApp:
                          "остаётся tg-ws-proxy", kind="warn")
             self.refresh_activity()
         self._tgws_user_off = True
+        self._set_tgws_manual_off(True)
         return self._run_action_busy("tgws", "останавливаю tg-ws-proxy…",
                                      actions.stop_tgws)
 
     def restart_tgws(self) -> bool:
         self._tgws_user_off = False
         self._tgws_down = False
+        self._set_tgws_manual_off(False)
 
         def action() -> None:
             actions.stop_tgws()
@@ -2851,10 +2907,12 @@ class TrayApp:
 
         def action() -> dict:
             result = self._apply_telegram_mode(mode)
-            updated = {**self.cfg, "telegram_mode": mode}
+            updated = {**self.cfg, "telegram_mode": mode,
+                       "tgws_manual_off": False}
             if not config.save_config(updated):
                 raise RuntimeError("не удалось сохранить режим в config.json")
             self.cfg["telegram_mode"] = mode
+            self.cfg["tgws_manual_off"] = False
             self._signature = None
             return result
 
@@ -2901,6 +2959,11 @@ class TrayApp:
             return
         self._telegram_next_try = time.time() + 60.0
         mode = self._telegram_mode()
+        if mode == "tgws" and (self.cfg or {}).get("tgws_manual_off"):
+            # Пользователь погасил tg-ws-proxy сам (или аварийно): стартовая
+            # синхронизация не должна возвращать его против воли.
+            self._telegram_applied = True
+            return
 
         def done() -> None:
             self._telegram_applied = True
@@ -2912,6 +2975,35 @@ class TrayApp:
             after=done, silent_errors=True)
 
     # ---- сеть --------------------------------------------------------------
+    def _release_tun(self, reason: str) -> str:
+        """Снимает активный TUN перед остановкой Xray.
+
+        Возвращает пустую строку, когда TUN не активен или снят, иначе —
+        причину отказа, которую вызывающий обязан показать, а не «успех».
+        """
+        try:
+            state = tun.status()
+        except Exception as exc:  # noqa: BLE001
+            detail = f"{type(exc).__name__}: {exc}"
+            activity.log(f"TUN не снят: {detail}", kind="warn")
+            return detail
+        if not (state.get("enabled") or state.get("running")):
+            return ""
+        try:
+            result = tun.set_enabled(False)
+        except Exception as exc:  # noqa: BLE001
+            detail = f"{type(exc).__name__}: {exc}"
+            activity.log(f"TUN не снят: {detail}", kind="warn")
+            return detail
+        if result.get("ok"):
+            activity.log(f"TUN снят {reason}", kind="ok")
+            return ""
+        detail = "; ".join(
+            str(item) for item in (result.get("failures") or []) if item
+        ) or str(result.get("error") or "неизвестная причина")
+        activity.log(f"TUN не снят: {detail}", kind="warn")
+        return detail
+
     def _tun_live(self) -> bool:
         """Идёт ли сейчас полный туннель (живой tun2socks или флаг)."""
         try:
@@ -3885,6 +3977,9 @@ class TrayApp:
             runtime.close_show_event(self._show_event)
             self._show_event = None
         # Не оставляем мёртвый системный прокси после выхода.
+        # Сначала снимаем TUN: иначе 0.0.0.0/0 остаётся в туннеле с уже
+        # погашенным Xray, и машина выходит из сети.
+        self._release_tun("при выходе")
         try:
             xray.stop(port=int(self.proxy.get("port") or 10818))
         except Exception:  # noqa: BLE001

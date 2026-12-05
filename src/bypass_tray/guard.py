@@ -95,6 +95,9 @@ def _heal_tgws(cfg: dict, status_state: dict) -> list[dict]:
     # Маршрут Telegram через Xray: tg-ws-proxy выключен намеренно, а не упал.
     if config.normalise_telegram_mode(cfg.get("telegram_mode")) != "tgws":
         return []
+    if (cfg or {}).get("tgws_manual_off"):
+        # Ручная или аварийная остановка: с пользователем не воюем.
+        return []
     info = status_state.get("tgwsproxy") or {}
     if info.get("listening") or info.get("running"):
         return []

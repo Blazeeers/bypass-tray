@@ -18,7 +18,7 @@ const STEPS = [
 
 const COMPONENTS = [
   { id: "zapret", title: "Zapret (обход DPI)" },
-  { id: "core", title: "Ядро Xray" },
+  { id: "xray", title: "Ядро Xray" },
   { id: "tgws", title: "TG WS Proxy" },
 ];
 
@@ -51,7 +51,7 @@ const VERIFY_LABELS = {
   vpn: "VPN",
 };
 
-const VERIFY_TEXT = { ok: "работает", fail: "не работает", warn: "не проверено" };
+const VERIFY_TEXT = { ok: "ok", fail: "fail", warn: "не проверено", off: "не проверено" };
 
 function message(err) {
   if (!err) return "Неизвестная ошибка";
@@ -82,6 +82,7 @@ export function mount(root) {
   let telegram = null;
   let profiles = null;
   let vpnSave = null;
+  let vpnConnecting = false;
   let probe = null;
   let verifyResult = null;
   let strategyMsg = "";
@@ -232,67 +233,71 @@ export function mount(root) {
 
   function renderTransfer() {
     if (!transfer) return "<p>Проверяю прежние настройки…</p>";
-    if (transfer.legacy_found && transfer.has_settings) {
-      const current = transfer.current || {};
-      const servers = Array.isArray(current.servers)
-        ? current.servers.length
-        : Number(current.servers) || 0;
-      const profilesCount = Array.isArray(current.profiles)
-        ? current.profiles.length
-        : Number(current.profiles) || 0;
-      const subscription = current.subscription ? "есть" : "нет";
-      const zapretDir = current.zapret_dir ? "найдена" : "нет";
-      return `<div class="wizard-panel">
-        <p>Найдены прежние настройки в <code>${esc(str(transfer.legacy_path))}</code>.</p>
-        <ul class="wizard-list">
-          <li>Серверов: <strong>${servers}</strong></li>
-          <li>Подписка: <strong>${esc(subscription)}</strong></li>
-          <li>Профилей: <strong>${profilesCount}</strong></li>
-          <li>Папка обхода: <strong>${esc(zapretDir)}</strong></li>
-        </ul>
-        <div class="wizard-footer__nav">
-          <button class="button button--primary" data-action="transfer-keep" ${busy ? "disabled" : ""}>Оставить мои настройки</button>
-          <button class="button button--outline" data-action="transfer-reset" ${busy ? "disabled" : ""}>Начать с нуля</button>
-        </div>
-      </div>`;
+    if (!transfer.legacy_found) {
+      return `<div class="wizard-panel"><p>Прежних настроек не найдено — начинаем с чистого листа.</p></div>`;
     }
-    return `<div class="wizard-panel"><p>Начинаем с чистого листа — прежних настроек нет.</p></div>`;
+    // Сводка — из найденного файла-источника (transfer.legacy); current —
+    // запасной вариант, если файл найден, но ещё не разобран.
+    const summary =
+      transfer.legacy ||
+      (transfer.legacy_error ? {} : transfer.current) ||
+      {};
+    const servers = Number(summary.servers) || 0;
+    const profilesCount = Number(summary.profiles) || 0;
+    const routes = Number(summary.routes) || 0;
+    const subscription = summary.subscription ? "есть" : "нет";
+    const zapretDir = summary.zapret_dir ? "найдена" : "нет";
+    const broken = transfer.legacy_error
+      ? `<p class="inline-note">Прочитать не удалось: ${esc(str(transfer.legacy_error))}</p>`
+      : "";
+    return `<div class="wizard-panel">
+      <p>Найдены прежние настройки: <strong>${servers} серверов</strong>, подписка <strong>${esc(subscription)}</strong>, <strong>${profilesCount} профилей</strong>${routes ? `, <strong>${routes} маршрутов</strong>` : ""}.</p>
+      ${transfer.legacy_path ? `<p><code>${esc(str(transfer.legacy_path))}</code></p>` : ""}
+      ${broken}
+      <ul class="wizard-list">
+        <li>Папка обхода: <strong>${esc(zapretDir)}</strong></li>
+      </ul>
+      <div class="wizard-footer__nav">
+        <button class="button button--primary" data-action="transfer-import" ${busy ? "disabled" : ""}>Импортировать</button>
+        <button class="button button--outline" data-action="transfer-keep" ${busy ? "disabled" : ""}>Оставить мои настройки</button>
+        <button class="button button--outline" data-action="transfer-reset" ${busy ? "disabled" : ""}>Начать с нуля</button>
+      </div>
+    </div>`;
   }
 
   function componentOf(id) {
     return (status && status.components && status.components[id]) || {};
   }
 
-  function componentCell(installed, available, version, latest) {
-    const installedText = installed
-      ? version
-        ? esc(str(version))
-        : "да"
-      : "нет";
-    const availableText = available
-      ? typeof available === "string"
-        ? esc(available)
-        : latest
-          ? esc(str(latest))
-          : "да"
-      : "—";
-    return { installedText, availableText };
+  function componentCell(data) {
+    const installed = Boolean(data && data.installed);
+    const version = data && data.version;
+    const latest = data && data.latest;
+    return {
+      installedText: installed ? (version ? esc(str(version)) : "да") : "нет",
+      availableText: latest ? esc(str(latest)) : "—",
+      badge: componentState(data),
+    };
+  }
+
+  // Бейдж из того же контракта, что читает таблица: installed,
+  // update_available (true/false/null — «не проверено»).
+  function componentState(data) {
+    if (!data || !data.installed) return { tone: "warn", text: "не установлено" };
+    if (data.update_available === true) return { tone: "warn", text: "есть обновление" };
+    if (data.update_available === false) return { tone: "ok", text: "последняя версия" };
+    return null;
   }
 
   function renderComponents() {
     const rows = COMPONENTS.map((item) => {
       const data = componentOf(item.id);
-      const cells = componentCell(
-        data.installed,
-        data.available,
-        data.version,
-        data.latest,
-      );
+      const cells = componentCell(data);
       return `<tr>
         <td>${esc(item.title)}</td>
         <td>${cells.installedText}</td>
         <td>${cells.availableText}</td>
-        <td>${badgeHtml(data.badge)}</td>
+        <td>${badgeHtml(cells.badge)}</td>
       </tr>`;
     });
     const allInstalled = COMPONENTS.every((item) => componentOf(item.id).installed);
@@ -334,6 +339,7 @@ export function mount(root) {
   }
 
   function renderVpnSave() {
+    if (vpnConnecting) return `<p>Подключаю…</p>`;
     if (!vpnSave) return "";
     if (vpnSave.error) {
       return `<p style="color:var(--danger,#e5484d);margin:0">${esc(str(vpnSave.error))}</p>`;
@@ -346,7 +352,9 @@ export function mount(root) {
         .map((warning) => `<li>${esc(str(warning))}</li>`)
         .join("")}</ul>`;
     }
-    if (vpnSave.connected) html += "<p>Лучший сервер подключён.</p>";
+    if (vpnSave.connected) {
+      html += `<p>Подключено · ${esc(str(vpnSave.server))}</p>`;
+    }
     return html;
   }
 
@@ -465,34 +473,69 @@ export function mount(root) {
     </div>`;
   }
 
-  function renderVerifyResult() {
-    if (!verifyResult) return "";
-    const source =
-      verifyResult.streams && typeof verifyResult.streams === "object"
+  function verifyRows() {
+    if (verifyResult && Array.isArray(verifyResult.services)) {
+      return verifyResult.services;
+    }
+    const stored = status && status.results && status.results.verify;
+    if (stored && Array.isArray(stored.services)) return stored.services;
+    // Результат старого формата (только потоки) не прячем: превращаем в строки.
+    const streams =
+      verifyResult && verifyResult.streams && typeof verifyResult.streams === "object"
         ? verifyResult.streams
-        : verifyResult.results && typeof verifyResult.results === "object"
-          ? verifyResult.results
-          : verifyResult;
-    const entries = Object.entries(source);
-    if (!entries.length) return "<p>Проверка выполнена.</p>";
-    return `<ul class="wizard-list">${entries
-      .map(([key, value]) => {
-        const state = verifyState(value);
+        : null;
+    if (!streams) return [];
+    return Object.entries(streams).map(([id, value]) => ({
+      id,
+      title: VERIFY_LABELS[id] || id,
+      path: "",
+      state: verifyState(value),
+      ms: 0,
+      detail: value && typeof value === "object" ? str(value.detail) : "",
+      hint: "",
+    }));
+  }
+
+  function verifyFailed() {
+    return verifyRows().some((row) => String(row.state) === "fail");
+  }
+
+  function verifyTime(ms) {
+    const value = Number(ms) || 0;
+    return value > 0 ? `${(value / 1000).toFixed(1)} с` : "—";
+  }
+
+  function renderVerifyResult() {
+    const rows = verifyRows();
+    if (!rows.length) return "";
+    return `<ul class="wizard-list">${rows
+      .map((row) => {
+        const state = String(row.state || "warn");
         const tone = state === "ok" ? "ok" : state === "fail" ? "bad" : "warn";
-        const detail = value && typeof value === "object" ? str(value.detail) : "";
-        const label = VERIFY_LABELS[key] || key;
-        return `<li>${esc(label)}: <span class="badge badge--${tone}">${esc(VERIFY_TEXT[state] || state)}</span> ${esc(detail)}</li>`;
+        const path = row.path ? `${esc(str(row.path))} · ` : "";
+        const detail = row.detail
+          ? ` <span class="field__hint">${esc(str(row.detail))}</span>`
+          : "";
+        const hint =
+          state === "fail" && row.hint
+            ? `<div class="field__hint">${esc(str(row.hint))}</div>`
+            : "";
+        return `<li>${esc(str(row.title || row.id || ""))}: ${path}<span class="badge badge--${tone}">${esc(VERIFY_TEXT[state] || state)}</span> · ${esc(verifyTime(row.ms))}${detail}${hint}</li>`;
       })
       .join("")}</ul>`;
   }
 
   function renderVerify() {
+    const rows = verifyRows();
+    const failed = verifyFailed();
+    const nextLabel = failed ? "Далее всё равно" : "Далее";
     return `<div class="wizard-panel">
       <p>Проверка доступа к YouTube, Discord и Telegram.</p>
-      <div class="wizard-footer__nav">
-        <button class="button button--primary" data-action="test" ${busy ? "disabled" : ""}>Проверить</button>
-      </div>
       ${renderVerifyResult()}
+      <div class="wizard-footer__nav">
+        <button class="button button--primary" data-action="test" ${busy ? "disabled" : ""}>${rows.length ? "Проверить снова" : "Проверить"}</button>
+        <button class="button button--outline" data-action="next" ${!status || !status.can_next || busy ? "disabled" : ""}>${nextLabel}</button>
+      </div>
     </div>`;
   }
 
@@ -550,7 +593,9 @@ export function mount(root) {
         ${
           isLast
             ? `<button class="button button--primary" data-action="finish" ${busy ? "disabled" : ""}>Готово</button>`
-            : `<button class="button button--primary" data-action="next" ${nextState}${note ? ` title="${esc(note)}"` : ""}>Далее</button>`
+            : st.step === "verify"
+              ? ""
+              : `<button class="button button--primary" data-action="next" ${nextState}${note ? ` title="${esc(note)}"` : ""}>Далее</button>`
         }
       </div>
       ${reason}
@@ -685,24 +730,42 @@ export function mount(root) {
       return;
     }
     vpnSave = await api.action("wizard_vpn_save", { text });
+    if (!vpnSaved()) return;
+    // После сохранения «Далее» становится активной: wizard_status считает
+    // готовность шага по конфигу, а он только что изменился. Текст в поле
+    // остаётся (vpnArea — тот же элемент), сообщение об успехе тоже.
+    try {
+      const fresh = await api.call("wizard_status");
+      if (fresh) status = fresh;
+    } catch (err) {
+      errorText = message(err);
+    }
   }
 
   async function connectBest() {
-    const pick = await api.action("pick_best_server");
-    if (!pick || pick.accepted === false) {
+    // Одна операция с ожиданием: бэкенд отвечает, только когда прокси поднят
+    // на выбранном сервере. До ответа карточка показывает «Подключаю…».
+    vpnConnecting = true;
+    vpnSave = Object.assign({}, vpnSave, { error: "", connected: false });
+    render();
+    try {
+      const result = await api.action("connect_best");
+      if (!result || result.accepted === false) {
+        vpnSave = Object.assign({}, vpnSave, {
+          error: (result && result.error) || "Не удалось подключиться",
+        });
+        return;
+      }
       vpnSave = Object.assign({}, vpnSave, {
-        error: (pick && pick.error) || "Не удалось выбрать сервер",
+        connected: true,
+        server: result.server || "",
       });
-      return;
+    } catch (err) {
+      vpnSave = Object.assign({}, vpnSave, { error: message(err) });
+    } finally {
+      vpnConnecting = false;
+      render();
     }
-    const started = await api.action("proxy_connect");
-    if (started && started.accepted === false) {
-      vpnSave = Object.assign({}, vpnSave, {
-        error: started.error || "VPN не подключён",
-      });
-      return;
-    }
-    vpnSave = Object.assign({}, vpnSave, { connected: true });
   }
 
   async function checkTelegram() {
@@ -813,6 +876,18 @@ export function mount(root) {
       case "home":
         location.hash = "#/";
         return;
+      case "transfer-import":
+        return run(async () => {
+          const result = await api.action("wizard_transfer", { mode: "import" });
+          if (result && result.accepted === false) {
+            errorText = str(result.error) || "Импорт не выполнен";
+            return;
+          }
+          const fresh = await api.action("wizard_transfer_status");
+          transfer = fresh && fresh.accepted === false ? null : fresh;
+          await api.action("wizard_next");
+          await refresh();
+        });
       case "transfer-keep":
         return run(async () => {
           await api.action("wizard_transfer", { mode: "keep" });

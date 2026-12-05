@@ -198,6 +198,13 @@ class FailTests(unittest.TestCase):
         self.assertEqual(state.current_step(), "verify")
         self.assertFalse(wizard.is_done(state.to_state()))
 
+    def test_clear_failure_keeps_step(self) -> None:
+        # Повторная проверка снимает отметку, не перескакивая шаг.
+        state = wizard.Wizard.load({"wizard": {"step": "failed:verify"}})
+        self.assertEqual(state.clear_failure(), "verify")
+        self.assertEqual(state.data["step"], "verify")
+        self.assertEqual(state.clear_failure(), "verify")
+
 
 class NeedsRunTests(unittest.TestCase):
     def test_not_done_needs_run(self) -> None:

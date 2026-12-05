@@ -132,11 +132,22 @@ def _scan_lines(text: str) -> tuple[list[str], list[int], list[str]]:
     return links, lines, warnings
 
 
+#: Отказ без единого разобранного сервера: пустой список не должен затирать
+#: прежние серверы в конфиге. Очистка — отдельным действием ``vpn_clear``.
+NO_SERVERS_ERROR = "ни одного сервера не распознано — прежние сохранены"
+
+
 def _payload(kind: str, links: list[str], servers: list[dict],
              warnings: list[str], error: str = "",
              subscription: str = "") -> dict:
+    # Успех — только подписка (её серверы появятся при загрузке) или хотя бы
+    # один разобранный сервер. Ссылка, которую ``xray`` не разобрал, успехом
+    # не считается: UI иначе сохранила бы пустой список.
+    ok = bool(subscription) or bool(servers)
+    if not ok and not error and kind != "empty":
+        error = NO_SERVERS_ERROR
     return {
-        "ok": bool(links or subscription),
+        "ok": ok,
         "kind": kind,
         "subscription": subscription,
         "links": links,
@@ -182,8 +193,7 @@ def parse_input(text) -> dict:
                 links = links[:MAX_LINKS]
             servers, parse_warnings = _servers_from_links(links)
             warnings.extend(parse_warnings)
-            error = "" if links else "в JSON нет поддерживаемых серверов"
-            return _payload("json", links, servers, warnings, error)
+            return _payload("json", links, servers, warnings)
 
     # Тело подписки: base64 может быть разбит на строки, и построчный скан
     # принял бы каждый кусок за мусор.
@@ -205,8 +215,7 @@ def parse_input(text) -> dict:
         lines = lines[:MAX_LINKS]
     servers, parse_warnings = _servers_from_links(links, lines)
     warnings.extend(parse_warnings)
-    error = "" if links else "не распознано ни одной ссылки"
-    return _payload("links", links, servers, warnings, error)
+    return _payload("links", links, servers, warnings)
 
 
 def decode_subscription(text) -> list[str]:

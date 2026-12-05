@@ -62,6 +62,25 @@ def _destinations(app: FakeApp, report: dict | None = None) -> dict[str, dict]:
     return {str(node["id"]): node for node in nodes}
 
 
+def _profile(profile_id: str, path: str = "direct", enabled: bool = True,
+             tun: bool = False, title: str | None = None) -> dict:
+    """Элемент ``custom_profiles.list_all``: только поля, которые читает схема."""
+    return {"id": profile_id, "title": title or profile_id.title(),
+            "path": path, "enabled": enabled, "tun": tun}
+
+
+def _destinations_with_profiles(app: FakeApp, items: list[dict]) -> dict[str, dict]:
+    with mock.patch.object(api.blocked, "info",
+                           return_value={"enabled": True, "installed": True,
+                                         "count": 81061}), \
+            mock.patch.object(api.routes, "proxy_domains", return_value=[]), \
+            mock.patch.object(api.custom_profiles, "list_all",
+                              return_value=list(items)):
+        nodes = api.Api(app)._destinations(app.cfg, app.health_report, {},
+                                           app.status)
+    return {str(node["id"]): node for node in nodes}
+
+
 class StructureTests(unittest.TestCase):
     def test_nodes_from_health_report(self) -> None:
         app = FakeApp(report=_report(("youtube", "ok"), ("discord", "bad"),
@@ -235,6 +254,69 @@ class PathTests(unittest.TestCase):
 
         self.assertEqual(node["status"], "unknown")
         self.assertNotEqual(node["status"], "fail")
+
+
+class ProfileDestinationTests(unittest.TestCase):
+    """Включённые профили — отдельными блоками в колонке адресатов."""
+
+    def test_enabled_profile_gets_node(self) -> None:
+        app = FakeApp(report=_report())
+        nodes = _destinations_with_profiles(
+            app, [_profile("steam", path="direct", title="Steam")])
+
+        node = nodes["profile:steam"]
+        self.assertEqual(node["path"], "direct")
+        self.assertEqual(node["title"], "Steam")
+        self.assertEqual(node["profile"], "steam")
+        self.assertEqual(node["status"], "ok")
+
+    def test_disabled_profile_absent(self) -> None:
+        app = FakeApp(report=_report())
+        nodes = _destinations_with_profiles(
+            app, [_profile("steam", enabled=False)])
+
+        self.assertNotIn("profile:steam", nodes)
+
+    def test_nine_profiles_collapse_to_more(self) -> None:
+        # Больше восьми блоков — схема нечитаема: хвост сводится в «и ещё N».
+        app = FakeApp(report=_report())
+        items = [_profile(f"p{index}") for index in range(9)]
+        nodes = _destinations_with_profiles(app, items)
+
+        self.assertNotIn("profile:p8", nodes)
+        more = nodes["profile:more"]
+        self.assertEqual(more["title"], "и ещё 1")
+        self.assertEqual(more["detail"], "включённые профили")
+        # Пометка — не профиль: пустое поле, поэтому карточка без data-owner.
+        self.assertEqual(more["profile"], "")
+        self.assertEqual(len([key for key in nodes if key.startswith("profile:")]), 9)
+
+    def test_services_with_card_not_duplicated(self) -> None:
+        app = FakeApp(report=_report())
+        items = [_profile("youtube", path="vpn"), _profile("discord"),
+                 _profile("telegram", path="vpn"), _profile("steam")]
+        nodes = _destinations_with_profiles(app, items)
+
+        for ident in ("youtube", "discord", "telegram"):
+            with self.subTest(ident=ident):
+                self.assertNotIn(f"profile:{ident}", nodes)
+                self.assertIn(ident, nodes)
+        self.assertIn("profile:steam", nodes)
+
+    def test_profile_paths_map_to_branches(self) -> None:
+        # Отдельной ветки TUN у адресатов нет: ``tun`` и ``proxy`` идут в VPN.
+        app = FakeApp(report=_report())
+        items = [_profile("proxy-profile", path="proxy"),
+                 _profile("tun-profile", path="tun"),
+                 _profile("tun-needed", path="tun", tun=True)]
+        nodes = _destinations_with_profiles(app, items)
+
+        for ident in ("proxy-profile", "tun-profile", "tun-needed"):
+            with self.subTest(ident=ident):
+                self.assertEqual(nodes[f"profile:{ident}"]["path"], "vpn")
+        # Включён, но требует TUN, а туннель выключен — сейчас не работает.
+        self.assertEqual(nodes["profile:tun-needed"]["status"], "unknown")
+        self.assertEqual(nodes["profile:tun-profile"]["status"], "ok")
 
 
 class TelegramTgwsProbeTests(unittest.TestCase):

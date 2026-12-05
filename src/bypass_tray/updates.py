@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 from . import (actions, activity, app_paths, blocked, components, config,
-               droute, status, xray)
+               droute, status, tun, xray)
 
 REPOS = {
     "zapret": "Flowseal/zapret-discord-youtube",
@@ -569,7 +569,7 @@ def update_all(cfg: dict, state: dict, progress=None) -> dict:
         else:
             result["errors"].append(
                 "tgwsproxy: " + (tgws.get("error") or "не установился"))
-        if tgws_was_running:
+        if tgws_was_running and not (cfg or {}).get("tgws_manual_off"):
             try:
                 actions.start_tgws(cfg)
             except Exception as exc:  # noqa: BLE001
@@ -596,6 +596,29 @@ def update_all(cfg: dict, state: dict, progress=None) -> dict:
                 was_port = xray.status().get("port")
         except Exception:  # noqa: BLE001
             was_running = False
+        # Полный туннель держит маршрут 0.0.0.0/0: остановка Xray под ним
+        # оставила бы машину без сети. Снимаем TUN до ядра и возвращаем после.
+        tun_cleared = False
+        try:
+            tun_state = tun.status()
+            tun_cleared = bool(tun_state.get("enabled")
+                               or tun_state.get("running"))
+        except Exception:  # noqa: BLE001
+            tun_cleared = False
+        if tun_cleared:
+            say("tun", "Снимаю полный туннель…", 0)
+            try:
+                cleared = tun.set_enabled(False)
+            except Exception as exc:  # noqa: BLE001
+                cleared = {"ok": False,
+                           "error": f"{type(exc).__name__}: {exc}"}
+            if not cleared.get("ok"):
+                detail = "; ".join(
+                    str(item) for item in (cleared.get("failures") or [])
+                    if item
+                ) or str(cleared.get("error") or "неизвестная причина")
+                result["warnings"].append("TUN не снят: " + detail)
+                tun_cleared = False
         if was_running:
             say("stop", "Останавливаю прокси…", 0)
             try:
@@ -627,6 +650,16 @@ def update_all(cfg: dict, state: dict, progress=None) -> dict:
             if not restarted.get("ok"):
                 result["errors"].append(
                     "прокси не перезапустился: " + str(restarted.get("error") or "?"))
+        if tun_cleared:
+            say("tun", "Возвращаю полный туннель…", 95)
+            try:
+                back = tun.start(cfg)
+            except Exception as exc:  # noqa: BLE001
+                back = {"ok": False,
+                        "error": f"{type(exc).__name__}: {exc}"}
+            if not back.get("ok"):
+                result["warnings"].append(
+                    "TUN не вернулся: " + str(back.get("error") or "?"))
     else:
         result["skipped"].append("xray")
         result["components"]["xray"] = {

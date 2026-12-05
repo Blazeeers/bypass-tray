@@ -19,6 +19,7 @@ def hidden_root():
     """Создаёт корневое окно Tk и сразу прячет его."""
     import tkinter as tk
 
+    enable_test_mode()
     root = tk.Tk()
     root.withdraw()
     return root

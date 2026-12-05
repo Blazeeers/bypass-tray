@@ -57,8 +57,78 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("/Delete /TN", text)
         self.assertIn("ProxyEnable", text)
         self.assertIn("AutoConfigURL", text)
-        self.assertIn("Stop-Process -Name xray,winws,winws2,tgwsproxy,droute",
+        # Процессы гасятся не по имени, а только если exe внутри нашей папки.
+        self.assertIn("Get-Process -Name $name", text)
+        self.assertIn("Test-UnderDir $exe $AppDir", text)
+
+    def test_service_checked_by_image_path(self) -> None:
+        _path, text = self.build()
+        self.assertIn("Get-CimInstance -ClassName Win32_Service", text)
+        self.assertIn("$zapretOurs", text)
+        self.assertIn("C:\\Program Files\\Zapret", text)
+        self.assertIn("служба zapret чужая, не трогаю", text)
+
+    def test_tasks_by_exact_name_and_exit_code(self) -> None:
+        _path, text = self.build()
+        self.assertIn("bypass-tray-sweep", text)
+        self.assertIn("'\\bypass-tray-sweep'", text)
+        self.assertIn("$LASTEXITCODE", text)
+        # Никаких масок по имени задачи.
+        self.assertNotIn("bypass-tray*", text)
+
+    def test_manifest_and_foreign_entries(self) -> None:
+        self.assertIn("Обходы.exe", uninstall.manifest())
+        for name in ("web", "webview", "pythonnet", "clr_loader", "PIL",
+                     "psutil", "setuptools", "bin", "data",
+                     "base_library.zip", "python3*.dll", "*.pyd", "*.dll",
+                     "LICENSE", "THIRD_PARTY.md"):
+            self.assertIn(name, uninstall.manifest())
+        self.assertTrue(uninstall.is_own_entry("Обходы.exe"))
+        self.assertTrue(uninstall.is_own_entry("python314.dll"))
+        self.assertTrue(uninstall.is_own_entry("_wmi.pyd"))
+        self.assertFalse(uninstall.is_own_entry("мои-заметки.txt"))
+
+    def test_foreign_entries_detects_stranger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Обходы.exe").write_bytes(b"exe")
+            (root / "web").mkdir()
+            (root / "python314.dll").write_bytes(b"dll")
+            (root / "мои-заметки.txt").write_text("не наше", encoding="utf-8")
+            self.assertEqual(uninstall.foreign_entries(root),
+                             ["мои-заметки.txt"])
+
+    def test_folder_delete_requires_manifest(self) -> None:
+        _path, text = self.build()
+        manifest_check = text.index("foreach ($pattern in $OwnPatterns)")
+        delete = text.index(
+            "Remove-Item -LiteralPath $AppDir -Recurse -Force")
+        self.assertLess(manifest_check, delete)
+        self.assertIn("if ($foreign.Count -eq 0)", text)
+        self.assertIn("Rename-Item -LiteralPath $AppDir", text)
+        self.assertIn("-removed-", text)
+        self.assertIn("Show-Message", text)
+        # Родительскую папку не трогаем вовсе: удаляется только свой каталог.
+        self.assertNotIn("Remove-Item -LiteralPath $Parent", text)
+        self.assertNotIn("Remove-Item -LiteralPath (Split-Path -Parent", text)
+
+
+    def test_proxy_ownership_rule_matches_panic(self) -> None:
+        with mock.patch("bypass_tray.panic.own_proxy_port",
+                        return_value=10818):
+            _path, text = self.build()
+        # Порт и хосты вписаны из правила владения panic.py, а не жёстко.
+        self.assertIn("$ProxyPort = 10818", text)
+        self.assertIn("$ProxyHosts = @('127.0.0.1', 'localhost', '[::1]')",
                       text)
+        self.assertIn("$ProxyHostsBare = @('127.0.0.1', 'localhost', '::1')",
+                      text)
+        self.assertIn("($ProxyHosts -contains $hostPart)", text)
+        self.assertIn("($ProxyHostsBare -contains $pacHost)", text)
+        self.assertIn("системный прокси настроен другой программой", text)
+        # ProxyEnable трогается только под проверкой «это наш сервер».
+        self.assertLess(text.index("if ($serverOurs)"),
+                        text.index("Set-ItemProperty -Path $key -Name ProxyEnable"))
 
     def test_messagebox_when_folder_left(self) -> None:
         _path, text = self.build()
@@ -80,18 +150,32 @@ class ScriptTests(unittest.TestCase):
         _path, text = self.build(include_data=True)
         order = (
             "жду завершения процесса",
-            "sc.exe delete zapret",
-            "windivert",
-            "Stop-Process -Name xray",
+            "Name='zapret'",
+            "windivert*",
+            "Get-Process -Name $name",
             "Remove-Item -LiteralPath $Shortcut",
             "/Delete /TN",
             "ProxyEnable",
             "Join-Path $env:APPDATA 'bypass-tray'",
-            "for ($i = 1; $i -le 5",
-            "PresentationFramework",
+            "foreach ($pattern in $OwnPatterns)",
+            'Show-Message "В папке программы',
         )
         positions = [text.index(marker) for marker in order]
         self.assertEqual(positions, sorted(positions))
+
+    def test_script_parses_in_powershell(self) -> None:
+        """Сгенерированный текст должен разбираться Windows PowerShell 5.1."""
+        if os.name != "nt":
+            self.skipTest("PowerShell проверяется только на Windows")
+        path, _text = self.build(include_data=True)
+        command = ("$null = [scriptblock]::Create((Get-Content -Raw "
+                   + uninstall._quote(str(path)) + "))")
+        completed = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", command],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(completed.returncode, 0,
+                         completed.stderr or completed.stdout)
+
 
     def test_data_removed_only_when_asked(self) -> None:
         _path, plain = self.build(include_data=False)

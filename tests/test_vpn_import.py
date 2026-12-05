@@ -126,9 +126,28 @@ class ParseInputTests(unittest.TestCase):
         result = vpn_import.parse_input("просто какой-то текст")
         self.assertFalse(result["ok"])
         self.assertEqual(result["kind"], "links")
-        self.assertTrue(result["error"])
+        self.assertEqual(result["error"], vpn_import.NO_SERVERS_ERROR)
         self.assertEqual(result["links"], [])
         self.assertTrue(any("строка 1" in w for w in result["warnings"]))
+
+    def test_one_valid_link_plus_garbage_keeps_valid(self) -> None:
+        link = vless()
+        result = vpn_import.parse_input(f"{link}\nмусор вместо ссылки")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["links"], [link])
+        self.assertEqual(len(result["servers"]), 1)
+        self.assertTrue(any("строка 2" in w for w in result["warnings"]),
+                        result["warnings"])
+
+    def test_links_without_parsed_servers_is_refusal(self) -> None:
+        # Ссылка распознана по схеме, но сервер из неё не собрался:
+        # сохранять пустой список нельзя — прежние серверы должны остаться.
+        bad = f"vless://{UUID}@de.example.com:99999?type=tcp#BadPort"
+        result = vpn_import.parse_input(bad)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["links"], [bad])
+        self.assertEqual(result["servers"], [])
+        self.assertEqual(result["error"], vpn_import.NO_SERVERS_ERROR)
 
     def test_limit_500_links(self) -> None:
         text = "\n".join(vless(f"h{i}.example.com", f"S{i}")
@@ -148,7 +167,8 @@ class ParseInputTests(unittest.TestCase):
         self.assertEqual(result["servers"], [])
         self.assertTrue(any("плагин" in w for w in result["warnings"]),
                         result["warnings"])
-        self.assertEqual(result["error"], "")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], vpn_import.NO_SERVERS_ERROR)
 
     def test_bad_port_is_warning(self) -> None:
         bad = f"vless://{UUID}@de.example.com:99999?type=tcp#BadPort"

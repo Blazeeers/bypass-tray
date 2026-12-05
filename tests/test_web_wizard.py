@@ -68,22 +68,27 @@ class TransferTests(unittest.TestCase):
     def setUp(self) -> None:
         self.body = block("function renderTransfer()", "function componentOf(")
 
-    def test_keep_and_reset_only_for_legacy(self) -> None:
-        self.assertIn("transfer.legacy_found && transfer.has_settings", self.body)
+    def test_keep_reset_import_for_legacy(self) -> None:
+        self.assertIn("if (!transfer.legacy_found)", self.body)
+        self.assertIn('data-action="transfer-import"', self.body)
         self.assertIn('data-action="transfer-keep"', self.body)
         self.assertIn('data-action="transfer-reset"', self.body)
-        # Запасная ветка «с чистого листа» кнопок не рисует.
-        clean_at = self.body.index("Начинаем с чистого листа")
-        self.assertNotIn("transfer-keep", self.body[clean_at:])
-        self.assertNotIn("transfer-reset", self.body[clean_at:])
+        # Запасная ветка «не найдено» возвращается до кнопок.
+        clean_at = self.body.index("Прежних настроек не найдено")
+        self.assertIn("return", self.body[clean_at:])
 
-    def test_legacy_summary_from_current(self) -> None:
+    def test_legacy_summary_from_source(self) -> None:
+        self.assertIn("transfer.legacy", self.body)
         self.assertIn("transfer.legacy_path", self.body)
-        self.assertIn("current.subscription", self.body)
-        self.assertIn("current.zapret_dir", self.body)
+        self.assertIn("summary.subscription", self.body)
+        self.assertIn("summary.zapret_dir", self.body)
+        self.assertIn("Найдены прежние настройки", self.body)
+        self.assertIn("серверов", self.body)
+        self.assertIn("профилей", self.body)
 
     def test_modes_are_sent(self) -> None:
         self.assertIn('api.action("wizard_transfer", { mode: "keep" })', WIZARD)
+        self.assertIn('api.action("wizard_transfer", { mode: "import" })', WIZARD)
         reset = block('case "transfer-reset":', 'case "install":')
         self.assertIn("await confirmAction({", reset)
         self.assertLess(reset.index("await confirmAction("),
@@ -118,6 +123,53 @@ class ComponentsTests(unittest.TestCase):
         self.assertIn("stateRef = state || stateRef;", WIZARD)
         self.assertIn('api.call("get_jobs")', WIZARD)
 
+    def test_table_reads_installed_contract(self) -> None:
+        # Таблица и готовность шага читают одну структуру: installed/version/
+        # latest/update_available, а не прежний плоский zapret/core/tgws.
+        body = block("function componentCell(", "function renderComponents(")
+        self.assertIn("data.installed", body)
+        self.assertIn("data.version", body)
+        self.assertIn("data.latest", body)
+        self.assertIn("data.update_available", body)
+        render = block("function renderComponents()", "function vpnSaved(")
+        self.assertIn("componentOf(item.id)", render)
+        self.assertIn("cells.installedText", render)
+
+
+@unittest.skipUnless(NODE, "node не установлен")
+class ComponentRenderTests(unittest.TestCase):
+    """Таблица компонентов: установлено — версия/«да», отсутствует — «нет»."""
+
+    def _cell(self, data: dict) -> dict:
+        start = WIZARD.index("function componentCell(")
+        end = WIZARD.index("function renderComponents(", start)
+        script = (
+            "const str = (v) => (v === undefined || v === null ? '' : String(v));"
+            "const esc = (s) => String(s);"
+            + WIZARD[start:end]
+            + "; process.stdout.write(JSON.stringify(componentCell("
+            + json.dumps(data, ensure_ascii=False) + ")));"
+        )
+        done = subprocess.run([NODE, "-e", script], capture_output=True,
+                              text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_installed_shows_version(self) -> None:
+        cell = self._cell({"installed": True, "version": "2.0.0",
+                           "latest": "2.0.9", "update_available": True})
+        self.assertEqual(cell["installedText"], "2.0.0")
+        self.assertEqual(cell["availableText"], "2.0.9")
+        self.assertEqual(cell["badge"], {"tone": "warn",
+                                         "text": "есть обновление"})
+
+    def test_missing_shows_no(self) -> None:
+        cell = self._cell({"installed": False, "version": "",
+                           "latest": None, "update_available": None})
+        self.assertEqual(cell["installedText"], "нет")
+        self.assertEqual(cell["availableText"], "—")
+        self.assertEqual(cell["badge"]["text"], "не установлено")
+
 
 class VpnTests(unittest.TestCase):
     def test_textarea_created_in_mount(self) -> None:
@@ -137,11 +189,28 @@ class VpnTests(unittest.TestCase):
         self.assertIn('api.action("wizard_vpn_save", { text })', body)
         self.assertIn("Вставьте ссылку или подписку", body)
 
+    def test_save_refreshes_status(self) -> None:
+        # После успешного сохранения «Далее» активна: статус перечитывается,
+        # введённый текст и сообщение об успехе остаются.
+        body = block("async function saveVpn()", "async function connectBest(")
+        self.assertIn('api.call("wizard_status")', body)
+        self.assertLess(body.index("vpnSave = await api.action"),
+                        body.index('api.call("wizard_status")'))
+        self.assertNotIn("vpnArea.value =", body)
+        self.assertIn("if (fresh) status = fresh;", body)
+
     def test_connect_best_server(self) -> None:
         body = block("async function connectBest()", "async function checkTelegram(")
-        self.assertIn('api.action("pick_best_server")', body)
-        self.assertIn('api.action("proxy_connect")', body)
-        self.assertIn("pick.accepted === false", body)
+        self.assertIn('api.action("connect_best")', body)
+        self.assertIn("result.accepted === false", body)
+        self.assertIn("vpnConnecting = true;", body)
+        self.assertIn('connected: true', body)
+
+    def test_connecting_state_visible(self) -> None:
+        body = block("function renderVpnSave()", "function renderVpn()")
+        self.assertIn("if (vpnConnecting) return", body)
+        self.assertIn("Подключаю…", body)
+        self.assertIn("Подключено · ", body)
 
     def test_saved_shape_follows_action_result(self) -> None:
         # api.action отдаёт accepted/error, а не ok: проверка по «ok»
@@ -149,6 +218,34 @@ class VpnTests(unittest.TestCase):
         body = block("function vpnSaved()", "function vpnCount(")
         self.assertIn("vpnSave.accepted !== false", body)
         self.assertIn("!vpnSave.error", body)
+
+
+class VerifyTests(unittest.TestCase):
+    """Шаг «Проверка»: строки по сервисам, подсказки, явное «Далее»."""
+
+    def test_rows_show_path_state_time(self) -> None:
+        body = block("function verifyRows()", "function renderVerify(")
+        self.assertIn("services", body)
+        self.assertIn("status.results.verify", body)
+        self.assertIn("row.path", body)
+        self.assertIn("VERIFY_TEXT[state]", body)
+        self.assertIn("verifyTime(row.ms)", body)
+        self.assertIn("row.hint", body)
+
+    def test_buttons_and_failed_label(self) -> None:
+        body = block("function renderVerify()", "function renderAutostart(")
+        self.assertIn("Проверить снова", body)
+        self.assertIn('data-action="test"', body)
+        self.assertIn('data-action="next"', body)
+        self.assertIn("Далее всё равно", body)
+        self.assertIn("verifyFailed()", body)
+
+    def test_test_does_not_advance_by_itself(self) -> None:
+        # Шаг переходит только явным «Далее»: runVerify не зовёт wizard_next.
+        body = block("async function runVerify()", "async function onClick(")
+        self.assertIn('api.action("wizard_test")', body)
+        self.assertNotIn('wizard_next', body)
+        self.assertNotIn('wizard_finish', body)
 
 
 class TelegramTests(unittest.TestCase):

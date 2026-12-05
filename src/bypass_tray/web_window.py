@@ -317,6 +317,12 @@ class WebPanel:
         """Создать окно и гнать цикл pywebview. Только главный поток."""
         if self._started:
             return
+        if runtime.is_test_mode():
+            # В тестовом прогоне настоящее окно WebView2 не создаём: даже
+            # hidden=True у pywebview может мелькнуть нативное окно, а гнать
+            # его цикл в тестах незачем.
+            startup_log.write("web", "тестовый режим: окно не создаётся")
+            return
         try:
             import webview  # ленивый импорт: без движка модуль не нужен
         except ImportError as exc:

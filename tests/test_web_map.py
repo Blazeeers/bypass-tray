@@ -51,9 +51,27 @@ class MapAssetTests(unittest.TestCase):
     def test_reduced_motion_in_js_and_css(self) -> None:
         self.assertIn("prefers-reduced-motion: reduce", DASH)
         self.assertIn("prefers-reduced-motion: no-preference", MAP_CSS)
-        # Поток включается только при разрешённом движении.
-        self.assertIn('reduceMotion.matches ? "is-active" : "is-active map-line--flow"',
+        # Класс потока ставится только при разрешённом движении; цвет ветки
+        # от него не зависит — он берётся из is-active/is-muted.
+        self.assertIn('flow && !reduceMotion.matches ? " map-line--flow" : ""',
                       DASH)
+        # В CSS поток висит на самом классе: прямая линия в покое (is-muted)
+        # тоже течёт. Прежний селектор с is-active оставлял её мёртвой.
+        self.assertIn(".map-line.map-line--flow {", MAP_CSS)
+        self.assertNotIn(".map-line.is-active.map-line--flow", MAP_CSS)
+
+    def test_direct_line_tokens_and_classes(self) -> None:
+        # Прямой путь — синий (--accent), активный — оранжевый (--warn).
+        tokens = (WEB / "css" / "tokens.css").read_text(encoding="utf-8")
+        self.assertRegex(tokens, r"--map-direct:\s*var\(--accent\)")
+        self.assertRegex(tokens, r"--map-direct-active:\s*var\(--warn\)")
+        for rule in (".map-line--direct {", ".map-line--direct.is-active {",
+                     '.map-line--dest[data-owner="direct"] {'):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, MAP_CSS)
+        # Класс ставится линии ветки и уходит в data-owner линии адресата.
+        self.assertIn('map-line--direct${active ? " is-active" : ""}', DASH)
+        self.assertIn('data-owner="${esc(owner)}"', DASH)
 
     def test_destroy_unsubscribes(self) -> None:
         self.assertIn("destroy() {", DASH)
@@ -77,14 +95,15 @@ class BranchActivityTests(unittest.TestCase):
         self.assertIn("lineState.direct = directActive;", DASH)
 
     def test_active_direct_line_flows(self) -> None:
-        # Линия direct красится общим циклом ветвей по lineState.direct:
-        # пока прямой путь работает и движение не отключено — по ней поток.
+        # Прямая линия течёт всегда: она есть в любом состоянии, поэтому класс
+        # потока не зависит от lineState.direct. Остальные — только активные.
         start = DASH.index("const branches = [")
         branches = DASH[start:DASH.index("];", start)]
-        self.assertIn("[direct, lineState.direct],", branches)
-        loop = DASH.index("for (const [box, active] of branches)")
+        self.assertIn('["direct", direct, lineState.direct],', branches)
+        loop = DASH.index("for (const [owner, box, active] of branches)")
         body = DASH[loop:DASH.index("tunTone", loop)]
-        self.assertIn('"is-active map-line--flow"', body)
+        self.assertIn('const flow = owner === "direct" || active;', body)
+        self.assertIn('map-line--flow', body)
 
     def test_no_system_proxy_in_activity(self) -> None:
         self.assertNotIn("status.system_proxy", DASH)
@@ -275,6 +294,89 @@ class DestinationsTests(unittest.TestCase):
                       MAP_CSS)
 
 
+class ProfileDestCardTests(unittest.TestCase):
+    """Включённые профили — отдельные блоки в колонке адресатов."""
+
+    def test_title_clamp_on_narrow_screen(self) -> None:
+        # На 1200px карточка ужимается: обычное имя адресата — две строки,
+        # имя профиля делит строку с бейджем — одна, с многоточием.
+        start = MAP_CSS.index("@media (max-width: 1200px) {")
+        block = MAP_CSS[start:MAP_CSS.index("\n}\n", start)]
+        regular = block[block.index(
+            ".map-dest:not(.map-dest--profile):not(.map-dest--note) "
+            ".map-dest__title"):block.index(".map-dest--profile .map-dest__title")]
+        self.assertIn("-webkit-line-clamp: 2;", regular)
+        profile = block[block.index(".map-dest--profile .map-dest__title"):]
+        self.assertIn("white-space: nowrap;", profile)
+        self.assertIn("text-overflow: ellipsis;", profile)
+
+    def test_profile_card_markup(self) -> None:
+        self.assertIn('<article class="map-dest map-dest--profile"', DASH)
+        self.assertIn('data-owner="${owner}"', DASH)
+        # Бейдж — короткая подпись ветки, по которой ходит профиль. У прямого
+        # пути бейджа нет: он и так виден по синей линии.
+        self.assertIn("PROFILE_PATH_BADGES[owner]", DASH)
+        self.assertIn('<span class="map-dest__badge">', DASH)
+        for label in ("Обход DPI", "VPN", "мост"):
+            with self.subTest(label=label):
+                self.assertIn(f'"{label}"', DASH)
+        self.assertNotIn('"Прямо"', DASH)
+
+    def test_more_note_has_no_owner(self) -> None:
+        # «и ещё N» — пометка без линии: draw() пропускает карточки без data-owner.
+        start = DASH.index('if (String(item.id) === "profile:more")')
+        block = DASH[start:DASH.index("if (item.profile)", start)]
+        self.assertIn("map-dest--note", block)
+        self.assertNotIn('data-owner="${owner}"', block)
+
+    def test_profile_count_in_signature(self) -> None:
+        start = DASH.index("function renderDestinations(")
+        block = DASH[start:DASH.index("function renderMap(", start)]
+        self.assertIn("const profileCount = dests.filter((item) => item && item.profile)"
+                      ".length;", block)
+        self.assertIn("JSON.stringify([profileCount, dests.map((item) => [", block)
+
+    def test_profiles_come_after_regular_cards(self) -> None:
+        # Обычные адресаты, под ними профили, «и ещё N» — последним.
+        self.assertIn("function destRank(item) {", DASH)
+        self.assertIn("if (item.profile) return 1;", DASH)
+        self.assertIn('return String(item.id) === "profile:more" ? 2 : 0;', DASH)
+
+
+class ChipShiftTests(unittest.TestCase):
+    """Чип сажается центром на свою линию сдвигом translateY."""
+
+    def test_chip_shift_uses_translate_y(self) -> None:
+        self.assertIn('el.style.transform = value ? `translateY(${value}px)` : "";',
+                      DASH)
+        self.assertIn("if (chipBox) shiftY(chipEl, box.cy - chipBox.cy);", DASH)
+        self.assertIn("if (tunPanel && tunChip) shiftY(tunPanel, tun.cy - tunChip.cy);",
+                      DASH)
+
+    def test_shifts_cleared_before_mobile_return(self) -> None:
+        start = DASH.index("function draw() {")
+        block = DASH[start:DASH.index("const width = mapEl.clientWidth", start)]
+        # Сначала снимаем прошлый сдвиг — иначе transform копится от кадра к кадру.
+        self.assertLess(block.index("clearShifts();"),
+                        block.index("if (!svg.getClientRects().length) return;"))
+
+    def test_shifts_reset_when_svg_hidden(self) -> None:
+        # Прошлый сдвиг снимается до проверки видимости SVG: на узком экране
+        # (<900px) SVG скрыт, и чипы остаются в обычном потоке. offsetParent у
+        # SVGElement не работает, поэтому видимость — по getClientRects().
+        start = DASH.index("function clearShifts() {")
+        block = DASH[start:DASH.index("function shiftY(", start)]
+        for selector in ("#dash-chip-direct", "#dash-chip-zapret",
+                         "#dash-chip-vpn", "#dash-chip-tgws", ".map-tun-panel"):
+            with self.subTest(selector=selector):
+                self.assertIn(f'"{selector}"', DASH)
+        self.assertIn('el.style.transform = "";', block)
+
+    def test_shift_value_is_zero_on_align(self) -> None:
+        # Совпало — transform пустой, а не translateY(0px): чистый DOM.
+        self.assertIn('const value = Math.round(dy * 10) / 10;', DASH)
+
+
 class ScenarioCompareTests(unittest.TestCase):
     """Подпись под чипами и таблица «Чем отличаются?» на Главной."""
 
@@ -327,7 +429,9 @@ class ProbeCardTests(unittest.TestCase):
     def test_probe_button_keyed_on_item_flag(self) -> None:
         # Кнопка включается полем ``item.probe``, а не списком id: снимок
         # выставляет флаг и для Telegram (tgws), карточка получает кнопку.
-        start = DASH.index("function renderDestinations(")
+        # Карточку собирает destCard, а renderDestinations только раскладывает её
+        # по группам — проверяем обе вместе, до renderMap.
+        start = DASH.index("function destCard(")
         end = DASH.index("function renderMap(", start)
         block = DASH[start:end]
         self.assertIn('const button = item.probe && phase !== "running"', block)
@@ -392,8 +496,33 @@ class PanicButtonTests(unittest.TestCase):
 
     def test_result_texts(self) -> None:
         self.assertIn("Выключено:", DASH)
-        self.assertIn("Интернет напрямую не отвечает", self.run_panic)
+        self.assertIn("Отключено, но интернет напрямую не отвечает",
+                      self.run_panic)
         self.assertIn("internet_direct === false", self.run_panic)
+
+    def test_partial_failure_draws_all_results(self) -> None:
+        # Список шагов рисуется раньше тоста: частичный сбой его не прячет.
+        self.assertIn("renderPanicReport(results, result.internet_direct);",
+                      self.run_panic)
+        self.assertIn("Отключено всё, кроме:", self.run_panic)
+        self.assertIn('panicTone(item) === "error"', self.run_panic)
+        self.assertLess(self.run_panic.index("renderPanicReport("),
+                        self.run_panic.index("Отключено всё, кроме:"))
+        # Отказ без списка шагов (изоляция) — единственный случай «не удалось».
+        self.assertIn("!Array.isArray(result.results)", self.run_panic)
+
+    def test_report_marks_and_warning_line(self) -> None:
+        self.assertIn('id="dash-panic-report"', DASH)
+        for marker in ('mark: "✓", word: "остановлено"',
+                       'mark: "!", word: "не удалось"',
+                       'mark: "–", word: "пропущено"'):
+            self.assertIn(marker, DASH)
+        # Предупреждение о прямом интернете — отдельная строка списка,
+        # независимо от того, упал ли какой-то шаг.
+        self.assertIn("интернет напрямую", DASH)
+        self.assertIn("не отвечает", DASH)
+        self.assertIn(".panic-line--skipped .panic-line__mark", MAP_CSS)
+        self.assertIn(".panic-line--warning .panic-line__mark", MAP_CSS)
 
     def test_disabled_and_spinner_while_busy(self) -> None:
         self.assertIn("button.disabled = panicBusy || pending > 0;", self.render_panic)

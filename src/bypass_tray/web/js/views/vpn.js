@@ -36,15 +36,26 @@ export function mount(root, ctx) {
   let snap = {};
   let servers = [];
   let subscription = false;
+  let subscriptionState = { state: "empty", at: 0, error: "" };
   let parsed = null; // последний ответ vpn_import, пока его не сохранили
   let acting = false;
   let checking = false;
   let ready = false;
+  let connecting = false; // ждём реального ответа connect_best
+  let connectError = "";
   let telegram = null;
   let tgBusy = false;
   let tgLoading = false;
   let tgLoadedAt = 0;
   let tgSignature = "";
+
+  // Ключевой кэш строк: перерисовка снимка раз в 1,5 с не должна терять
+  // фокус с кнопок и поле ввода. Узлы пересоздаются, только если изменились.
+  const rowCache = new Map(); // key строки -> {node, signature}
+  let rowsSignature = "";
+  let listMode = "";
+  let statusSignature = "";
+  let subSignature = "";
 
   // Форма импорта статична: перерисовка снимка не должна стирать textarea
   // и введённый в неё текст. Перерисовываются только статус, сообщения и список.
@@ -71,6 +82,7 @@ export function mount(root, ctx) {
         <span class="toolbar__spacer"></span>
         <button class="button" id="vpn-clear" type="button" data-vpn="clear" hidden>Очистить список</button>
       </div>
+      <div id="vpn-sub-state"></div>
       <div id="vpn-list"></div>
     </section>
     <section class="card" id="tg-card">
@@ -83,6 +95,7 @@ export function mount(root, ctx) {
   const textarea = root.querySelector("#vpn-text");
   const statusBox = root.querySelector("#vpn-status");
   const messageBox = root.querySelector("#vpn-msg");
+  const subBox = root.querySelector("#vpn-sub-state");
   const list = root.querySelector("#vpn-list");
   const checkButton = root.querySelector("#vpn-check");
   const saveButton = root.querySelector("#vpn-save");
@@ -92,9 +105,20 @@ export function mount(root, ctx) {
   function renderStatus() {
     const proxy = snap.proxy || {};
     const running = Boolean(proxy.running);
-    const busy = acting || Boolean(proxy.busy);
-    const tone = busy ? "wait" : running ? "on" : "off";
-    const label = busy && !running ? "Подключение…" : statusText(proxy);
+    const busy = acting || connecting || Boolean(proxy.busy);
+    // «Подключаю…» держится, пока connect_best не вернул реальный итог:
+    // proxy.running может быть старым состоянием до завершения переключения.
+    const tone = connecting ? "wait" : connectError ? "off"
+      : busy && !running ? "wait" : running ? "on" : "off";
+    const label = connecting
+      ? "Подключаю…"
+      : connectError
+        ? `не удалось подключиться: ${connectError}`
+        : statusText(proxy);
+    const bestLabel = connectError ? "Повторить" : "Выбрать лучший";
+    const signature = [tone, label, running, busy, bestLabel].join("|");
+    if (signature === statusSignature) return;
+    statusSignature = signature;
     statusBox.innerHTML = `
       <div class="status">
         <span class="dot dot--${tone}"></span>
@@ -106,12 +130,43 @@ export function mount(root, ctx) {
           ${running ? "Отключить" : "Подключить"}
         </button>
         <button class="button" type="button" data-vpn="best" ${busy ? "disabled" : ""}>
-          ${icon("zap", "icon icon--sm")}<span>Выбрать лучший</span>
+          ${icon("zap", "icon icon--sm")}<span>${esc(bestLabel)}</span>
         </button>
       </div>`;
   }
 
+  function rowKey(server) {
+    const index = server && server.index;
+    if (index !== undefined && index !== null && index !== "") {
+      return String(index);
+    }
+    return [server.name, server.host, server.port].join("|");
+  }
+
+  function rowSignature(server) {
+    return JSON.stringify([
+      server.index, server.name, server.protocol, server.host, server.port,
+      Boolean(server.active), Boolean(server.subscription),
+    ]);
+  }
+
   function serverRow(server) {
+    const row = document.createElement("div");
+    row.className = "vpn-row";
+    row.dataset.key = rowKey(server);
+    row.innerHTML = `
+      <span class="dot"></span>
+      <div class="vpn-row__meta">
+        <span class="vpn-row__name"></span>
+        <span class="vpn-row__sub" hidden>подписка</span>
+        <span class="inline-note"></span>
+      </div>
+      <button class="button button--small" type="button" data-vpn="use"></button>`;
+    applyRow(row, server);
+    return row;
+  }
+
+  function applyRow(row, server) {
     const rawName = String(server.name || "").trim();
     const name = rawName || `сервер ${server.index || ""}`.trim();
     const meta = [String(server.protocol || ""), hostPort(server)]
@@ -119,18 +174,127 @@ export function mount(root, ctx) {
       .join(" · ");
     const active = Boolean(server.active);
     const disabled = active || !rawName;
-    return `
-      <div class="vpn-row${active ? " vpn-row--active" : ""}">
-        <span class="${active ? "dot dot--on" : "dot dot--off"}"></span>
-        <div class="vpn-row__meta">
-          <span class="vpn-row__name">${esc(name)}</span>
-          <span class="inline-note">${esc(meta)}</span>
-        </div>
-        <button class="button button--small" type="button" data-vpn="use"
-                data-name="${esc(rawName)}" ${disabled ? "disabled" : ""}>
-          ${active ? "Подключён" : "Подключить"}
-        </button>
-      </div>`;
+    const dot = row.querySelector(".dot");
+    dot.className = active ? "dot dot--on" : "dot dot--off";
+    row.classList.toggle("vpn-row--active", active);
+    row.querySelector(".vpn-row__name").textContent = name;
+    const badge = row.querySelector(".vpn-row__sub");
+    badge.hidden = !server.subscription;
+    row.querySelector(".inline-note").textContent = meta;
+    const button = row.querySelector('button[data-vpn="use"]');
+    button.dataset.name = rawName;
+    button.disabled = disabled;
+    button.textContent = active ? "Подключён" : "Подключить";
+  }
+
+  function renderSubState() {
+    const signature = [subscription, subscriptionState.state,
+      subscriptionState.error, subscriptionState.at].join("|");
+    if (signature === subSignature) return;
+    subSignature = signature;
+    if (!subscription) {
+      subBox.innerHTML = "";
+      return;
+    }
+    if (subscriptionState.state === "loading") {
+      subBox.innerHTML = `
+        <div class="vpn-row vpn-row--skeleton">
+          <span class="spinner"></span>
+          <span class="inline-note">загружаю узлы подписки…</span>
+        </div>`;
+      return;
+    }
+    if (subscriptionState.state === "failed") {
+      subBox.innerHTML = `
+        <div class="vpn-row vpn-row--failed">
+          <span class="dot dot--off"></span>
+          <div class="vpn-row__meta">
+            <span class="vpn-row__name">не удалось загрузить:
+              ${esc(subscriptionState.error || "ошибка загрузки")}</span>
+          </div>
+          <button class="button button--small" type="button" data-vpn="sub-retry">
+            Повторить
+          </button>
+        </div>`;
+      return;
+    }
+    if (subscriptionState.state === "empty") {
+      subBox.innerHTML = `<div class="vpn-note">в подписке пока нет узлов</div>`;
+      return;
+    }
+    subBox.innerHTML = "";
+  }
+
+  function setListMode(mode) {
+    if (mode === listMode) return;
+    listMode = mode;
+    rowCache.clear();
+    rowsSignature = "";
+    if (mode === "loading") {
+      list.innerHTML = `
+        <div class="toolbar">
+          <span class="spinner"></span>
+          <span class="inline-note">загружаю серверы…</span>
+        </div>`;
+    } else if (mode === "empty") {
+      list.innerHTML = `
+        <div class="empty">
+          ${icon("globe", "icon")}
+          <span class="empty__title">Пока нет серверов — вставьте ссылку выше</span>
+        </div>`;
+    } else {
+      list.innerHTML = "";
+    }
+  }
+
+  function renderServers() {
+    if (!ready) {
+      setListMode("loading");
+      return;
+    }
+    if (!servers.length) {
+      setListMode("empty");
+      return;
+    }
+    setListMode("rows");
+    const signature = servers.map(rowSignature).join("\n");
+    if (signature === rowsSignature && rowCache.size === servers.length) return;
+    // Фокус и каретку сохраняем до правок: если активный узел остался на
+    // месте, после раннего возврата выше их вообще не пришлось бы трогать.
+    const active = document.activeElement;
+    const caret = active && typeof active.selectionStart === "number"
+      ? { start: active.selectionStart, end: active.selectionEnd,
+          direction: active.selectionDirection }
+      : null;
+    const nextKeys = new Set(servers.map(rowKey));
+    for (const [key, entry] of rowCache) {
+      if (!nextKeys.has(key)) {
+        entry.node.remove();
+        rowCache.delete(key);
+      }
+    }
+    servers.forEach((server, position) => {
+      const key = rowKey(server);
+      const itemSignature = rowSignature(server);
+      let entry = rowCache.get(key);
+      if (!entry) {
+        entry = { node: serverRow(server), signature: itemSignature };
+        rowCache.set(key, entry);
+      } else if (entry.signature !== itemSignature) {
+        applyRow(entry.node, server);
+        entry.signature = itemSignature;
+      }
+      const current = list.childNodes[position] || null;
+      if (current !== entry.node) list.insertBefore(entry.node, current);
+    });
+    rowsSignature = signature;
+    if (active && active !== document.activeElement
+        && typeof active.focus === "function") {
+      active.focus({ preventScroll: true });
+      if (caret && typeof active.setSelectionRange === "function") {
+        active.setSelectionRange(caret.start, caret.end, caret.direction);
+      }
+    }
   }
 
   // ---- Telegram -----------------------------------------------------------
@@ -329,21 +493,8 @@ export function mount(root, ctx) {
 
   function render() {
     renderStatus();
-    if (!ready) {
-      list.innerHTML = `
-        <div class="toolbar">
-          <span class="spinner"></span>
-          <span class="inline-note">загружаю серверы…</span>
-        </div>`;
-    } else if (!servers.length) {
-      list.innerHTML = `
-        <div class="empty">
-          ${icon("globe", "icon")}
-          <span class="empty__title">Пока нет серверов — вставьте ссылку выше</span>
-        </div>`;
-    } else {
-      list.innerHTML = servers.map(serverRow).join("");
-    }
+    renderSubState();
+    renderServers();
     clearButton.hidden = !(servers.length || subscription);
     saveButton.disabled = acting || !(parsed && parsed.accepted);
     renderTelegram();
@@ -381,10 +532,16 @@ export function mount(root, ctx) {
       const data = await api.action("vpn_servers");
       servers = data && Array.isArray(data.servers) ? data.servers : [];
       subscription = Boolean(data && data.subscription);
+      subscriptionState = {
+        state: String((data && data.subscription_state) || "empty"),
+        at: Number(data && data.subscription_at) || 0,
+        error: String((data && data.subscription_error) || ""),
+      };
     } catch (err) {
       failure(err, "Не удалось загрузить серверы");
       servers = [];
       subscription = false;
+      subscriptionState = { state: "empty", at: 0, error: "" };
     }
     ready = true;
     render();
@@ -411,9 +568,16 @@ export function mount(root, ctx) {
   async function save() {
     if (!parsed || !parsed.accepted || acting) return;
     const text = textarea.value.trim();
+    const links = (parsed.servers || [])
+      .map((server) => server.link).filter(Boolean);
+    // Пустой список не отправляем: иначе vpn_save затёр бы прежние серверы.
+    if (parsed.kind !== "subscription" && !links.length) {
+      failure("ни одного сервера не распознано — прежние сохранены", "Серверы");
+      return;
+    }
     const payload = parsed.kind === "subscription"
       ? { subscription: text }
-      : { links: (parsed.servers || []).map((server) => server.link).filter(Boolean) };
+      : { links };
     acting = true;
     render();
     try {
@@ -437,6 +601,7 @@ export function mount(root, ctx) {
   async function connect(name) {
     if (!name || acting) return;
     acting = true;
+    connectError = "";
     render();
     try {
       const picked = await api.action("select_server", { name });
@@ -464,6 +629,7 @@ export function mount(root, ctx) {
     if (acting) return;
     const running = Boolean(snap.proxy && snap.proxy.running);
     acting = true;
+    connectError = "";
     render();
     try {
       const result = await api.action(running ? "proxy_disconnect" : "proxy_connect");
@@ -480,20 +646,65 @@ export function mount(root, ctx) {
     }
   }
 
-  async function pickBest() {
+  async function connectBest() {
     if (acting) return;
     acting = true;
+    connecting = true;
+    connectError = "";
     render();
     try {
-      const result = await api.action("pick_best_server");
+      // Одна операция: бэкенд ждёт, пока прокси реально поднимется на
+      // выбранном сервере. Раньше «подключено» появлялось до ответа Xray.
+      const result = await api.action("connect_best");
       if (!result || result.accepted === false) {
-        failure((result && result.error) || "лучший сервер не выбран", "VPN");
+        connectError = String((result && result.error) || "не удалось подключиться");
+        failure(connectError, "VPN");
         return;
       }
-      notify("Выбран лучший сервер", "ok");
+      notify(`Подключено · ${result.server || "сервер"}`, "ok");
+      const fresh = await api.snapshot();
+      if (fresh && typeof fresh === "object") snap = fresh;
       await loadServers();
     } catch (err) {
-      failure(err, "Лучший сервер не выбран");
+      connectError = String(err && err.message ? err.message : err);
+      failure(err, "VPN не подключён");
+    } finally {
+      connecting = false;
+      acting = false;
+      render();
+    }
+  }
+
+  async function waitSubscription() {
+    const deadline = Date.now() + 30000;
+    while (!controller.signal.aborted && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await loadServers();
+      if (subscriptionState.state !== "loading") return;
+    }
+  }
+
+  async function retrySubscription() {
+    if (acting) return;
+    acting = true;
+    subscriptionState = { ...subscriptionState, state: "loading", error: "" };
+    render();
+    try {
+      const result = await api.action("vpn_subscription_refresh");
+      if (!result || result.accepted === false) {
+        subscriptionState = {
+          ...subscriptionState,
+          state: "failed",
+          error: String((result && result.error) || "не удалось загрузить подписку"),
+        };
+        failure(subscriptionState.error, "Подписка");
+        return;
+      }
+      await waitSubscription();
+    } catch (err) {
+      subscriptionState = { ...subscriptionState, state: "failed",
+        error: String(err && err.message ? err.message : err) };
+      failure(err, "Подписка не обновлена");
     } finally {
       acting = false;
       render();
@@ -526,8 +737,9 @@ export function mount(root, ctx) {
     if (!button || button.disabled) return;
     const action = button.dataset.vpn;
     if (action === "toggle") toggleProxy();
-    else if (action === "best") pickBest();
+    else if (action === "best") connectBest();
     else if (action === "use") connect(button.dataset.name || "");
+    else if (action === "sub-retry") retrySubscription();
     else if (action === "clear") clearList();
   }, { signal: controller.signal });
 

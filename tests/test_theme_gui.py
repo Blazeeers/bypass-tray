@@ -43,6 +43,7 @@ class ThemeRebuildTests(unittest.TestCase):
     """После перестройки панели живёт только новая страница настроек."""
 
     def setUp(self) -> None:
+        enable_test_mode()
         import tkinter as tk
 
         from tests.smoke_test import FakeController

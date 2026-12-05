@@ -1714,6 +1714,30 @@ details:not([open]) > .accordion__body {
   flex: 0 0 auto;
 }
 
+.vpn-row__sub {
+  align-self: flex-start;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+}
+
+.vpn-row--skeleton {
+  color: var(--text-muted);
+}
+
+.vpn-row--failed .vpn-row__name {
+  color: var(--error);
+  white-space: normal;
+}
+
+.vpn-note {
+  padding: var(--space-2) 0;
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+}
+
 /* ---- Telegram: значения для клиента --------------------------------- */
 
 .tg-row {
@@ -1790,5 +1814,110 @@ details:not([open]) > .accordion__body {
   justify-content: flex-end;
   gap: var(--space-2);
   margin-top: var(--space-4);
+}
+
+/* ---- форма своего профиля -------------------------------------------- */
+
+/* Форма выше диалога подтверждения: шире и со скроллом, если не влезла. */
+.dialog--form {
+  width: min(560px, calc(100vw - var(--space-5) * 2));
+  max-height: calc(100vh - var(--space-5) * 2);
+  overflow: auto;
+}
+
+.dialog__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* Многострочное поле: рамка как у .search, но растёт по содержимому. */
+.dialog__textarea {
+  height: auto;
+  min-height: 64px;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+/* Путь сохранённого файла экспорта: моноширинный, переносится по любому
+   символу — адрес в «Загрузках» длинный, обрезать его нельзя. */
+.export-saved {
+  color: var(--text-2);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+/* Радио-карточки пути: три варианта в ряд, выбранный подсвечен. */
+.path-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.path-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.path-card:hover {
+  border-color: var(--border-strong);
+}
+
+.path-card:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.path-card input {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.path-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.path-card__title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.path-card__hint {
+  color: var(--text-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+/* Список ошибок импорта: строки списком, цвет ошибки. */
+.dialog__errors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+  color: var(--error);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+/* display у блоков выше перебивает [hidden]: возвращаем скрытие. */
+.inline-warn[hidden],
+.dialog__errors[hidden] {
+  display: none;
 }
 

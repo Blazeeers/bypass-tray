@@ -19,6 +19,12 @@
   --error: #F97066;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
 
+  /* Схема подключения: прямой путь — синий, активный прямой путь — оранжевый.
+     Оба токена ссылаются на палитру темы, поэтому светлая тема берёт свои
+     --accent/--warn без отдельного блока. */
+  --map-direct: var(--accent);
+  --map-direct-active: var(--warn);
+
   /* Типографика. */
   --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
     "Helvetica Neue", Arial, sans-serif;

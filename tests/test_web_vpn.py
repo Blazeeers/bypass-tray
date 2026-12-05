@@ -37,8 +37,8 @@ class NavigationTests(unittest.TestCase):
 class BackendCallsTests(unittest.TestCase):
     def test_all_actions_wired(self) -> None:
         for action in ("vpn_import", "vpn_save", "vpn_servers", "vpn_clear",
-                       "select_server", "pick_best_server",
-                       "proxy_connect", "proxy_disconnect"):
+                       "vpn_subscription_refresh", "select_server",
+                       "connect_best", "proxy_connect", "proxy_disconnect"):
             with self.subTest(action=action):
                 self.assertIn(f'"{action}"', VPN)
 
@@ -75,8 +75,45 @@ class StatusTests(unittest.TestCase):
         self.assertIn("button--hero", VPN)
         self.assertIn('running ? "Отключить" : "Подключить"', VPN)
         self.assertIn("Выбрать лучший", VPN)
+        self.assertIn("Повторить", VPN)
         self.assertIn('api.action(running ? "proxy_disconnect" : "proxy_connect")',
                       VPN)
+
+    def test_connecting_text_until_real_result(self) -> None:
+        body = block("function renderStatus()", "function rowKey(")
+        self.assertIn('"Подключаю…"', body)
+        self.assertIn("не удалось подключиться", body)
+        self.assertIn("connecting", body)
+
+    def test_connect_best_used_on_screen(self) -> None:
+        body = block("async function connectBest()", "async function waitSubscription(")
+        self.assertIn('api.action("connect_best")', body)
+        self.assertIn('notify(`Подключено · ${result.server || "сервер"}`, "ok")', body)
+        self.assertIn("connectError", body)
+
+
+class RowDiffTests(unittest.TestCase):
+    """Список обновляется по ключам, а не пересозданием innerHTML."""
+
+    def test_keyed_map_kept(self) -> None:
+        self.assertIn("const rowCache = new Map();", VPN)
+        self.assertIn("rowCache.set(key, entry)", VPN)
+        self.assertIn("rowCache.get(key)", VPN)
+        self.assertIn("rowCache.delete(key)", VPN)
+
+    def test_unchanged_rows_are_skipped(self) -> None:
+        body = block("function renderServers()", "function render() {")
+        self.assertIn("if (signature === rowsSignature && rowCache.size === servers.length) return;",
+                      body)
+        self.assertIn("entry.signature !== itemSignature", body)
+        self.assertNotIn("list.innerHTML = servers.map", VPN)
+
+    def test_focus_and_caret_saved(self) -> None:
+        body = block("function renderServers()", "function render() {")
+        self.assertIn("document.activeElement", body)
+        self.assertIn("active.selectionStart", body)
+        self.assertIn("active.setSelectionRange", body)
+        self.assertIn("active.focus(", body)
 
 
 class ImportUiTests(unittest.TestCase):
@@ -108,6 +145,55 @@ class ImportUiTests(unittest.TestCase):
         body = block('textarea.addEventListener("input"', "loadServers();")
         self.assertIn("parsed = null;", body)
         self.assertIn("saveButton.disabled = true;", body)
+
+
+class ImportRefusalTests(unittest.TestCase):
+    """Пустой разбор не доходит до vpn_save и не трогает текущий список."""
+
+    def test_save_guard_rejects_empty_links(self) -> None:
+        body = block("async function save()", "async function connect(")
+        self.assertIn('parsed.kind !== "subscription" && !links.length', body)
+        self.assertIn("ни одного сервера не распознано", body)
+        self.assertIn('api.action("vpn_save", payload)', body)
+
+    def test_failed_check_keeps_existing_list(self) -> None:
+        check = block("async function check()", "async function save()")
+        self.assertIn("parsed = result", check)
+        self.assertIn("renderMessage();", check)
+        # Список перечитывается только из сохранённого конфига: разбор
+        # вставки не подменяет `servers` и не вызывает vpn_save.
+        self.assertNotIn("vpn_save", check)
+        self.assertNotIn("servers =", check)
+
+
+class SubscriptionUiTests(unittest.TestCase):
+    def test_rows_have_subscription_badge(self) -> None:
+        self.assertIn('class="vpn-row__sub"', VPN)
+        self.assertIn("подписка", VPN)
+        self.assertIn("badge.hidden = !server.subscription", VPN)
+
+    def test_four_states_rendered(self) -> None:
+        body = block("function renderSubState()", "function setListMode(")
+        self.assertIn('subscriptionState.state === "loading"', body)
+        self.assertIn('subscriptionState.state === "failed"', body)
+        self.assertIn('subscriptionState.state === "empty"', body)
+        self.assertIn("загружаю узлы подписки…", body)
+        self.assertIn("не удалось загрузить:", body)
+        self.assertIn("Повторить", body)
+        self.assertIn("в подписке пока нет узлов", body)
+        self.assertIn('data-vpn="sub-retry"', body)
+
+    def test_retry_calls_backend_and_waits(self) -> None:
+        body = block("async function retrySubscription()", "async function clearList(")
+        self.assertIn('api.action("vpn_subscription_refresh")', body)
+        self.assertIn("await waitSubscription();", body)
+        self.assertIn('state: "loading"', body)
+
+    def test_state_fields_come_from_vpn_servers(self) -> None:
+        body = block("async function loadServers()", "async function check()")
+        self.assertIn("data.subscription_state", body)
+        self.assertIn("data.subscription_at", body)
+        self.assertIn("data.subscription_error", body)
 
 
 class ServersListTests(unittest.TestCase):
@@ -194,6 +280,7 @@ class LifecycleTests(unittest.TestCase):
 class StyleTests(unittest.TestCase):
     def test_vpn_rules_present(self) -> None:
         for rule in (".vpn-text", ".vpn-row", ".vpn-row__meta",
+                     ".vpn-row__sub", ".vpn-row--skeleton", ".vpn-note",
                      ".vpn-msg--error", ".inline-warn", ".vpn-actions",
                      ".tg-row", ".tg-row__value", ".tg-steps", ".tg-status"):
             with self.subTest(rule=rule):

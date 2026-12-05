@@ -69,6 +69,22 @@ jobs:
           }
           Write-Host "OK: $index ($((Get-Item $index).Length) байт)"
 
+      - name: Проверка состава сборки
+        shell: pwsh
+        run: |
+          $required = @(
+            "dist/Обходы/Обходы.exe",
+            "dist/Обходы/web/index.html",
+            "dist/Обходы/bin/tun2socks.exe",
+            "dist/Обходы/bin/wintun.dll"
+          )
+          $missing = @($required | Where-Object { -not (Test-Path $_) })
+          if ($missing.Count -gt 0) {
+            Write-Error ("В сборке нет обязательных файлов: " + ($missing -join ", "))
+            exit 1
+          }
+          Write-Host "OK: состав сборки полный"
+
       - name: Архив
         id: archive
         shell: pwsh
@@ -77,12 +93,29 @@ jobs:
           if (-not $match) { Write-Error "Не нашёл version в pyproject.toml"; exit 1 }
           $version = $match.Matches[0].Groups[1].Value
           if (-not (Test-Path "dist\Обходы")) { Write-Error "Нет dist\Обходы — собирать нечего"; exit 1 }
-          $zip = "dist/bypass-tray-$version-windows.zip"
+          $zip = "dist/obhody-$version.zip"
           Remove-Item $zip -ErrorAction SilentlyContinue
           # Без \* в архив попадает сама папка «Обходы» — её и ждёт update.ps1.
           Compress-Archive -Path "dist\Обходы" -DestinationPath $zip
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          try {
+            $entries = @($archive.Entries |
+              ForEach-Object { $_.FullName.Replace('\', '/') })
+          } finally { $archive.Dispose() }
+          $required = @(
+            "Обходы/Обходы.exe",
+            "Обходы/web/index.html",
+            "Обходы/bin/tun2socks.exe",
+            "Обходы/bin/wintun.dll"
+          )
+          $missing = @($required | Where-Object { $entries -notcontains $_ })
+          if ($missing.Count -gt 0) {
+            Write-Error ("В архиве нет обязательных файлов: " + ($missing -join ", "))
+            exit 1
+          }
           "zip=$zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          Write-Host "Архив: $zip"
+          Write-Host "Архив: $zip; состав полный"
 
       - name: Артефакт сборки
         uses: actions/upload-artifact@v4

@@ -12,9 +12,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from bypass_tray import web_window  # noqa: E402
+from tests.helpers import enable_test_mode  # noqa: E402
+
+enable_test_mode()
 
 
 class FactoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        enable_test_mode()
+
     def test_tk_engine_returns_tk_panel(self) -> None:
         sentinel = object()
         with mock.patch.object(web_window, "_make_tk",
@@ -54,6 +60,9 @@ class FactoryTests(unittest.TestCase):
 
 
 class WebPanelTests(unittest.TestCase):
+    def setUp(self) -> None:
+        enable_test_mode()
+
     def panel(self) -> web_window.WebPanel:
         class App:
             cfg = {"theme_mode": "auto"}
@@ -86,6 +95,9 @@ class WebPanelTests(unittest.TestCase):
 
 
 class WebClosingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        enable_test_mode()
+
     def panel(self, app, window=None):
         panel = web_window.WebPanel(app)
         if window is not None:
@@ -221,6 +233,9 @@ class WebClosingTests(unittest.TestCase):
 
 
 class TrayAppPanelTests(unittest.TestCase):
+    def setUp(self) -> None:
+        enable_test_mode()
+
     def test_tk_engine_builds_tk_panel_without_window(self) -> None:
         """TrayApp() в режиме tk не должен поднимать окно и webview."""
         from bypass_tray import app as app_module
@@ -236,6 +251,9 @@ class TrayAppPanelTests(unittest.TestCase):
 
 
 class AvailabilityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        enable_test_mode()
+
     def test_missing_runtime(self) -> None:
         with mock.patch.object(web_window.bridge, "webview_runtime_present",
                                return_value=False):

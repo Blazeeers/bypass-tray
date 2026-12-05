@@ -69,6 +69,9 @@ EXPECTED_ACTIONS = (
     "profile_delete",
     "profile_templates",
     "profile_from_template",
+    "profile_export",
+    "profile_export_file",
+    "profile_import",
     "health_check",
     "check_target",
     "install_components",
@@ -104,10 +107,12 @@ EXPECTED_ACTIONS = (
     "check_app_update",
     "disable_all",
     "uninstall",
+    "connect_best",
     "vpn_import",
     "vpn_save",
     "vpn_servers",
     "vpn_clear",
+    "vpn_subscription_refresh",
 )
 
 
@@ -146,6 +151,13 @@ class SnapshotTests(unittest.TestCase):
         for call in latest.call_args_list:
             self.assertFalse(call.kwargs.get("blocking", True),
                              "snapshot не должен просить блокирующую проверку")
+
+    def test_app_update_block_has_install_dir(self) -> None:
+        """Диалог удаления показывает фактическую папку программы."""
+        with mock.patch.object(api.app_update, "cached", return_value={}):
+            block = api.Api._app_update_block()
+        self.assertTrue(block["dir"])
+        self.assertEqual(block["dir"], str(api.app_paths.app_dir()))
 
 
 class TrafficSnapshotTests(unittest.TestCase):

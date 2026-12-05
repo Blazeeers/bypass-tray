@@ -49,6 +49,7 @@ class TunTestBase(unittest.TestCase):
         self.patch("_set_address", self._record("set_address"))
         self.patch("_add_route", self._record("add_route"))
         self.patch("_del_route", self._record("del_route"))
+        self.patch("_route_exists", lambda cidr, alias: False)
         self.patch("_set_dns", self._record("set_dns"))
         self.patch("_restore_dns", self._record("restore_dns"))
         self.patch("_delete_adapter", self._record("delete_adapter"))

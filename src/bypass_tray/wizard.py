@@ -224,6 +224,17 @@ class Wizard:
         results[step] = {"error": str(error)}
         return self.data["step"]
 
+    def clear_failure(self) -> str:
+        """Снять отметку ``failed:``, оставшись на том же шаге.
+
+        Нужна повторной проверке: новый прогон доказывает, что шаг жив, и
+        «Далее» снова должна работать без обязательного «Назад».
+        """
+        step = self.current_step()
+        if str(self.data.get("step") or "").startswith("failed:"):
+            self.data["step"] = step
+        return self.data["step"]
+
     def skip(self, step: str | None = None) -> str:
         """Пропустить шаг. Подбор стратегии пропускать нельзя."""
         step = str(step or self.current_step())

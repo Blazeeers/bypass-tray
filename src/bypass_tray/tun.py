@@ -22,6 +22,7 @@ Windows (wiki «Examples», v2.7.0), дословно:
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import time
@@ -107,24 +108,31 @@ def _drop_state() -> None:
         pass
 
 
+def _state_pid(state: dict) -> int:
+    try:
+        return int(state.get("pid") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def status() -> dict:
     """Состояние туннеля для панели и надзирателя.
 
     ``enabled`` — есть запись состояния, ``running`` — процесс tun2socks
-    действительно жив. Расхождение (enabled, но not running) — повод для
-    ``watchdog`` снять маршруты и вернуть DNS.
+    действительно жив и совпадает с сохранённым (pid + exe + время старта).
+    Расхождение (enabled, но not running) — повод для ``watchdog`` снять
+    маршруты и вернуть DNS. ``foreign`` — pid жив, но принадлежит чужому
+    процессу: его не убиваем и честно показываем.
     """
     state = _load_state()
-    pid = 0
-    try:
-        pid = int(state.get("pid") or 0)
-    except (TypeError, ValueError):
-        pid = 0
+    pid = _state_pid(state)
     enabled = bool(state.get("enabled"))
-    running = enabled and _process_alive(pid)
+    alive = enabled and _process_alive(pid)
+    ours = alive and _process_is_ours(state, pid)
     return {
         "enabled": enabled,
-        "running": running,
+        "running": bool(ours),
+        "foreign": bool(alive and not ours),
         "pid": pid or None,
         "adapter": str(state.get("adapter") or (ADAPTER_NAME if enabled else "")),
         "address": str(state.get("address") or ""),
@@ -266,9 +274,21 @@ def _add_route(cidr: str, alias: str, gateway: str,
         raise RuntimeError(f"не добавить маршрут {cidr}: {out.strip()}")
 
 
-def _del_route(cidr: str, alias: str, gateway: str) -> None:
-    _run(["netsh", "interface", "ipv4", "delete", "route", cidr,
-          alias, gateway])
+def _del_route(cidr: str, alias: str, gateway: str) -> bool:
+    code, _out = _run(["netsh", "interface", "ipv4", "delete", "route", cidr,
+                       alias, gateway])
+    return code == 0
+
+
+def _route_exists(cidr: str, alias: str) -> bool:
+    """Есть ли маршрут с этим префиксом на интерфейсе (живая проверка)."""
+    if not cidr or not alias:
+        return False
+    code, out = _powershell(
+        f"Get-NetRoute -InterfaceAlias '{alias}' "
+        f"-DestinationPrefix '{cidr}' -ErrorAction SilentlyContinue | "
+        "Measure-Object | Select-Object -ExpandProperty Count")
+    return code == 0 and out.strip().isdigit() and int(out.strip()) > 0
 
 
 def _set_dns(alias: str, server: str) -> None:
@@ -290,26 +310,33 @@ def _show_dns(alias: str) -> list[str]:
     return [item.strip() for item in out.splitlines() if item.strip()]
 
 
-def _restore_dns(alias: str, servers: list[str]) -> None:
+def _restore_dns(alias: str, servers: list[str]) -> bool:
     """Возвращает DNS адаптера: список или DHCP, если серверов не было."""
+    codes: list[int] = []
     if servers:
         first, rest = servers[0], servers[1:]
-        _run(["netsh", "interface", "ipv4", "set", "dnsservers",
-              f"name={alias}", "static", f"address={first}",
-              "register=none", "validate=no"])
+        code, _out = _run(["netsh", "interface", "ipv4", "set", "dnsservers",
+                           f"name={alias}", "static", f"address={first}",
+                           "register=none", "validate=no"])
+        codes.append(code)
         for index, server in enumerate(rest, start=2):
-            _run(["netsh", "interface", "ipv4", "add", "dnsservers",
-                  f"name={alias}", f"address={server}", f"index={index}"])
-        return
-    _run(["netsh", "interface", "ipv4", "set", "dnsservers",
-          f"name={alias}", "source=dhcp"])
+            code, _out = _run(["netsh", "interface", "ipv4", "add",
+                               "dnsservers", f"name={alias}",
+                               f"address={server}", f"index={index}"])
+            codes.append(code)
+    else:
+        code, _out = _run(["netsh", "interface", "ipv4", "set", "dnsservers",
+                           f"name={alias}", "source=dhcp"])
+        codes.append(code)
+    return all(code == 0 for code in codes)
 
 
-def _delete_adapter(alias: str) -> None:
+def _delete_adapter(alias: str) -> bool:
     """Убирает оставшийся адаптер (wintun переживает смерть процесса)."""
-    _powershell(
+    code, _out = _powershell(
         f"Get-NetAdapter -Name '{alias}' -ErrorAction SilentlyContinue | "
         "Remove-NetAdapter -Confirm:$false")
+    return code == 0
 
 
 def _proxy_snapshot() -> dict:
@@ -321,23 +348,27 @@ def _proxy_snapshot() -> dict:
         return {}
 
 
-def _restore_proxy(snapshot: dict) -> None:
+def _restore_proxy(snapshot: dict) -> bool:
     """Возвращает системный прокси, если он был включён до TUN."""
     if not snapshot or not snapshot.get("enabled"):
-        return
+        return True
     try:
         if xray.system_proxy_enabled():
-            return
+            return True
         port = xray.DEFAULT_PORT
         server = str(snapshot.get("server") or "")
         if ":" in server:
             tail = server.rsplit(":", 1)[1].strip()
             if tail.isdigit():
                 port = int(tail)
-        xray.set_system_proxy(True, port)
+        result = xray.set_system_proxy(True, port)
+        if isinstance(result, dict) and result.get("ok") is False:
+            raise RuntimeError(str(result.get("error") or "set_system_proxy"))
+        return True
     except Exception as exc:  # noqa: BLE001
         activity.log(f"TUN: системный прокси не восстановлен: {exc}",
                      kind="warn")
+        return False
 
 
 def _resolve_server_ips(host: str) -> list[str]:
@@ -502,6 +533,62 @@ def _process_alive(pid: int) -> bool:
         return False
 
 
+def _process_identity(pid: int) -> dict | None:
+    """Путь exe и время создания живого процесса; ``None`` — процесса нет.
+
+    Отдельная функция, чтобы тесты подменяли её без запуска psutil.
+    """
+    if not pid or psutil is None:
+        return None
+    try:
+        proc = psutil.Process(pid)
+        if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+            return None
+        try:
+            exe = str(proc.exe() or "")
+        except Exception:  # noqa: BLE001 - защищённый процесс
+            exe = ""
+        return {"exe": exe, "created": float(proc.create_time())}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _same_file(first: str, second: str) -> bool:
+    if not first or not second:
+        return False
+    try:
+        return (os.path.normcase(os.path.abspath(first))
+                == os.path.normcase(os.path.abspath(second)))
+    except (OSError, ValueError):
+        return False
+
+
+def _process_is_ours(state: dict, pid: int) -> bool:
+    """Совпадает ли живой pid с сохранёнными путём и временем создания.
+
+    Старое состояние без ``exe``/``created`` считаем своим: до этой проверки
+    так и работало, и отказ убивать оставил бы tun2socks с мёртвыми маршрутами.
+    """
+    stored_exe = str(state.get("exe") or "")
+    stored_created = state.get("created")
+    if not stored_exe and stored_created is None:
+        return True
+    info = _process_identity(pid)
+    if info is None:
+        # Процесс «жив» по _process_alive, но psutil не отдал данные —
+        # проверку не выполнить, поэтому не рискуем оставить свой tun2socks.
+        return True
+    if stored_exe and not _same_file(stored_exe, str(info.get("exe") or "")):
+        return False
+    if stored_created is not None:
+        try:
+            if abs(float(stored_created) - float(info.get("created"))) > 1.0:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
 def _spawn(exe: Path, gateway: dict, cfg: dict) -> subprocess.Popen:
     """Запускает tun2socks: TUN → SOCKS5 Xray, привязка к физ. интерфейсу."""
     try:
@@ -530,10 +617,10 @@ def _spawn(exe: Path, gateway: dict, cfg: dict) -> subprocess.Popen:
     return process
 
 
-def _terminate(pid: int) -> None:
+def _terminate(pid: int) -> bool:
     """Гасит процесс tun2socks: psutil, затем taskkill как запасной путь."""
     if not pid:
-        return
+        return True
     stopped = False
     if psutil is not None:
         try:
@@ -548,7 +635,9 @@ def _terminate(pid: int) -> None:
         except Exception:  # noqa: BLE001
             stopped = False
     if not stopped:
-        _run(["taskkill", "/f", "/pid", str(pid)])
+        code, _out = _run(["taskkill", "/f", "/pid", str(pid)])
+        return code == 0
+    return True
 
 
 # ---- старт и стоп ----------------------------------------------------------
@@ -583,6 +672,10 @@ def start(cfg: dict | None = None) -> dict:
     state: dict = {
         "enabled": False,
         "pid": 0,
+        # Путь exe и время создания: по ним потом отличаем свой tun2socks
+        # от чужого процесса, которому достался тот же pid.
+        "exe": "",
+        "created": None,
         "adapter": ADAPTER_NAME,
         "address": TUN_ADDRESS,
         "routes": [],
@@ -595,6 +688,12 @@ def start(cfg: dict | None = None) -> dict:
         state["dns_snapshot"] = _show_dns(ADAPTER_NAME)
         process = _spawn(exe, gateway, cfg)
         state["pid"] = int(process.pid)
+        info = _process_identity(int(process.pid))
+        if info:
+            state["exe"] = str(info.get("exe") or exe)
+            state["created"] = info.get("created")
+        else:
+            state["exe"] = str(exe)
         state["enabled"] = True
         _save_state(state)
         if not _wait_adapter(ADAPTER_NAME):
@@ -627,21 +726,110 @@ def start(cfg: dict | None = None) -> dict:
         _set_dns(ADAPTER_NAME, str(cfg.get("tun_dns") or "1.1.1.1"))
         _save_state(state)
     except Exception as exc:  # noqa: BLE001
-        _cleanup(state, restore_proxy=False)
+        cleanup = _cleanup(state, restore_proxy=False)
+        if not cleanup.get("ok"):
+            activity.log("TUN не снят: " + _failure_text(cleanup), kind="warn")
         activity.log(f"TUN не включился: {exc}", kind="warn")
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": str(exc),
+                "failures": list(cleanup.get("failures") or [])}
     activity.log("TUN включён: трафик идёт через tun2socks", kind="ok")
     return {"ok": True, **status()}
 
 
+def _failure_text(result: dict) -> str:
+    failures = [str(item) for item in (result.get("failures") or []) if item]
+    if failures:
+        return "; ".join(failures)
+    return str(result.get("error") or "неизвестная причина")
+
+
+def _cleanup(state: dict, restore_proxy: bool) -> dict:
+    """Снимает всё, что записано в состоянии, и проверяет результат.
+
+    Каждый шаг (процесс, маршруты, DNS/адаптер, прокси) собирает отказ.
+    Если хоть что-то осталось, состояние не удаляется целиком — сохраняются
+    только неубранные маршруты, чтобы повторное снятие их доделало. Возврат:
+    ``{"ok": bool, "failures": [...], "foreign_process": bool, ...}``.
+    """
+    failures: list[str] = []
+    foreign = False
+    pid = _state_pid(state)
+    if _process_alive(pid):
+        if _process_is_ours(state, pid):
+            if _terminate(pid) is False:
+                failures.append(f"tun2socks (pid {pid}) не остановлен")
+        else:
+            # PID переиспользован чужим процессом: убивать нельзя, но свои
+            # маршруты и адаптер всё равно убираем.
+            foreign = True
+            activity.log(f"TUN: pid {pid} принадлежит чужому процессу — "
+                         "не останавливаю", kind="warn")
+    alias = str(state.get("adapter") or ADAPTER_NAME)
+    routes = list(state.get("routes") or [])
+    routes_kept: list[dict] = []
+    for route in reversed(routes):
+        if not isinstance(route, dict):
+            continue
+        cidr = str(route.get("cidr") or "")
+        route_alias = str(route.get("alias") or "")
+        gateway = str(route.get("gateway") or "")
+        try:
+            _del_route(cidr, route_alias, gateway)
+        except Exception as exc:  # noqa: BLE001
+            activity.log(f"TUN: маршрут {cidr} не снят: {exc}", kind="warn")
+        # Код netsh может врать (маршрута уже нет или его держит система):
+        # факт проверяем отдельно по таблице маршрутов.
+        if _route_exists(cidr, route_alias):
+            failures.append(f"маршрут {cidr} через {route_alias} не снят")
+            routes_kept.append(route)
+    if _adapter_exists(alias):
+        try:
+            if _restore_dns(alias, list(state.get("dns_snapshot") or [])) is False:
+                failures.append(f"DNS адаптера {alias} не восстановлен")
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"DNS адаптера {alias} не восстановлен: {exc}")
+        try:
+            removed = _delete_adapter(alias)
+        except Exception as exc:  # noqa: BLE001
+            removed = False
+            activity.log(f"TUN: адаптер {alias} не удалён: {exc}", kind="warn")
+        if removed is False and _adapter_exists(alias):
+            failures.append(f"адаптер {alias} не удалён")
+    if restore_proxy:
+        try:
+            if _restore_proxy(state.get("proxy_snapshot") or {}) is False:
+                failures.append("системный прокси не восстановлен")
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"системный прокси не восстановлен: {exc}")
+    if failures:
+        kept = dict(state)
+        kept["routes"] = routes_kept
+        kept["failures"] = failures
+        _save_state(kept)
+        return {"ok": False, "failures": failures,
+                "foreign_process": foreign, "adapter": alias}
+    _drop_state()
+    return {"ok": True, "failures": [],
+            "foreign_process": foreign, "adapter": alias}
+
+
 def stop() -> dict:
-    """Снимает TUN. Без состояния — no-op."""
+    """Снимает TUN. Без состояния — no-op; отказ — честно и с причиной."""
     state = _load_state()
     if not state:
         return {"ok": True, "already": True, "adapter": ""}
-    _cleanup(state, restore_proxy=True)
-    activity.log("TUN выключен: маршруты и DNS восстановлены", kind="ok")
-    return {"ok": True, "adapter": str(state.get("adapter") or "")}
+    result = _cleanup(state, restore_proxy=True)
+    adapter = str(state.get("adapter") or "")
+    if result.get("ok"):
+        activity.log("TUN выключен: маршруты и DNS восстановлены", kind="ok")
+        return {"ok": True, "adapter": adapter,
+                "foreign_process": bool(result.get("foreign_process"))}
+    detail = _failure_text(result)
+    activity.log(f"TUN не снят: {detail}", kind="warn")
+    return {"ok": False, "error": detail,
+            "failures": list(result.get("failures") or []),
+            "adapter": adapter,
+            "foreign_process": bool(result.get("foreign_process"))}
 
 
 def set_enabled(enabled: bool, restore_proxy: bool = True) -> dict:
@@ -658,42 +846,18 @@ def set_enabled(enabled: bool, restore_proxy: bool = True) -> dict:
     state = _load_state()
     if not state:
         return {"ok": True, "already": True, "adapter": ""}
-    _cleanup(state, restore_proxy=False)
-    activity.log("TUN выключен: маршруты и DNS восстановлены", kind="ok")
-    return {"ok": True, "adapter": str(state.get("adapter") or "")}
-
-
-def _cleanup(state: dict, restore_proxy: bool) -> None:
-    """Снимает всё, что записано в состоянии; шаги не роняют друг друга."""
-    pid = 0
-    try:
-        pid = int(state.get("pid") or 0)
-    except (TypeError, ValueError):
-        pid = 0
-    if _process_alive(pid):
-        _terminate(pid)
-    alias = str(state.get("adapter") or ADAPTER_NAME)
-    routes = list(state.get("routes") or [])
-    for route in reversed(routes):
-        if not isinstance(route, dict):
-            continue
-        try:
-            _del_route(str(route.get("cidr") or ""),
-                       str(route.get("alias") or ""),
-                       str(route.get("gateway") or ""))
-        except Exception:  # noqa: BLE001
-            pass
-    try:
-        if _adapter_exists(alias):
-            try:
-                _restore_dns(alias, list(state.get("dns_snapshot") or []))
-            finally:
-                _delete_adapter(alias)
-    except Exception:  # noqa: BLE001
-        pass
-    if restore_proxy:
-        _restore_proxy(state.get("proxy_snapshot") or {})
-    _drop_state()
+    result = _cleanup(state, restore_proxy=False)
+    adapter = str(state.get("adapter") or "")
+    if result.get("ok"):
+        activity.log("TUN выключен: маршруты и DNS восстановлены", kind="ok")
+        return {"ok": True, "adapter": adapter,
+                "foreign_process": bool(result.get("foreign_process"))}
+    detail = _failure_text(result)
+    activity.log(f"TUN не снят: {detail}", kind="warn")
+    return {"ok": False, "error": detail,
+            "failures": list(result.get("failures") or []),
+            "adapter": adapter,
+            "foreign_process": bool(result.get("foreign_process"))}
 
 
 def watchdog() -> dict | None:
@@ -705,15 +869,14 @@ def watchdog() -> dict | None:
     state = _load_state()
     if not state.get("enabled"):
         return None
-    pid = 0
-    try:
-        pid = int(state.get("pid") or 0)
-    except (TypeError, ValueError):
-        pid = 0
-    if _process_alive(pid):
+    pid = _state_pid(state)
+    if _process_alive(pid) and _process_is_ours(state, pid):
         return None
-    stop()
-    activity.log("TUN: tun2socks упал — маршруты сняты, DNS восстановлен",
-                 kind="warn")
-    return {"kind": "warn",
-            "text": "TUN: tun2socks упал — маршруты сняты, DNS восстановлен"}
+    result = stop()
+    if result.get("ok"):
+        text = "TUN: tun2socks упал — маршруты сняты, DNS восстановлен"
+    else:
+        text = ("TUN: tun2socks упал, но снять не удалось: "
+                + _failure_text(result))
+    activity.log(text, kind="warn")
+    return {"kind": "warn", "text": text}
