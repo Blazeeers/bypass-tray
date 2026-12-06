@@ -47,6 +47,80 @@ jobs:
         run: |
           python -c "from bypass_tray import blocked, xray; blocked.ensure(); assert xray.ensure_core()"
 
+      # tun2socks и wintun приложение само не скачивает, но TUN-режим без них
+      # не работает (tun.py ищет <exe>/bin/tun2socks.exe и wintun.dll рядом).
+      # Версии прибиты: в CI нужен предсказуемый состав, а не latest.
+      - name: Подготовка bin TUN (tun2socks и wintun)
+        shell: pwsh
+        env:
+          TUN2SOCKS_VERSION: "v2.7.0"
+          WINTUN_VERSION: "0.14.1"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+
+          $bin = Join-Path $PWD "bin"
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          $tmp = Join-Path $env:RUNNER_TEMP "tun-bin"
+          Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+
+          # Две попытки с таймаутом: сборка и так идёт около часа, зависание
+          # на сети добивать её не должно.
+          function Get-Asset($url, $dst) {
+            for ($i = 1; $i -le 2; $i++) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $dst -TimeoutSec 120
+                if ((Get-Item $dst).Length -gt 0) { return }
+              } catch {
+                Write-Host "Попытка $i не удалась: $($_.Exception.Message)"
+              }
+              Start-Sleep -Seconds 5
+            }
+            Write-Error "Не удалось скачать $url за 2 попытки"
+            exit 1
+          }
+
+          $tun2socks = Join-Path $bin "tun2socks.exe"
+          if (-not (Test-Path $tun2socks)) {
+            $zip = Join-Path $tmp "tun2socks.zip"
+            Get-Asset "https://github.com/xjasonlyu/tun2socks/releases/download/$env:TUN2SOCKS_VERSION/tun2socks-windows-amd64.zip" $zip
+            $out = Join-Path $tmp "tun2socks"
+            Expand-Archive -Path $zip -DestinationPath $out -Force
+            # В архиве exe назван tun2socks-windows-amd64.exe — берём и переименовываем.
+            $exe = Get-ChildItem -Path $out -Recurse -Filter *.exe | Select-Object -First 1
+            if (-not $exe -or $exe.Length -le 0) {
+              Write-Error "В архиве tun2socks нет exe или он пустой"
+              exit 1
+            }
+            Copy-Item $exe.FullName $tun2socks -Force
+          }
+
+          $wintun = Join-Path $bin "wintun.dll"
+          if (-not (Test-Path $wintun)) {
+            $zip = Join-Path $tmp "wintun.zip"
+            Get-Asset "https://www.wintun.net/builds/wintun-$($env:WINTUN_VERSION).zip" $zip
+            $out = Join-Path $tmp "wintun"
+            Expand-Archive -Path $zip -DestinationPath $out -Force
+            # В архиве четыре архитектуры — нужна именно amd64.
+            $dll = Get-ChildItem -Path $out -Recurse -Filter wintun.dll |
+              Where-Object { $_.FullName -match '[\\/]amd64[\\/]' } |
+              Select-Object -First 1
+            if (-not $dll -or $dll.Length -le 0) {
+              Write-Error "В архиве wintun нет bin/amd64/wintun.dll или он пустой"
+              exit 1
+            }
+            Copy-Item $dll.FullName $wintun -Force
+          }
+
+          foreach ($path in @($tun2socks, $wintun)) {
+            if (-not (Test-Path $path) -or (Get-Item $path).Length -le 0) {
+              Write-Error "Не подготовлен $path"
+              exit 1
+            }
+            Write-Host "OK: $path ($((Get-Item $path).Length) байт)"
+          }
+
       - name: Иконка
         run: python packaging/make_icon.py
 
