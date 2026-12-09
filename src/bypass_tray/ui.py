@@ -19,7 +19,8 @@ from tkinter import messagebox
 
 from PIL import ImageTk
 
-from . import config, diagnose, history, icons, routes, runtime, tun
+from . import (activity, config, diagnose, history, icons, routes, runtime,
+               tun)
 from .secrets import redact_text
 from .settings_ui import SettingsPage
 from .theme import SPACE, TYPE, Theme, resolve_dark
@@ -500,6 +501,13 @@ class Panel:
     def _open_settings(self) -> None:
         root = self._root
         if root is None or self._settings_page is None:
+            # Страница настроек не создана (панель строится или уже разрушена):
+            # молчаливый выход оставлял бы пользователя без объяснения.
+            activity.log(
+                "настройки не открылись: "
+                + ("окно панели не готово" if root is None
+                   else "страница настроек не создана"),
+                kind="warn")
             return
         if self._settings_visible:
             return

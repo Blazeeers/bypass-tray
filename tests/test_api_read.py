@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -86,6 +88,48 @@ class ConfigTests(unittest.TestCase):
             cfg = api.Api(FakeApp()).get_config()
         self.assertEqual(cfg, {"redacted": True})
         self.assertTrue(hook.called)
+
+
+class ConfigZapretRefreshTests(unittest.TestCase):
+    """``get_config`` не ждёт GitHub и не падает на фоновой проверке.
+
+    Регресс: ``_refresh_zapret_state()`` звался без аргумента при сигнатуре
+    ``(self, cfg)`` — ``TypeError`` на каждом открытии настроек, а страница
+    так и оставалась в скелетоне.
+    """
+
+    def test_get_config_does_not_wait_network(self) -> None:
+        release = threading.Event()
+
+        def hang(*args, **kwargs):
+            if not kwargs.get("blocking", True):
+                return {"tag": "v1", "checked_at": 0.0, "stale": True}
+            release.set()
+            time.sleep(2)
+            return {"tag": "v2", "checked_at": time.time(), "stale": False}
+
+        facade = api.Api(FakeApp(), bridge=object())
+        with mock.patch.object(api.components, "latest_zapret_release",
+                               side_effect=hang):
+            began = time.monotonic()
+            cfg = facade.get_config()
+            elapsed = time.monotonic() - began
+        self.assertLess(elapsed, 1.0, f"get_config ждал сеть: {elapsed:.2f} с")
+        self.assertIn("zapret_state", cfg)
+        self.assertTrue(release.wait(1.0), "фоновая проверка не началась")
+
+    def test_network_not_touched_without_bridge(self) -> None:
+        seen: list[bool] = []
+
+        def spy(*args, **kwargs):
+            seen.append(bool(kwargs.get("blocking", True)))
+            return None
+
+        with mock.patch.object(api.components, "latest_zapret_release",
+                               side_effect=spy):
+            api.Api(FakeApp()).get_config()  # без моста: CLI, тесты
+        time.sleep(0.1)
+        self.assertNotIn(True, seen, f"сеть без моста: {seen}")
 
 
 class CatalogTests(unittest.TestCase):

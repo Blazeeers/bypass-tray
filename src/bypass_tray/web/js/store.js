@@ -1,6 +1,7 @@
 // Состояние приложения и подписки на его изменения.
 
 import * as api from "./api.js";
+import { confirmAction, dismissDialogs } from "./dom.js";
 
 export const POLL_MS = 1500;
 
@@ -68,6 +69,18 @@ export async function start() {
   };
   window.__bypassSetTheme = (mode) =>
     window.dispatchEvent(new CustomEvent("bypass:theme", { detail: mode }));
+  // Подтверждение из Python (WebPanel.ask_yesno): всегда промис — ответ
+  // возвращается вызывающему через evaluate_js callback.
+  window.__bypassAsk = (title, text) => confirmAction({
+    title: String(title || "Подтверждение"),
+    text: String(text || ""),
+    confirmLabel: "Продолжить",
+    cancelLabel: "Отмена",
+    marker: "ask",
+  });
+  // Python не дождался ответа: закрываем только свой диалог, чтобы вопрос
+  // не висел на экране без адресата.
+  window.__bypassAskDismiss = () => dismissDialogs("ask");
 
   if (timer === null) {
     timer = setInterval(refresh, POLL_MS);

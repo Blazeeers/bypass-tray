@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
 import time
 import urllib.request
 import zipfile
@@ -51,6 +52,34 @@ def _api(url: str, timeout: int = 25) -> dict:
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read())
+
+
+def _api_with_deadline(url: str, timeout: float) -> dict:
+    """GET JSON с общим дедлайном, включая разрешение имени.
+
+    ``urlopen(timeout=...)`` ограничивает только сокетные операции: зависший
+    DNS (``getaddrinfo``) этим таймаутом не прерывается. Поэтому запрос идёт
+    в отдельном потоке, а ждём его не дольше ``timeout`` — иначе обращение к
+    GitHub вешает вызывающего на минуты.
+    """
+    result: dict = {}
+    done = threading.Event()
+
+    def worker() -> None:
+        try:
+            result["value"] = _api(url, timeout=max(1, int(timeout)))
+        except Exception as exc:  # noqa: BLE001 - причину отдаём вызывающему
+            result["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=worker, daemon=True,
+                     name="github-api").start()
+    if not done.wait(max(0.1, float(timeout))):
+        raise TimeoutError(f"GitHub не ответил за {timeout:g} с")
+    if "error" in result:
+        raise result["error"]
+    return result.get("value") or {}
 
 
 def latest_asset(repo: str, suffixes: tuple[str, ...] | None = None,
@@ -360,7 +389,8 @@ def latest_zapret_release(timeout: int = 6, force: bool = False,
 
     ``blocking=False`` — только кэш (память/диск), без сети: так снимок
     дашборда не подвисает на медленном GitHub. Просроченный кэш при сетевой
-    ошибке возвращается с ``stale=True``; полный провал — ``None``.
+    ошибке возвращается с ``stale=True``; полный провал — ``None``. Сеть
+    ограничена общим дедлайном ``timeout`` (включая DNS).
     """
     global _RELEASE_MEM
     now = time.time()
@@ -378,7 +408,7 @@ def latest_zapret_release(timeout: int = 6, force: bool = False,
     if not blocking:
         return {**cached, "stale": True} if cached is not None else None
     try:
-        release = _api(
+        release = _api_with_deadline(
             f"https://api.github.com/repos/{ZAPRET_REPO}/releases/latest",
             timeout=timeout)
         tag = str(release.get("tag_name") or "").strip()

@@ -84,7 +84,8 @@ class WebPanelTests(unittest.TestCase):
         self.assertEqual(panel.theme_mode(), "auto")
 
     def test_ask_yesno_does_not_block(self) -> None:
-        # Диалога в веб-UI нет: безопасный отказ вместо молчаливого согласия.
+        # Окна нет — диалог показать некуда: безопасный отказ вместо
+        # молчаливого согласия (и запись причины в журнал).
         panel = self.panel()
         with mock.patch.object(web_window.activity, "log") as log:
             self.assertFalse(panel.ask_yesno("Тест", "Продолжить?"))

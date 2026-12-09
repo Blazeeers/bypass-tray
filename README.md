@@ -1,9 +1,9 @@
-# Обходы (bypass-tray) 2.0.3
+# Обходы (bypass-tray) 2.0.4
 
 Обход блокировок для YouTube, Discord и Telegram на Windows 10/11: служба zapret для DPI,
 Xray для VPN, всё в одном окне и в трее.
 
-`2.0.3` · Windows 10/11 (64-бит) · Python не нужен — готовая сборка · Лицензия [MIT](LICENSE)
+`2.0.4` · Windows 10/11 (64-бит) · Python не нужен — готовая сборка · Лицензия [MIT](LICENSE)
 
 ## Что это даёт
 
@@ -143,7 +143,7 @@ $env:PYTHONUTF8='1'; .venv\Scripts\python.exe -m unittest discover -s tests -t t
 .venv\Scripts\pyinstaller packaging\bypass-tray.spec
 ```
 
-Тестов — 1686. Сборка ONEDIR кладёт приложение в `dist\Обходы\` (около 105 МБ). Флаги:
+Тестов — 1705. Сборка ONEDIR кладёт приложение в `dist\Обходы\` (около 105 МБ). Флаги:
 `--ui-tk` (запасной интерфейс Tk), `--config-dir <путь>` (изолированные настройки, систему
 не трогает), `--diagnose` (отчёт о состоянии).
 

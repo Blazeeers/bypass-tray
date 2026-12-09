@@ -9,6 +9,7 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -163,6 +164,43 @@ class InstallWritesTagTests(_ConfigDirCase):
 
         self.assertTrue(result["ok"], result["error"])
         self.assertEqual(config.load_state()["installed"]["zapret"], "2.0.3")
+
+
+class ApiDeadlineTests(unittest.TestCase):
+    """``_api_with_deadline``: общий срок запроса, включая зависший DNS.
+
+    Регресс: ``urlopen(timeout=...)`` не прерывает ``getaddrinfo``, и запрос
+    к GitHub вешал того, кто его вызвал.
+    """
+
+    def test_hanging_api_raises_timeout(self) -> None:
+        started = threading.Event()
+
+        def hang(url, timeout=25):
+            started.set()
+            time.sleep(5)
+            return {}
+
+        with mock.patch.object(components, "_api", side_effect=hang):
+            began = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                components._api_with_deadline("https://example.invalid", 0.3)
+            elapsed = time.monotonic() - began
+        self.assertTrue(started.is_set(), "запрос даже не начался")
+        self.assertLess(elapsed, 2.0, f"дедлайн не сработал: {elapsed:.2f} с")
+
+    def test_success_passes_payload(self) -> None:
+        with mock.patch.object(components, "_api",
+                               return_value={"tag_name": "v1"}):
+            payload = components._api_with_deadline(
+                "https://example.invalid", 2)
+        self.assertEqual(payload, {"tag_name": "v1"})
+
+    def test_api_error_propagates(self) -> None:
+        with mock.patch.object(components, "_api",
+                               side_effect=OSError("нет сети")):
+            with self.assertRaises(OSError):
+                components._api_with_deadline("https://example.invalid", 2)
 
 
 if __name__ == "__main__":

@@ -29,12 +29,69 @@ def link_path() -> Path:
             / "Startup" / "bypass-tray.lnk")
 
 
-def is_enabled() -> bool:
-    """Включён ли автозапуск (существует ли ярлык)."""
+def current_target() -> Path | None:
+    """Файл, на который сейчас должен вести ярлык автозапуска.
+
+    В сборке — сам exe, из исходников — ``run.bat``. ``None`` — файла нет,
+    автозапуск заведомо нерабочий.
+    """
+    if getattr(sys, "frozen", False):
+        executable = Path(sys.executable).resolve()
+        return executable if executable.is_file() else None
+    target = run_bat()
+    return target.resolve() if target.is_file() else None
+
+
+def _shortcut_points_to(link: Path, target: Path) -> bool:
+    """Указывает ли ярлык ``link`` на ``target``.
+
+    Путь пишется в .lnk целиком (LinkInfo), поэтому ищем его в байтах файла
+    в UTF-16LE и системной кодировке — без запуска PowerShell на каждом
+    старте. Кодировка сравнивается та же, что пишет ``enable()``; регистр —
+    без учёта, как принято в Windows для путей.
+    """
     try:
-        return link_path().is_file()
+        data = link.read_bytes()
     except OSError:
         return False
+    text = str(target)
+    for encoding in ("utf-16-le", "mbcs", "utf-8"):
+        try:
+            encoded = text.encode(encoding)
+        except (LookupError, UnicodeError):
+            continue
+        if encoded and encoded in data:
+            return True
+    # Регистр: байты не сравнить без учёта регистра (UTF-16LE сломается),
+    # поэтому декодируем тело ярлыка и сверяем текст.
+    wanted = text.casefold()
+    for encoding in ("mbcs", "utf-16-le"):
+        try:
+            decoded = data.decode(encoding, errors="ignore")
+        except LookupError:
+            continue
+        if wanted in decoded.casefold():
+            return True
+    return False
+
+
+def is_enabled() -> bool:
+    """Включён ли автозапуск: ярлык есть и ведёт на текущую программу.
+
+    После переустановки в другую папку прежний ярлык указывает на удалённый
+    файл: считать такой автозапуск рабочим нельзя (иначе «Подключаться при
+    входе» включён, а программа не запускается).
+    """
+    link = link_path()
+    try:
+        if not link.is_file():
+            return False
+    except OSError:
+        return False
+    target = current_target()
+    if target is None:
+        return False
+    return _shortcut_points_to(link, target)
 
 
 def _ps_quote(value: str) -> str:
@@ -60,16 +117,11 @@ def enable() -> bool:
     if not target.parent.is_dir():
         return False
     frozen = bool(getattr(sys, "frozen", False))
-    if frozen:
-        executable = Path(sys.executable).resolve()
-        if not executable.is_file():
-            return False
-        workdir = executable.parent
-    else:
-        executable = run_bat()
-        if not executable.is_file():
-            return False
-        workdir = project_root()
+    # Та же цель, которую проверяет is_enabled(): ярлык и проверка не разойдутся.
+    executable = current_target()
+    if executable is None:
+        return False
+    workdir = executable.parent if frozen else project_root()
     # Ярлык собирается рядом и подменяет старый только после успеха: если
     # PowerShell недоступен, прежний автозапуск остаётся на месте.
     # WScript.Shell требует имя с расширением .lnk: иначе CreateShortcut

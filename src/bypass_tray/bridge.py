@@ -163,6 +163,32 @@ class WebBridge:
         self._ensure_thread()
         return True
 
+    def eval_js(self, script: str, attempts: int = 1, delay: float = 0.0) -> bool:
+        """Поставить готовый скрипт в очередь эмиттера — единственного, кто
+        трогает окно.
+
+        Вызывать можно из любого потока (меню трея, задача, обработчик
+        закрытия): pywebview не обещает потокобезопасности ``evaluate_js``, а
+        прямой вызов из потока pystray вешает цикл окна. ``attempts``/``delay``
+        — повторные попытки, пока страница ещё не загрузилась.
+        """
+        if not str(script or "").strip():
+            return False
+        with self._lock:
+            if self._window is None:
+                # Окно ещё не подключено: класть скрипт некуда, вызывающий
+                # решает сам (например, отложить переход до показа окна).
+                return False
+        with self._cond:
+            self._pending += 1
+        self._queue.put({
+            "script": str(script),
+            "attempts": max(1, int(attempts)),
+            "delay": max(0.0, float(delay)),
+        })
+        self._ensure_thread()
+        return True
+
     def flush(self, timeout: float = 2.0) -> bool:
         """Дождаться, пока очередь опустеет (для тестов и аккуратного выхода)."""
         deadline = time.monotonic() + max(0.0, float(timeout))
@@ -203,6 +229,22 @@ class WebBridge:
                     return
                 window = self._window
                 if window is None:
+                    continue
+                if isinstance(item, dict) and item.get("script") is not None:
+                    # Готовый скрипт (goto, тема, диалог): повторяем, пока
+                    # страница не загрузилась. Окно могли пересоздать —
+                    # берём его заново на каждой попытке.
+                    for attempt in range(int(item.get("attempts") or 1)):
+                        if attempt:
+                            time.sleep(float(item.get("delay") or 0.0))
+                        window = self._window
+                        if window is None:
+                            break
+                        try:
+                            window.evaluate_js(item["script"])
+                            break
+                        except Exception:  # noqa: BLE001 - страница грузится
+                            continue
                     continue
                 try:
                     script = ("window.__bypassEmit("

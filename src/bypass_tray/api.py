@@ -761,6 +761,9 @@ class Api:
         self._domains_cache: tuple[float, int, tuple[str, ...]] | None = None
         self._traffic = traffic.Rates()
         self._shutting_down = False
+        #: Фоновая проверка релиза zapret: сеть не должна попадать в get_config.
+        self._zapret_lock = threading.Lock()
+        self._zapret_refreshing = False
         setter = getattr(self.jobs, "set_listener", None)
         if callable(setter):
             setter(self._job_event)
@@ -1503,7 +1506,10 @@ class Api:
             cfg["links_count"] = _links_count(raw)
         else:
             cfg["links_count"] = 0
-        cfg["zapret_state"] = self._zapret_state(cfg)
+        cfg["zapret_state"] = self._zapret_state(cfg, blocking=False)
+        # Свежий релиз zapret подтягиваем в фоне: страница настроек не должна
+        # ждать GitHub (зависший DNS держал бы её в «скелетоне»).
+        self._refresh_zapret_state()
         cfg["app_update"] = self._app_update_block()
         cfg["components_auto"] = self._components_auto_block(cfg)
         return _redact(cfg)
@@ -1543,6 +1549,32 @@ class Api:
         except Exception:  # noqa: BLE001
             return {"installed": False, "core": "", "tag": None, "latest": None,
                     "update_available": None, "checked_at": 0.0, "stale": False}
+
+    def _refresh_zapret_state(self) -> None:
+        """Обновить кэш релиза zapret в фоне — одна проверка за раз.
+
+        Вызывается из ``get_config``: сам ответ отдаётся сразу из кэша, а
+        свежий тег появится в следующем снимке. Вторую проверку не запускаем,
+        пока идёт первая; без моста (CLI, тесты) сеть не трогаем вовсе.
+        """
+        if self.bridge is None:
+            return
+        with self._zapret_lock:
+            if self._zapret_refreshing:
+                return
+            self._zapret_refreshing = True
+
+        def worker() -> None:
+            try:
+                components.latest_zapret_release(blocking=True)
+            except Exception:  # noqa: BLE001 - сеть: остаётся прежний кэш
+                pass
+            finally:
+                with self._zapret_lock:
+                    self._zapret_refreshing = False
+
+        threading.Thread(target=worker, daemon=True,
+                         name="zapret-release").start()
 
     def get_scenarios(self) -> dict:
         """Каталог сценариев и состояние выбранного."""

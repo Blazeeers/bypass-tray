@@ -14,11 +14,15 @@ from bypass_tray import bridge  # noqa: E402
 
 
 class FakeWindow:
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(self, fail: bool = False, fail_first: int = 0) -> None:
         self.scripts: list[str] = []
         self.fail = fail
+        self.fail_first = fail_first
 
     def evaluate_js(self, script: str) -> None:
+        if self.fail_first > 0:
+            self.fail_first -= 1
+            raise RuntimeError("страница ещё грузится")
         if self.fail:
             raise RuntimeError("окно закрыто")
         self.scripts.append(script)
@@ -107,6 +111,48 @@ class EmitTests(unittest.TestCase):
         script = window.scripts[0]
         self.assertIn("***", script)
         self.assertNotIn("секрет", script)
+
+
+class EvalJsTests(unittest.TestCase):
+    """Готовый скрипт из трея: та же очередь, повтор, отказ без окна.
+
+    Регресс: прямой ``evaluate_js`` из потока трея вешал цикл окна, а мост
+    должен либо доставить скрипт, либо честно сказать «не принято».
+    """
+
+    def test_script_reaches_window(self) -> None:
+        window = FakeWindow()
+        web = bridge.WebBridge(window)
+        self.assertTrue(web.eval_js("window.__bypassGoto('settings');"))
+        self.assertTrue(web.flush())
+        self.assertEqual(window.scripts, ["window.__bypassGoto('settings');"])
+        self.assertEqual(web._pending, 0)
+
+    def test_empty_script_refused(self) -> None:
+        web = bridge.WebBridge(FakeWindow())
+        self.assertFalse(web.eval_js("   "))
+        self.assertEqual(web._pending, 0)
+
+    def test_refused_without_window(self) -> None:
+        web = bridge.WebBridge(FakeWindow())
+        web.detach()
+        self.assertFalse(web.eval_js("1+1"))
+        self.assertEqual(web._pending, 0)
+
+    def test_retry_until_page_ready(self) -> None:
+        window = FakeWindow(fail_first=2)
+        web = bridge.WebBridge(window)
+        self.assertTrue(web.eval_js("1+1", attempts=5, delay=0.01))
+        self.assertTrue(web.flush(3.0))
+        self.assertEqual(window.scripts, ["1+1"])
+
+    def test_gives_up_after_attempts(self) -> None:
+        window = FakeWindow(fail=True)
+        web = bridge.WebBridge(window)
+        self.assertTrue(web.eval_js("1+1", attempts=3, delay=0.01))
+        self.assertTrue(web.flush(3.0))
+        self.assertEqual(window.scripts, [])
+        self.assertEqual(web._pending, 0)
 
 
 class RegistryTests(unittest.TestCase):

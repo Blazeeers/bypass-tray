@@ -257,8 +257,12 @@ export function mount(root) {
   root.innerHTML = `
     <section class="card banner" id="dash-wizard" hidden>
       <span class="banner__text">Настройка не завершена — осталось пройти мастер.</span>
-      <button class="button button--primary" id="dash-wizard-go"
-              type="button">Продолжить</button>
+      <div class="field__row">
+        <button class="button button--primary" id="dash-wizard-go"
+                type="button">Продолжить</button>
+        <button class="button" id="dash-wizard-restart"
+                type="button">Начать мастер заново</button>
+      </div>
     </section>
 
     <section class="card banner banner--warn" id="dash-app-update" hidden>
@@ -1214,6 +1218,32 @@ export function mount(root) {
 
   root.querySelector("#dash-wizard-go").addEventListener("click", () => {
     location.hash = "#wizard";
+  }, { signal: controller.signal });
+
+  // Мастер можно начать заново: результаты прошлого прохождения стираются,
+  // поэтому сначала подтверждение, потом wizard_reset и переход в мастер.
+  // Баннер виден только пока мастер не пройден — кнопка и названа «начать
+  // заново», а не «пройти повторно».
+  root.querySelector("#dash-wizard-restart").addEventListener("click", async () => {
+    const sure = await confirmAction({
+      title: "Начать мастер заново?",
+      text: "Результаты прошлого прохождения и заметки мастера будут стёрты.",
+      confirmLabel: "Начать заново",
+      cancelLabel: "Отмена",
+    });
+    if (!sure) return;
+    try {
+      const result = await api.action("wizard_reset");
+      if (!result || result.accepted === false) {
+        failure((result && result.error) || "мастер не сброшен");
+        return;
+      }
+      // Мастер живёт на своём экране и перечитает состояние при монтировании;
+      // обновлять баннер на размонтированном дашборде незачем.
+      location.hash = "#wizard";
+    } catch (err) {
+      failure(err, "Мастер не сброшен");
+    }
   }, { signal: controller.signal });
 
   root.querySelector("#dash-app-update-run").addEventListener("click", () => {

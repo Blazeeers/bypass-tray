@@ -20,7 +20,6 @@ import json
 import secrets
 import sys
 import threading
-import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -301,6 +300,9 @@ class WebPanel:
         self._hide_hint_shown = False
         #: Окно спрятано прямым Win32-вызовом: pywebview о нём не знает.
         self._hidden_natively = False
+        #: Отложенный переход (view), пока окно ещё не создано: клик из трея
+        #: не теряем, а выполняем в _show_window.
+        self._pending_view: str | None = None
         self._theme_mode = config.normalise_theme_mode(
             (getattr(app, "cfg", None) or {}).get("theme_mode"))
         #: Причина последнего сбоя открытия — её покажет трей/журнал.
@@ -346,13 +348,15 @@ class WebPanel:
             if server is not None:
                 server.stop()
             return
-        self._window = window
-        self._started = True
-        startup_log.write("web", "окно WebView2 создано")
+        # Мост подключается до публикации окна: так первый же JS-вызов из
+        # трея попадает в очередь эмиттера, а не в пустоту.
         try:
             self.bridge.attach(window)
         except Exception:  # noqa: BLE001 - мост уже стартовал бы сам
             pass
+        self._window = window
+        self._started = True
+        startup_log.write("web", "окно WebView2 создано")
         try:
             window.events.closing += self._on_closing
         except Exception:  # noqa: BLE001 - версия pywebview без события closing
@@ -465,6 +469,8 @@ class WebPanel:
                 window.show()
             except Exception as exc:  # noqa: BLE001
                 self.last_error = f"показать окно не удалось: {exc}"
+                return
+            self._flush_pending_view()
             return
         hwnd = self._hwnd()
         if not hwnd:
@@ -476,42 +482,54 @@ class WebPanel:
             user32.SetForegroundWindow(hwnd)
         except (AttributeError, OSError):
             pass  # фокус мог не отдаться (foreground lock) — окно уже видно
+        self._flush_pending_view()
+
+    def _flush_pending_view(self) -> None:
+        """Выполнить отложенный переход: окно создано и уже показано.
+
+        Скрипт намеренно бросает исключение, пока ``__bypassGoto`` не
+        определён: только так мост считает доставку неудачной и повторяет
+        попытку, а не теряет переход с ``&&``-заглушкой.
+        """
+        view = self._pending_view
+        if not view:
+            return
+        self._pending_view = None
+        script = ("(() => { if (!window.__bypassGoto) "
+                  "throw new Error('goto not ready'); "
+                  f"window.__bypassGoto({json.dumps(view)}); }})()")
+        if not self._evaluate(script):
+            # Мост ещё без окна: возвращаем переход в очередь — выполнится
+            # при следующем показе окна, а не потеряется.
+            self._pending_view = view
 
     def _goto(self, view: str) -> None:
-        window = self._window
-        if window is None:
+        """Перейти на раздел. Клик из трея не теряется даже без окна."""
+        self._pending_view = str(view)
+        if self._window is None:
+            # Окно ещё не создано (ещё не стартовало или откат на Tk): клик
+            # «Настройки…» не должен исчезать молча — журнал плюс отложенный
+            # переход, который выполнится в _show_window.
+            startup_log.write(
+                "web", f"переход на «{view}» отложен: окно ещё не создано")
             return
         self._show_window()
-        script = (f"window.__bypassGoto && window.__bypassGoto("
-                  f"{json.dumps(str(view))});")
-        self._evaluate(script)
+        if self._pending_view:
+            # Окно показали, но передать JS не удалось (мост без окна):
+            # переход остаётся в очереди — фиксируем причину для журнала.
+            startup_log.write(
+                "web", f"переход на «{view}» ждёт готовности окна")
 
     def _evaluate(self, script: str) -> bool:
-        """``evaluate_js``; до загрузки страницы — одна повторная попытка."""
-        window = self._window
-        if window is None:
-            return False
-        try:
-            window.evaluate_js(script)
-            return True
-        except Exception:  # noqa: BLE001 - окно ещё грузится
-            pass
-        threading.Thread(target=self._retry_evaluate, args=(script,),
-                         daemon=True, name="web-eval").start()
-        return False
+        """Выполнить JS в окне — только через мост, из любого потока.
 
-    def _retry_evaluate(self, script: str, attempts: int = 10,
-                        delay: float = 0.3) -> None:
-        for _ in range(attempts):
-            time.sleep(delay)
-            window = self._window
-            if window is None:
-                return
-            try:
-                window.evaluate_js(script)
-                return
-            except Exception:  # noqa: BLE001
-                continue
+        Прямой ``evaluate_js`` из потока pystray вешает цикл окна: pywebview
+        не обещает потокобезопасности. Мост кладёт скрипт в свою очередь
+        (единственный эмиттер) и повторяет, пока страница не загрузится.
+        """
+        if self._window is None:
+            return False
+        return self.bridge.eval_js(script, attempts=10, delay=0.3)
 
     # ---- тема --------------------------------------------------------------
     def theme_mode(self) -> str:
@@ -519,27 +537,82 @@ class WebPanel:
 
     def set_theme_mode(self, mode: str) -> None:
         self._theme_mode = config.normalise_theme_mode(mode)
-        self._evaluate("window.__bypassSetTheme && "
-                       f"window.__bypassSetTheme("
-                       f"{json.dumps(self._theme_mode)});")
+        # Как и переход: без проверки «функция готова» бросить исключение,
+        # иначе мост сочтёт доставку успешной и тема не применится молча.
+        self._evaluate(
+            "(() => { if (!window.__bypassSetTheme) "
+            "throw new Error('theme not ready'); "
+            f"window.__bypassSetTheme({json.dumps(self._theme_mode)}); }})()")
 
     # ---- подтверждения -----------------------------------------------------
-    def ask_yesno(self, title: str, question: str, *, timeout: float = 120.0) -> bool:
-        """Подтверждение в веб-UI: пока диалога нет — безопасный отказ.
-
-        Без протокола подтверждений согласие по умолчанию опасно: молча
-        запускать перебор/переключение нельзя. Отказ пишем в журнал, чтобы
-        пользователь видел причину несработавшего действия.
-        """
-        text = (f"подтверждение «{title}» отклонено: "
-                f"диалог в веб-UI не реализован")
+    def _log(self, text: str, kind: str = "info") -> None:
+        """Журнал приложения: ``app.log``, если он есть, иначе ``activity.log``."""
         log = getattr(self.app, "log", None)
         if callable(log):
-            log(text)
-        else:
-            activity.log(text, kind="warn")
-        # TODO: window.__bypassAsk — настоящий диалог с ожиданием ответа.
-        return False
+            try:
+                log(text)
+                return
+            except Exception:  # noqa: BLE001 - журнал не повод падать
+                pass
+        activity.log(text, kind=kind)
+
+    def ask_yesno(self, title: str, question: str, *, timeout: float = 120.0) -> bool:
+        """Подтверждение в веб-UI: модалка страницы, ответ ждём с таймаутом.
+
+        Диалог рисует фронтенд (``window.__bypassAsk`` — нативное ``<dialog>``),
+        Python получает ответ через resolved-значение промиса. Без окна, без
+        ответа или при ошибке — отказ: молчаливое согласие на перебор и
+        переключение недопустимо.
+        """
+        window = self._window
+        if window is None:
+            self._log(f"подтверждение «{title}» отклонено: окно ещё не создано",
+                      kind="warn")
+            return False
+        # Окно могло быть свёрнуто в трей: модалка внутри скрытого окна
+        # осталась бы незамеченной — сначала показываем окно.
+        self._show_window()
+        done = threading.Event()
+        answer = {"value": False}
+
+        def _answered(value) -> None:
+            # Строгая проверка: отклонённый промис pywebview отдаёт объектом
+            # ошибки, и bool({}) превратил бы отказ в согласие.
+            answer["value"] = value is True
+            done.set()
+
+        # Заглушка Promise.resolve(false) нужна, чтобы ответ пришёл, даже если
+        # страница старой версии функцию ещё не определила.
+        script = ("(window.__bypassAsk ? window.__bypassAsk("
+                  f"{json.dumps(str(title))}, {json.dumps(str(question))}) "
+                  ": Promise.resolve(false))")
+        errors: list[str] = []
+
+        def _call() -> None:
+            # evaluate_js может ждать UI-поток: держим его в отдельном потоке,
+            # чтобы вызывающий (задача перебора) не висел без срока.
+            try:
+                window.evaluate_js(script, _answered)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{type(exc).__name__}: {exc}")
+                done.set()
+
+        threading.Thread(target=_call, daemon=True, name="web-confirm").start()
+        if not done.wait(max(0.1, float(timeout))):
+            # Модалка могла остаться на экране: закрываем её и называем
+            # причину — иначе вопрос висит без ответа и без объяснения.
+            self._evaluate("window.__bypassAskDismiss && "
+                           "window.__bypassAskDismiss();")
+            self._log(f"подтверждение «{title}» не получено за {timeout:g} с — "
+                      "отменено, диалог закрыт", kind="warn")
+            return False
+        if errors:
+            self._log(f"подтверждение «{title}» не показано: {errors[0]}",
+                      kind="warn")
+            return False
+        self._log(f"подтверждение «{title}»: "
+                  f"{'да' if answer['value'] else 'нет'}")
+        return bool(answer["value"])
 
 
 class FailsafePanel:

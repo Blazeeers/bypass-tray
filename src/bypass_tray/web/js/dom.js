@@ -103,16 +103,19 @@ export function percentText(percent) {
 
 // Модальное подтверждение на нативном <dialog>: Escape и клик по фону — отмена.
 // Возвращает Promise<boolean>, чтобы действие выполнялось только после ответа.
+// marker — метка на диалоге: по ней dismissDialogs закрывает только «свои».
 export function confirmAction({
   title = "Подтверждение",
   text = "",
   confirmLabel = "Подтвердить",
   cancelLabel = "Отмена",
   danger = false,
+  marker = "",
 } = {}) {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     dialog.className = "dialog";
+    if (marker) dialog.dataset.marker = marker;
     dialog.innerHTML = `
       <form method="dialog" class="dialog__form">
         <h2 class="dialog__title">${esc(title)}</h2>
@@ -138,5 +141,20 @@ export function confirmAction({
     });
     document.body.append(dialog);
     dialog.showModal();
+  });
+}
+
+// Закрыть открытые модалки (Python мог отменить подтверждение по таймауту:
+// висящий вопрос без ответа хуже, чем закрытый). Пустой marker — все диалоги.
+export function dismissDialogs(marker = "") {
+  const selector = marker
+    ? `dialog.dialog[data-marker="${marker}"]`
+    : "dialog.dialog";
+  document.querySelectorAll(selector).forEach((dialog) => {
+    try {
+      dialog.close("cancel");
+    } catch (err) {
+      dialog.remove();
+    }
   });
 }
