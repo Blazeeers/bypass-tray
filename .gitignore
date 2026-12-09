@@ -5,8 +5,10 @@ __pycache__/
 *.egg-info/
 build/
 build_*/
+build-*/
 dist/
 dist_*/
+dist-*/
 .idea/
 .vscode/
 *.log
