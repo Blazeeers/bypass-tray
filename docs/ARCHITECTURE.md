@@ -2,46 +2,85 @@
 
 ## Файлы
 
+Полный справочник модулей с назначением и API — в [MODULES.md](MODULES.md).
+Ниже — карта каталога (54 модуля в `src/bypass_tray/`).
+
 ```
 bypass-tray/
-├── run.bat / install.bat          # запуск и установка (venv)
+├── run.bat / install.bat / setup.bat / build.bat   # запуск, установка, сборка
 ├── pyproject.toml                 # пакет + gui-лаунчер bypass-tray.exe
-├── requirements.txt               # pystray, Pillow, psutil
+├── requirements.txt               # pystray, Pillow, psutil, pywebview
+├── requirements-build.txt         # + pyinstaller (для сборки)
 ├── CHANGELOG.md                   # история версий
-├── tests/smoke_test.py            # дымовые проверки (без разрушительных действий)
+├── packaging/                     # bypass-tray.spec, launcher.py, make_icon.py, version_info.txt
+├── tools/                         # вспомогательные скрипты (make_release.ps1 и др.)
+├── tests/                         # ~100 test_*.py + smoke_test.py + fixtures/
 ├── src/bypass_tray/
-│   ├── __main__.py                # CLI: --status, --health, --route-audit, --updates, --setup, --sweep-strategies, --ui-tk
-│   ├── app.py                     # трей: иконка, меню, фоновые проверки и действия
-│   ├── web_window.py              # окно WebView2, статический сервер web/ с токеном, откат на Tk
-│   ├── bridge.py                  # мост бэкенд → WebView2: очередь событий, __bypassEmit
-│   ├── api.py                     # команды веб-интерфейса: методы status/actions/jobs
-│   ├── jobs.py                    # длинные задачи в потоках: прогресс, отмена, busy
+│   │  ── вход и жизненный цикл ──
+│   ├── __main__.py                # CLI + singleton + --config-dir + запуск трея
+│   ├── runtime.py                 # frozen/data_dir/потоки/событие «показать окно»
+│   ├── app_paths.py               # пути установки (bin/data рядом с exe)
+│   ├── startup_log.py             # startup.log (ловит даже падения импорта)
+│   │  ── ядро и мост UI ──
+│   ├── app.py                     # TrayApp: трей, меню, фоновый цикл, действия
+│   ├── api.py                     # команды WebView2: белый список действий
+│   ├── bridge.py                  # мост бэкенд → WebView2: очередь, __bypassEmit
+│   ├── web_window.py              # окно WebView2 + StaticServer (токен), откат на Tk
+│   ├── jobs.py                    # длинные задачи в потоках: прогресс, отмена
 │   ├── web/                       # фронтенд WebView2: index.html, css/, js/views/
-│   ├── ui.py                      # окно-панель (Tkinter) — запасной интерфейс
+│   │  ── интерфейсы ──
+│   ├── ui.py                      # запасная панель (Tkinter)
 │   ├── settings_ui.py             # окно настроек (Tk)
 │   ├── widgets.py                 # карточки, кнопки, тумблеры, прокрутка (Canvas)
 │   ├── wizard.py                  # мастер первого запуска
-│   ├── profiles.py                # профили игр/стримов и их маршруты
-│   ├── presets.py                 # сценарии мастера
-│   ├── diagnostics.py             # диагностика окружения и подсказки исправлений
-│   ├── zapret_core.py             # определение zapret v1 (winws.exe) / 2.0 (winws2.exe)
 │   ├── theme.py                   # светлая/тёмная схема, шрифты
 │   ├── icons.py                   # иконки трея и панели (Pillow)
-│   ├── status.py                  # сбор статусов (процессы, порт, служба)
-│   ├── actions.py                 # действия (служба/.bat, UAC, окна консоли)
-│   ├── strategy.py                # auto-подбор стратегий: команда, замер, перебор
-│   ├── xray.py                    # клиент Xray: подписка, серверы, прокси, маршруты, замок
-│   ├── health.py                  # проверки сервисов и туннеля, вердикт
-│   ├── routes.py                  # аудит доменов, direct/proxy-оверрайды, применение
+│   │  ── механизмы обхода ──
+│   ├── xray.py                    # клиент Xray: ссылки, серверы, конфиг, прокси, замок
+│   ├── tun.py                     # полный туннель: tun2socks + wintun, откат, антипетля
+│   ├── zapret_core.py             # zapret v1 (winws.exe) / 2.0 (winws2.exe)
+│   ├── strategy.py                # автоподбор стратегий: команда, замер, перебор
 │   ├── blocked.py                 # встроенный список Re:filter: файл, обновление
-│   ├── guard.py                   # надзиратель: tg-ws-proxy, маршруты
+│   ├── droute.py                  # Droute: SOCKS-inbound для Discord/игр
 │   ├── networks.py                # ключ сети и стратегия zapret по сетям
-│   ├── activity.py                # журнал действий виджета
+│   │  ── Telegram и VPN-импорт ──
+│   ├── telegram.py                # применение маршрута Telegram (xray/tgws)
+│   ├── telegram_config.py         # конфиг tg-ws-proxy и ссылка tg://proxy
+│   ├── vpn_subscription.py        # скачивание и разбор VPN-подписки
+│   ├── vpn_import.py              # импорт серверов из ссылок/подписки/JSON
+│   │  ── здоровье и мониторинг ──
+│   ├── health.py                  # проверки сервисов и туннеля, вердикт
+│   ├── guard.py                   # надзиратель: tg-ws-proxy, TUN, эскалация VPN
+│   ├── status.py                  # сбор статусов (процессы, порт, служба, стратегия)
+│   ├── routes.py                  # аудит доменов, direct/proxy-оверрайды
+│   ├── history.py                 # история здоровья (health_history.json)
+│   ├── activity.py                # журнал действий (activity.json)
+│   ├── diagnostics.py             # диагностика окружения и подсказки исправлений
+│   ├── diagnose.py                # диагноз по последнему отчёту
+│   │  ── действия и Windows ──
+│   ├── actions.py                 # действия (служба/.bat, UAC, окна консоли)
+│   ├── scheduled_task.py          # планировщик задач для перебора стратегий
 │   ├── autostart.py               # ярлык автозапуска в Startup
-│   ├── updates.py                 # релизы GitHub, версии, «Обновить всё»
+│   ├── panic.py                   # аварийный выключатель (отключить всё)
+│   │  ── установка и обновления ──
 │   ├── components.py              # установка zapret и tg-ws-proxy (атомарно)
-│   └── config.py                  # конфиг/состояние, атомарная запись, пути
-└── docs/…
+│   ├── components_auto.py         # автообновление компонентов
+│   ├── updates.py                 # релизы GitHub, версии, «Обновить всё»
+│   ├── self_update.py             # самообновление программы (скрипт + UAC)
+│   ├── app_update.py              # проверка релиза программы (SHA256)
+│   ├── uninstall.py               # деинсталляция (манифест «своих» файлов)
+│   │  ── данные ──
+│   ├── config.py                  # конфиг/состояние, атомарная запись, пути
+│   ├── secrets.py                 # маскирование ссылок/ключей (fail-closed)
+│   ├── transfer.py                # экспорт/импорт настроек
+│   ├── traffic.py                 # счётчики трафика (StatsService)
+│   ├── xraystats.py               # обёртка StatsService Xray
+│   ├── profiles.py                # 20 готовых профилей игр/стримов
+│   ├── presets.py                 # сценарии мастера
+│   ├── profile_templates.py       # 10 шаблонов своих профилей
+│   ├── custom_profiles.py         # сборка своих профилей
+│   └── __init__.py                # версия пакета
+└── docs/                          # документация (см. docs/README.md)
 ```
 
 ## Потоки и расписание
@@ -387,12 +426,38 @@ HiDPI.
   `xray_routes` или изменении автодетект-путей; обычное чтение mtime не
   трогает.
 
+## Дополнительные подсистемы
+
+Помимо описанных выше, в пакете есть подсистемы, краткое назначение которых
+приведён в [MODULES.md](MODULES.md):
+
+- **TUN** (`tun.py`) — полный туннель tun2socks + wintun для игр с античитом и
+  UDP: старт/стоп с полным откатом, антипетля /32 через физшлюз, обход
+  приватных подсетей, `watchdog()` при падении tun2socks. Взаимоисключает
+  zapret (WinDivert конфликтует с wintun).
+- **Droute** (`droute.py`) — отдельный SOCKS-inbound Xray для голоса Discord и
+  игрового режима WARNO (TCP+UDP через туннель).
+- **Паника** (`panic.py`) — аварийный выключатель: гасит все обходы по порядку,
+  возвращает системный прокси (только свой), проверяет прямой интернет.
+- **Самообновление** (`self_update.py`, `app_update.py`) — проверка релиза
+  программы по SHA256 и запуск обновления скриптом с UAC.
+- **Планировщик** (`scheduled_task.py`) — регистрация задачи Windows для
+  планового перебора стратегий (XML через base64, проверка владельца каталога).
+- **Telegram** (`telegram.py`, `telegram_config.py`) — переключение маршрута
+  между Xray (SOCKS5) и tg-ws-proxy (MTProto).
+- **Профили и пресеты** (`profiles.py`, `presets.py`, `profile_templates.py`,
+  `custom_profiles.py`) — 20 готовых профилей игр/стримов, 4 сценария мастера,
+  10 шаблонов своих профилей.
+- **Перенос и трафик** (`transfer.py`, `traffic.py`, `xraystats.py`) —
+  экспорт/импорт настроек и счётчики трафика через StatsService Xray.
+
 ## Отличия от Linux-версии
 
 | Linux («Обходы») | Windows (bypass-tray) |
 |---|---|
-| Quickshell/QML виджет панели | pystray + Tkinter (Canvas-виджеты) |
+| Quickshell/QML виджет панели | pystray + WebView2 (web-интерфейс), Tkinter — запасной |
 | `bypass-status` (systemctl, ip rule) | `status.py` (psutil, порт, реестр службы) |
-| zapret nfqws + автоподбор | zapret winws + выбор `.bat` вручную |
-| wowvpn (Xray+sing-box) | собственный клиент Xray (`xray.py`, ядро в `bin`) |
-| systemd-таймер апдейтов | проверка в цикле приложения |
+| zapret nfqws + автоподбор | zapret winws2 + автоподбор (`strategy.py`) и выбор `.bat` |
+| wowvpn (Xray+sing-box) | собственный клиент Xray (`xray.py`, ядро в `bin`) + TUN (tun2socks) |
+| systemd-таймер апдейтов | проверка в цикле приложения + планировщик задач Windows |
+| ip rule / policy routing | маршрутизация правилами Xray + системный прокси HKCU |

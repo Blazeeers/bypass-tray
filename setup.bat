@@ -31,6 +31,7 @@ call ".venv\Scripts\python.exe" -m pip install --upgrade pip --quiet
 call ".venv\Scripts\pip.exe" install -r requirements.txt --quiet
 if errorlevel 1 ( echo [!] Не удалось поставить зависимости & pause & exit /b 1 )
 call ".venv\Scripts\pip.exe" install -e . --quiet
+if errorlevel 1 ( echo [!] Не удалось установить пакет & pause & exit /b 1 )
 
 echo [3/3] Скачиваю обходы и запускаю виджет...
 echo.

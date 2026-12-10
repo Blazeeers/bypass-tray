@@ -305,7 +305,7 @@ def _clear_tray_pid(pid: int) -> None:
 def _run_tray(ui_engine: str | None = None,
               mutex_name: str = DEFAULT_MUTEX) -> int:
     """Запускает GUI-трей, не давая стартовать второму живому экземпляру."""
-    from . import runtime, startup_log
+    from . import startup_log
     from .app import TrayApp
 
     pid = _read_tray_pid()

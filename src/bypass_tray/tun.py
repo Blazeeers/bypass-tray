@@ -646,8 +646,10 @@ def _terminate(pid: int) -> bool:
 def start(cfg: dict | None = None) -> dict:
     """Поднимает TUN. Идемпотентно; при сбое — полный откат.
 
-    Порядок: проверка → снимок → процесс → адрес адаптера → маршрут
-    0.0.0.0/0 → /32 на адрес сервера через физ. шлюз (антипетля) → DNS.
+    Порядок: проверка → снимок → процесс → адрес адаптера → /32 антипетля на
+    адрес сервера и приватные подсети через физ. шлюз → маршрут 0.0.0.0/0 →
+    DNS. Обходные маршруты ставятся до default route, чтобы трафик к серверу
+    не успел уйти в собственный туннель (план 5.5).
     Любая ошибка снимает всё, что успели добавить.
     """
     cfg = dict(cfg or {})
@@ -701,15 +703,16 @@ def start(cfg: dict | None = None) -> dict:
                                f"{int(ADAPTER_WAIT)} с")
         _set_address(ADAPTER_NAME, TUN_ADDRESS, TUN_MASK)
         _disable_netbios(ADAPTER_NAME)
-        route = {"cidr": "0.0.0.0/0", "alias": ADAPTER_NAME,
-                 "gateway": TUN_ADDRESS}
-        _add_route(route["cidr"], route["alias"], route["gateway"])
-        state["routes"].append(route)
-        _save_state(state)
+        # Обходные маршруты (антипетля /32 на адрес сервера и приватные
+        # подсети) идут через физический шлюз и ставятся ДО маршрута по
+        # умолчанию: иначе между default route и обходами трафик к серверу
+        # (или в LAN) мог бы на мгновение уйти в собственный туннель — петля
+        # (план 5.5). /32 и приватные /8,/12,/16 конкретнее 0.0.0.0/0, поэтому
+        # после добавления default route они остаются приоритетнее.
+        gw_alias = str(gateway.get("interface_alias") or "")
+        gw_addr = str(gateway.get("gateway") or "")
         for cidr in _anti_loop_routes(cfg):
-            anti = {"cidr": cidr,
-                    "alias": str(gateway.get("interface_alias") or ""),
-                    "gateway": str(gateway.get("gateway") or "")}
+            anti = {"cidr": cidr, "alias": gw_alias, "gateway": gw_addr}
             _add_route(anti["cidr"], anti["alias"], anti["gateway"])
             state["routes"].append(anti)
             _save_state(state)
@@ -717,12 +720,15 @@ def start(cfg: dict | None = None) -> dict:
         # физический шлюз: иначе локальная сеть уедет в VPN и отвалится.
         for cidr in ("10.0.0.0/8", "172.16.0.0/12",
                      "192.168.0.0/16", "169.254.0.0/16"):
-            priv = {"cidr": cidr,
-                    "alias": str(gateway.get("interface_alias") or ""),
-                    "gateway": str(gateway.get("gateway") or "")}
+            priv = {"cidr": cidr, "alias": gw_alias, "gateway": gw_addr}
             _add_route(priv["cidr"], priv["alias"], priv["gateway"])
             state["routes"].append(priv)
             _save_state(state)
+        route = {"cidr": "0.0.0.0/0", "alias": ADAPTER_NAME,
+                 "gateway": TUN_ADDRESS}
+        _add_route(route["cidr"], route["alias"], route["gateway"])
+        state["routes"].append(route)
+        _save_state(state)
         _set_dns(ADAPTER_NAME, str(cfg.get("tun_dns") or "1.1.1.1"))
         _save_state(state)
     except Exception as exc:  # noqa: BLE001

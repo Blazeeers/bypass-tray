@@ -214,7 +214,7 @@ if (Test-Path -LiteralPath $Shortcut) {
     Write-Log 'ярлык автозапуска удалён'
 }
 
-# 6. задача планировщика: точное имя и его вариант с ведущим «\»
+# 6. задача планировщика: точное имя и его вариант с ведущим обратным слэшем
 foreach ($taskName in $TaskNames) {
     & schtasks.exe /Delete /TN $taskName /F | Out-Null
     if ($LASTEXITCODE -ne 0) {

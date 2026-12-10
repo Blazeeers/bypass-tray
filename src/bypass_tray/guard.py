@@ -19,6 +19,7 @@ Xray надзиратель **не перезапускает**: смена ма
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
@@ -405,6 +406,24 @@ def _heal_routes(cfg: dict) -> list[dict]:
                           "применятся при следующем подключении")]
 
 
+#: Состояние эскалации (попытки/кулдауны VPN, сеть, оверрайды, кулдаун TUN) —
+#: module-level globals. RLock делает модуль самодостаточным: параллельный
+#: heal не будет гнать это состояние (план 5.6). app.py и без того не пускает
+#: два heal одновременно, замок — страховка для прочих вызывающих (тесты, CLI).
+_LOCK = threading.RLock()
+
+
+def _serialized(fn):
+    """Декоратор: выполняет ``fn`` под ``_LOCK``."""
+    def wrapper(*args, **kwargs):
+        with _LOCK:
+            return fn(*args, **kwargs)
+    wrapper.__name__ = getattr(fn, "__name__", "fn")
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
+
+
+@_serialized
 def heal(cfg: dict, status_state: dict, proxy: dict,
          health: dict | None = None, zapret_off: bool = False) -> list[dict]:
     """Лечит то, что можно вылечить без UAC. Возвращает список действий."""

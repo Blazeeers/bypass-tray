@@ -149,6 +149,9 @@ $env:PYTHONUTF8='1'; .venv\Scripts\python.exe -m unittest discover -s tests -t t
 
 ## Ссылки
 
+- **[Документация](docs/README.md)** — установка, руководство пользователя,
+  [устранение неполадок](docs/TROUBLESHOOTING.md), [архитектура](docs/ARCHITECTURE.md),
+  [конфигурация](docs/CONFIG.md), [модель безопасности](docs/SECURITY.md).
 - [Releases](https://github.com/Blazeeers/bypass-tray/releases) — готовые сборки.
 - [CHANGELOG.md](CHANGELOG.md) — что менялось от версии к версии.
 - [Issues](https://github.com/Blazeeers/bypass-tray/issues) — сообщить о проблеме.

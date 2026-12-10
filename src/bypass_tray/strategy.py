@@ -20,7 +20,6 @@ import os
 import re
 import ssl
 import subprocess
-import sys
 import time
 from pathlib import Path
 

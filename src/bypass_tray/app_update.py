@@ -506,8 +506,9 @@ def prepare(asset, on_progress=None) -> dict:
     ``asset`` — словарь из ``latest_release`` (с ``digest``) или готовая
     https-ссылка. Проверяются домен, предел размера, SHA256 опубликованного
     ассета и полный состав архива. Возвращает ``{path, verified, sha256,
-    digest}``. ``verified`` = False только когда GitHub не опубликовал digest:
-    такой архив ставим (обратная совместимость), но помечаем непроверенным.
+    digest}``; ``verified`` всегда True — без опубликованного GitHub SHA256
+    архив не ставится (отказ, план 4.1): elevated-замена непроверенного
+    архива недопустима.
     """
     if isinstance(asset, dict):
         url = str(asset.get("url") or "")
@@ -533,18 +534,22 @@ def prepare(asset, on_progress=None) -> dict:
 
     actual = _sha256(target)
     expected_hex = _digest_hex(published)
-    verified = False
-    if expected_hex:
-        if actual != expected_hex:
-            try:
-                target.unlink()
-            except OSError:
-                pass
-            raise ValueError("артефакт не совпал с опубликованным хешем")
-        verified = True
-    else:
-        _warn("обновление программы: GitHub не опубликовал digest, "
-              "хеш архива не проверен")
+    if not expected_hex:
+        # GitHub публикует sha256 для ассетов релизов; отсутствие хеша —
+        # непроверенный архив, elevated-замену не ставим (план 4.1).
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise ValueError(
+            "GitHub не опубликовал SHA256 архива обновления — установка "
+            "отклонена: непроверенный архив недопустим")
+    if actual != expected_hex:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise ValueError("артефакт не совпал с опубликованным хешем")
 
     missing = _archive_missing(target)
     if missing:
@@ -554,6 +559,6 @@ def prepare(asset, on_progress=None) -> dict:
             pass
         raise ValueError(
             "в архиве обновления нет: " + ", ".join(missing))
-    return {"path": target, "verified": verified, "sha256": actual,
+    return {"path": target, "verified": True, "sha256": actual,
             "digest": published}
 

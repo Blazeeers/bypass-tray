@@ -3913,6 +3913,7 @@ class TrayApp:
             pass
 
     def _loop(self) -> None:
+        last_loop_error = 0.0
         while not self._shutting_down:
             try:
                 self.refresh()
@@ -3932,8 +3933,18 @@ class TrayApp:
                 # операции отчёт стареет, и guard лечит по кэшу. run_health(
                 # heal=True) сам лечит уже по свежему отчёту.
                 self._maybe_health()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                # Цикл не роняем, но и не глотаем молча: раз в 5 минут пишем
+                # причину в журнал, чтобы баг не прятался (план 5.7/C1).
+                now = time.time()
+                if now - last_loop_error >= 300.0:
+                    last_loop_error = now
+                    try:
+                        activity.log(
+                            f"фоновый цикл: {type(exc).__name__}: {exc}",
+                            kind="warn")
+                    except Exception:  # noqa: BLE001
+                        pass
             # Мусор в config.json не должен убивать цикл: интервал считаем в
             # try, держим в разумных пределах.
             try:

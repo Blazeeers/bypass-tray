@@ -82,21 +82,22 @@ class StartTests(TunTestBase):
         result = tun.start(dict(config.DEFAULTS))
         self.assertTrue(result.get("ok"), result)
         names = self.names()
-        # Снимок -> процесс -> адрес -> маршрут -> антипетля -> DNS.
+        # Снимок -> процесс -> адрес -> антипетля -> приватные -> маршрут -> DNS.
         self.assertLess(names.index("show_dns"), names.index("spawn"))
         self.assertLess(names.index("spawn"), names.index("set_address"))
         self.assertLess(names.index("set_address"),
                         names.index("add_route"))
         routes = [call for call in self.calls if call[0] == "add_route"]
-        self.assertEqual(routes[0][1], "0.0.0.0/0")
-        self.assertEqual(routes[0][2], tun.ADAPTER_NAME)
-        self.assertEqual(routes[0][3], tun.TUN_ADDRESS)
-        self.assertEqual(routes[1][1], "198.51.100.7/32")
-        # Полный туннель: после антипетли добавляются physical-маршруты
-        # приватных подсетей, чтобы LAN не уезжала в VPN.
-        private = {call[1] for call in routes[2:]}
+        # Обходные маршруты (антипетля /32 + приватные подсети) ставятся ДО
+        # default route 0.0.0.0/0 — план 5.5: иначе между default route и
+        # обходами трафик к серверу мог бы уйти в собственный туннель.
+        self.assertEqual(routes[0][1], "198.51.100.7/32")
+        private = {call[1] for call in routes[1:5]}
         self.assertEqual(private, {"10.0.0.0/8", "172.16.0.0/12",
                                    "192.168.0.0/16", "169.254.0.0/16"})
+        self.assertEqual(routes[5][1], "0.0.0.0/0")
+        self.assertEqual(routes[5][2], tun.ADAPTER_NAME)
+        self.assertEqual(routes[5][3], tun.TUN_ADDRESS)
         self.assertLess(names.index("add_route"), names.index("set_dns"))
         stored = tun._load_state()
         self.assertTrue(stored.get("enabled"))
@@ -185,12 +186,11 @@ class RollbackTests(TunTestBase):
         result = tun.start(dict(config.DEFAULTS))
         self.assertFalse(result.get("ok"))
         deleted = [call for call in self.calls if call[0] == "del_route"]
-        # Восстановление снимает маршруты в обратном порядке добаления:
-        # приватные подсети, антипетля, затем default.
+        # Восстановление снимает маршруты в обратном порядке добавления:
+        # сначала default, затем приватные подсети, в конце антипетля.
         self.assertEqual([call[1] for call in deleted],
-                         ["169.254.0.0/16", "192.168.0.0/16",
-                          "172.16.0.0/12", "10.0.0.0/8",
-                          "198.51.100.7/32", "0.0.0.0/0"])
+                         ["0.0.0.0/0", "169.254.0.0/16", "192.168.0.0/16",
+                          "172.16.0.0/12", "10.0.0.0/8", "198.51.100.7/32"])
         self.assertIn("restore_dns", self.names())
         self.assertIn("terminate", self.names())
         self.assertFalse(tun.state_path().exists())

@@ -1599,7 +1599,7 @@ class Api:
         if isinstance(redacted, dict):
             source, clean = payload["profiles"], redacted.get("profiles")
             if isinstance(clean, list) and len(clean) == len(source):
-                for raw, safe in zip(source, clean):
+                for raw, safe in zip(source, clean, strict=True):
                     if isinstance(safe, dict):
                         safe["id"] = raw["id"]
                 redacted["enabled"] = list(payload["enabled"])

@@ -1404,7 +1404,6 @@ class Panel:
             self._flash_note("тема не сохранена: config.json недоступен")
 
     def _set_header_mode(self, mode: str) -> None:
-        theme = self._theme
         settings = mode == "settings"
         if self._title is not None:
             self._title.configure(text="Настройки" if settings else "Обходы")
@@ -2058,7 +2057,6 @@ class Panel:
 
     # ---- обновление данных -------------------------------------------------
     def _render(self) -> None:
-        theme = self._theme
         controller = self.controller
         proxy = getattr(controller, "proxy", {}) or {}
         status = getattr(controller, "status", {}) or {}
@@ -2384,7 +2382,6 @@ class Panel:
         return f"последние {hours} часов"
 
     def _render_activity(self) -> None:
-        theme = self._theme
         period = self._activity_period_text()
         rows = list(getattr(self.controller, "activity_items", None) or [])[:ACTIVITY_ROWS]
         if self._activity_empty is not None:

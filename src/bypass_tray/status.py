@@ -54,12 +54,36 @@ def is_admin() -> bool:
         return False
 
 
+#: Оболочки-интерпретаторы, внутри которых tg-ws-proxy может запускаться
+#: скриптом: их cmdline проверяем на TGWS_RE. У остальных процессов cmdline
+#: в статусе не используется, а читать его у сотен процессов каждые 5 секунд —
+#: главный фоновый расход (см. план M1).
+_CMDLINE_WRAPPERS = frozenset({
+    "python.exe", "pythonw.exe", "cmd.exe", "powershell.exe", "pwsh.exe",
+    "wscript.exe", "cscript.exe",
+})
+
+
+def _needs_cmdline(name: str) -> bool:
+    """Нужен ли cmdline процесса: winws (стратегия) или оболочка (tg-ws-proxy)."""
+    low = (name or "").lower()
+    return low.startswith("winws") or low in _CMDLINE_WRAPPERS
+
+
 def _processes() -> list[tuple[str, str]]:
     if psutil is not None:
         result = []
-        for proc in psutil.process_iter(["name", "cmdline"]):
+        # Имя дешёвое и нужно всем; cmdline — только кандидатам (_needs_cmdline).
+        for proc in psutil.process_iter(["name"]):
             name = proc.info.get("name") or ""
-            cmdline = " ".join(proc.info.get("cmdline") or [])
+            cmdline = ""
+            if _needs_cmdline(name):
+                try:
+                    cmdline = " ".join(proc.cmdline() or [])
+                except (psutil.Error, OSError):
+                    # Процесс успел завершиться или cmdline недоступен (SYSTEM):
+                    # пустая строка — как и раньше, _collect возьмёт образ службы.
+                    cmdline = ""
             result.append((name, cmdline))
         return result
     try:
@@ -266,7 +290,7 @@ def identify_strategy(bats: dict[str, str], cmdline: str) -> str:
     for name, text in bats.items():
         candidate = _fingerprint(text)
         score = 0
-        for a, b in zip(running, candidate):
+        for a, b in zip(running, candidate, strict=False):
             if a != b:
                 break
             score += 1

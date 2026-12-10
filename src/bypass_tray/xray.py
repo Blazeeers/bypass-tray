@@ -208,7 +208,7 @@ def _download_core(target: Path, timeout: int = 120) -> bool:
                 with bundle.open(member) as src, open(part, "wb") as dst:
                     shutil.copyfileobj(src, dst)
                 staged[leaf] = part
-        for leaf, part in staged.items():
+        for part in staged.values():
             if part.stat().st_size <= 1024 * 1024:
                 return False
         for leaf, part in staged.items():
@@ -1257,7 +1257,8 @@ def _server_tag(server: dict) -> str:
     if not any(ch.isalpha() for ch in slug):
         # Кириллическое имя схлопывается в цифры/дефисы: берём хост, он ASCII.
         slug = slugify(server.get("host") or "") or slug
-    digest = hashlib.sha1(_server_identity(server).encode("utf-8")).hexdigest()[:6]
+    digest = hashlib.blake2b(
+        _server_identity(server).encode("utf-8"), digest_size=3).hexdigest()
     return f"proxy-{slug or 'server'}-{digest}"
 
 
@@ -2055,7 +2056,6 @@ def _restart_with_stream(enable: bool, cfg: dict | None = None) -> dict:
     if (current_youtube, current_discord) == (want_youtube, want_discord):
         return {"ok": True, "unchanged": True, "stream": current_stream}
 
-    port = int(saved.get("port") or cfg.get("xray_port") or DEFAULT_PORT)
     server = None
     link = saved.get("link") or ""
     if link:

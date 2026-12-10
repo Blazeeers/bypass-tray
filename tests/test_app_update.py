@@ -427,18 +427,17 @@ class PrepareDigestTests(unittest.TestCase):
         self.assertIn("не совпал с опубликованным хешем", str(caught.exception))
         self.assertFalse((self.base / "download" / "obhody.zip").exists())
 
-    def test_missing_digest_warns_and_continues(self) -> None:
-        warnings: list[str] = []
-        result = self.prepare("", warnings)
-        self.assertFalse(result["verified"])
-        self.assertTrue(Path(result["path"]).is_file())
-        self.assertTrue(any("digest" in text for text in warnings))
+    def test_missing_digest_is_rejected(self) -> None:
+        # План 4.1: без опубликованного GitHub SHA256 архив не ставится.
+        with self.assertRaises(ValueError) as caught:
+            self.prepare("")
+        self.assertIn("не опубликовал SHA256", str(caught.exception))
+        self.assertFalse((self.base / "download" / "obhody.zip").exists())
 
-    def test_unsupported_digest_is_treated_as_missing(self) -> None:
-        warnings: list[str] = []
-        result = self.prepare("md5:" + "a" * 32, warnings)
-        self.assertFalse(result["verified"])
-        self.assertTrue(warnings)
+    def test_unsupported_digest_is_rejected(self) -> None:
+        # Неподдерживаемый алгоритм (не sha256) считается отсутствием хеша.
+        with self.assertRaises(ValueError):
+            self.prepare("md5:" + "a" * 32)
 
     def test_incomplete_archive_is_rejected(self) -> None:
         import hashlib

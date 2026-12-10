@@ -33,6 +33,7 @@ if errorlevel 1 ( echo [!] Не удалось подготовить bin & paus
 
 echo [4/5] Рисую иконку...
 call ".venv\Scripts\python.exe" packaging\make_icon.py
+if errorlevel 1 ( echo [!] Не удалось нарисовать иконку & pause & exit /b 1 )
 
 echo [5/5] Собираю .exe...
 call ".venv\Scripts\pyinstaller.exe" --clean --noconfirm packaging\bypass-tray.spec
