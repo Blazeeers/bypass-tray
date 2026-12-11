@@ -109,8 +109,20 @@ class ConfigZapretRefreshTests(unittest.TestCase):
             return {"tag": "v2", "checked_at": time.time(), "stale": False}
 
         facade = api.Api(FakeApp(), bridge=object())
+        # Дисковые/субпроцессные части zapret_state и кэша компонентов
+        # подменяются: на runner'е CI они занимают секунды, и тайминг-ассерт
+        # ниже поймал бы это вместо синхронного ожидания сети.
         with mock.patch.object(api.components, "latest_zapret_release",
-                               side_effect=hang):
+                               side_effect=hang), \
+                mock.patch.object(api.components, "zapret_state",
+                                  return_value={"installed": False,
+                                                "tag": None, "core": "",
+                                                "latest": None,
+                                                "update_available": None,
+                                                "checked_at": 0.0,
+                                                "stale": False}), \
+                mock.patch.object(api.components_auto, "status",
+                                  return_value=[]):
             began = time.monotonic()
             cfg = facade.get_config()
             elapsed = time.monotonic() - began

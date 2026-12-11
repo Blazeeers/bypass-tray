@@ -22,6 +22,15 @@ from bypass_tray import autostart  # noqa: E402
 CYRILLIC = Path("C:/Program Files/Обходы/Обходы.exe")
 
 
+def _mbcs_encodes_cyrillic() -> bool:
+    """Может ли ANSI-кодировка runner'а представить кириллицу (cp1251 vs cp1252)."""
+    try:
+        str(CYRILLIC).encode("mbcs")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 class ShortcutTargetTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-lnk-")
@@ -34,6 +43,8 @@ class ShortcutTargetTests(unittest.TestCase):
         link.write_bytes(b"\x4c\x00\x00\x00" + text.encode(encoding))
         return link
 
+    @unittest.skipUnless(_mbcs_encodes_cyrillic(),
+                         "ANSI-кодировка runner'а не представляет кириллицу")
     def test_cyrillic_path_mbcs(self) -> None:
         link = self.make_link(str(CYRILLIC))
         self.assertTrue(autostart._shortcut_points_to(link, CYRILLIC))
@@ -42,6 +53,8 @@ class ShortcutTargetTests(unittest.TestCase):
         link = self.make_link(str(CYRILLIC), encoding="utf-16-le")
         self.assertTrue(autostart._shortcut_points_to(link, CYRILLIC))
 
+    @unittest.skipUnless(_mbcs_encodes_cyrillic(),
+                         "ANSI-кодировка runner'а не представляет кириллицу")
     def test_foreign_shortcut(self) -> None:
         link = self.make_link(r"C:\Old\Обходы.exe")
         self.assertFalse(
