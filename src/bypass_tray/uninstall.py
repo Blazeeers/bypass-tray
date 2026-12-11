@@ -20,6 +20,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -44,6 +45,7 @@ OWN_EXE = "Обходы.exe"
 #: чужим файлом и блокирует удаление каталога.
 OWN_TOP_LEVEL = (
     OWN_EXE,
+    "unins.exe",
     "web",
     "webview",
     "pythonnet",
@@ -432,17 +434,19 @@ def launch(script: Path) -> bool:
     return completed.returncode == 0
 
 
-def start(include_data: bool) -> dict:
+def start(include_data: bool, app_pid: int | None = None) -> dict:
     """Собрать скрипт и запустить его; ``{ok, script, error}``.
 
     Приложение после успешного запуска обязано завершиться само (см. API):
-    скрипт ждёт именно его PID и без этого не удалит папку.
+    скрипт ждёт именно его PID и без этого не удалит папку. ``app_pid=0``
+    отключает ожидание — так делает автономный unins.exe, ждать нечего.
     """
     if not allowed():
         return {"ok": False, "script": "",
                 "error": "удаление доступно только в установленной программе"}
     try:
-        script = build_script(bool(include_data), app_pid=os.getpid())
+        script = build_script(bool(include_data),
+                              app_pid=os.getpid() if app_pid is None else app_pid)
     except Exception as exc:  # noqa: BLE001 - ответ фасаду, а не падение UI
         return {"ok": False, "script": "",
                 "error": f"скрипт: {type(exc).__name__}: {exc}"}
@@ -455,3 +459,32 @@ def start(include_data: bool) -> dict:
         return {"ok": False, "script": str(script),
                 "error": "UAC отменён или PowerShell не запустился"}
     return {"ok": True, "script": str(script), "error": ""}
+
+
+#: Флаги командной строки unins.exe: стереть пользовательские данные.
+_DATA_FLAGS = frozenset({"--with-data", "--data", "/with-data", "/data"})
+
+
+def standalone(argv: list[str] | None = None) -> int:
+    """Точка входа автономного unins.exe; возвращает код выхода процесса.
+
+    unins.exe нужен, когда приложение сломано и удаление из Настроек
+    недоступно. Скрипт собирается и запускается те же функциями, что и
+    штатное удаление (:func:`start`), но без ожидания PID приложения
+    (``app_pid=0``): деинсталлятор работает тогда, когда приложения нет
+    или оно не отвечает. Пользовательские данные по умолчанию сохраняются;
+    флаг ``--with-data`` стирает их вместе с программой.
+
+    Код выхода: 0 — скрипт удаления запущен, 1 — удаление не началось.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    include_data = any(arg.casefold() in _DATA_FLAGS for arg in args)
+    result = start(include_data, app_pid=0)
+    if result["ok"]:
+        print("Скрипт удаления запущен.")
+        print("Будут удалены: папка программы, её службы и автозапуск.")
+        if not include_data:
+            print("Настройки сохранены; стереть их — unins.exe --with-data.")
+        return 0
+    print(result.get("error") or "удаление не запустилось")
+    return 1

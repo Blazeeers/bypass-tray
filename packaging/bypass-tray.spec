@@ -67,8 +67,27 @@ exe = EXE(
     version=str(VERSION_FILE),
     contents_directory=".",
 )
+# Автономный деинсталлятор (план 6.1): второй exe из той же Analysis. Логика
+# удаления та же (bypass_tray.uninstall), диспетчеризация по имени exe — в
+# launcher.py. console=True, чтобы unins.exe показывал ход удаления. Версию не
+# задаём: version_info.txt привязан к Обходы.exe.
+unins_exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="unins",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    icon=str(ICON),
+    contents_directory=".",
+)
 coll = COLLECT(
     exe,
+    unins_exe,
     a.binaries,
     a.datas,
     strip=False,

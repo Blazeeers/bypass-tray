@@ -303,6 +303,36 @@ def _target_ok(result: dict) -> bool:
     return bool(result.get("ok")) and int(result.get("bytes") or 0) >= MIN_DOWNLOAD_BYTES
 
 
+#: Имена ошибок пробы, которые говорят о среде (DNS/сеть), а не о стратегии:
+#: системный резолвер не нашёл цель — замер не про обход.
+ENV_ERROR_NAMES = ("gaierror",)
+
+#: Подсказка для отчёта, когда цели не прошли из-за среды.
+NETWORK_HINT = (
+    "Цели не отвечают и без обхода — вероятно, дело в сети или системном DNS. "
+    "Браузер с DoH может работать, а пробы нет: проверьте системный DNS "
+    "(например, поставьте 1.1.1.1).")
+
+
+def _dns_error(result: dict) -> bool:
+    """Ошибка цели — про DNS/сеть (``gaierror``), а не про стратегию."""
+    return str(result.get("error") or "") in ENV_ERROR_NAMES
+
+
+def _network_blocked(result: dict) -> bool:
+    """Замер не состоялся из-за среды: контроль или все цели упёрлись в DNS.
+
+    Такие результаты не доказывают, что стратегия плохая: пробы ходят через
+    системный резолвер, и если он не резолвит цель, провал одинаков у любой
+    стратегии — пока браузер работает через свой DoH.
+    """
+    control = next(iter((result.get("control") or {}).values()), None)
+    targets = list((result.get("targets") or {}).values())
+    if control is not None and _dns_error(control):
+        return True
+    return bool(targets) and all(_dns_error(target) for target in targets)
+
+
 def _rank_candidates(candidates: list[dict]) -> list[dict]:
     """Лучшие: балл, затем суммарный объём, затем меньшее время."""
     return sorted(
@@ -666,6 +696,13 @@ def sweep(
                 emit("Служба перенастроена." if ok else "Не удалось перенастроить службу.")
         else:
             emit("Ни одна стратегия не дала результата — возвращаю исходную.")
+            # Провал без кандидатов — не всегда вина стратегий: если базовая
+            # линия уже не прошла (контроль мёртв или цели не резолвятся),
+            # дело в сети/системном DNS. Говорим это прямо и даём подсказку.
+            if not base["control_ok"] or _network_blocked(base):
+                report["network_issue"] = True
+                report["hint"] = NETWORK_HINT
+                emit(f"Подсказка: {NETWORK_HINT}")
 
         emit("Запускаю обход…")
         report["restored"] = _restore_obhod(

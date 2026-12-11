@@ -13,9 +13,11 @@
 
 from __future__ import annotations
 
+import socket
+import threading
 from pathlib import Path
 
-from . import components, status, zapret_core
+from . import components, health, status, zapret_core
 
 #: Порядок показа: сначала то, без чего обход не работает.
 SEVERITY_RANK = {"error": 0, "warn": 1, "info": 2}
@@ -181,6 +183,78 @@ def _check_no_health_data(health_report: dict | None) -> dict | None:
         "check_all", ["health: empty"])
 
 
+#: Цели для сверки системного DNS: критичные сервисы, чей отказ чаще всего
+#: оказывается проблемой сети/DNS, а не обхода.
+DNS_CHECK_HOSTS = ("www.youtube.com", "discord.com")
+
+
+def _system_dns(host: str, timeout: float = 5.0) -> str | None:
+    """Резолвит ли цель системный DNS.
+
+    Возвращает IP, ``""`` — не резолвится, ``None`` — не успели за
+    ``timeout``: ``getaddrinfo`` таймаутом не прерывается, поэтому резолвим
+    в потоке, а диагностика не должна висеть.
+    """
+    outcome: list[str] = []
+
+    def resolve() -> None:
+        try:
+            infos = socket.getaddrinfo(host, 443, socket.AF_INET)
+        except (socket.gaierror, OSError):
+            outcome.append("")
+            return
+        outcome.append(infos[0][4][0] if infos else "")
+
+    worker = threading.Thread(target=resolve, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if not outcome:
+        return None
+    return outcome[0]
+
+
+def _check_system_dns(health_report: dict | None) -> dict | None:
+    """Сверка системного DNS, когда критичные проверки уже упали.
+
+    Пробы и перебор ходят через системный резолвер, а браузер — через свой
+    DoH: если системный DNS не резолвит цель, проверки показывают «не
+    работает», хотя в браузере всё открывается. Пункт появляется только при
+    bad у критичного сервиса — на здоровой системе сеть не дёргаем.
+    """
+    report = health_report if isinstance(health_report, dict) else {}
+    items = report.get("items")
+    if not isinstance(items, list):
+        return None
+    bad = {str(item.get("id") or "") for item in items
+           if isinstance(item, dict) and str(item.get("state") or "") == "bad"}
+    if not bad & set(health.CRITICAL_IDS):
+        return None
+    facts: list[str] = []
+    unresolved: list[str] = []
+    for host in DNS_CHECK_HOSTS:
+        resolved = _system_dns(host)
+        if resolved is None:
+            facts.append(f"{host}: проверка не успела")
+        elif resolved:
+            facts.append(f"{host}: {resolved} (системный DNS)")
+        else:
+            facts.append(f"{host}: не резолвится системным DNS")
+            unresolved.append(host)
+    if not unresolved:
+        if any("не успела" in fact for fact in facts):
+            return None
+        return _item(
+            "system_dns_ok", "info", "Системный DNS резолвит цели",
+            "Цели резолвятся системным DNS — дело не в нём, смотрите "
+            "остальные пункты.", facts=facts)
+    return _item(
+        "system_dns", "warn", "Системный DNS не резолвит цели",
+        "Проверки и перебор ходят через системный DNS, а браузер — через "
+        "свой (DoH): при его сбое в браузере работает, а проверки — нет. "
+        "Проверьте системный DNS (например, поставьте 1.1.1.1).",
+        facts=facts)
+
+
 # ---- сбор входных данных ---------------------------------------------------
 
 
@@ -257,6 +331,7 @@ def diagnose(cfg: dict, *, status_state: dict | None = None,
     zapret_state = (status_state or {}).get("zapret") or {}
     dir_core = zapret_core.detect(cfg.get("zapret_dir"))
     windivert = _windivert_states() if zapret_state.get("dir") else {}
+    health_report = _health_report(cfg, state)
 
     found = [
         _check_no_admin(bool(admin)),
@@ -266,7 +341,8 @@ def diagnose(cfg: dict, *, status_state: dict | None = None,
         _check_core_mismatch(status_state, dir_core),
         _check_tun_zapret_conflict(tun_state, status_state),
         _check_service_dir_missing(_service_image_path()),
-        _check_no_health_data(_health_report(cfg, state)),
+        _check_no_health_data(health_report),
+        _check_system_dns(health_report),
     ]
     items = [item for item in found if item]
     items.sort(key=lambda item: SEVERITY_RANK.get(item["severity"], 9))

@@ -148,6 +148,7 @@ jobs:
         run: |
           $required = @(
             "dist/Обходы/Обходы.exe",
+            "dist/Обходы/unins.exe",
             "dist/Обходы/web/index.html",
             "dist/Обходы/bin/tun2socks.exe",
             "dist/Обходы/bin/wintun.dll"
@@ -179,6 +180,7 @@ jobs:
           } finally { $archive.Dispose() }
           $required = @(
             "Обходы/Обходы.exe",
+            "Обходы/unins.exe",
             "Обходы/web/index.html",
             "Обходы/bin/tun2socks.exe",
             "Обходы/bin/wintun.dll"

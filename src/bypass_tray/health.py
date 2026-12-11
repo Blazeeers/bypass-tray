@@ -638,7 +638,10 @@ def _check_youtube(cfg: dict, proxy: dict, timeout: float) -> dict:
     page = _http_retry("https://www.youtube.com/", port if proxied else None,
                        timeout)
     if not page["ok"]:
-        return _item("youtube", "YouTube", "bad", where + _why(page), page["ms"])
+        # «страница:» — чтобы отказ главной страницы не путали с отказом
+        # видео-CDN: у видео-пробы своя подпись («видео не идёт»).
+        return _item("youtube", "YouTube", "bad",
+                     where + "страница: " + _why(page), page["ms"])
     # Страница открылась — проверяем то, ради чего она нужна: реальный поток.
     video = _youtube_video(port if proxied else None, timeout)
     if video.get("warn"):
@@ -707,14 +710,19 @@ def _check_deepseek(proxy_port: int | None, timeout: float) -> dict:
 
 
 def _check_telegram(proxy_port: int | None, timeout: float) -> dict:
+    """Пункт ``telegram`` — это Bot API через VPN-прокси, а не tg-ws-proxy.
+
+    Подпись говорит «через VPN», чтобы работающий через tg-ws-proxy Telegram
+    не выглядел ложным негативом этого пункта: за порт отвечает ``tgwsproxy``.
+    """
     if not proxy_port:
         return _item("telegram", "Telegram", "off", "нужен VPN", 0)
     result = _http_retry("https://api.telegram.org/", proxy_port, timeout)
     if result["ok"]:
         return _item("telegram", "Telegram", "ok",
-                     f"Bot API через прокси · {result['ms'] / 1000:.1f} с", result["ms"])
-    return _item("telegram", "Telegram", "bad", f"Bot API недоступен: {_why(result)}",
-                 result["ms"])
+                     f"Bot API через VPN · {result['ms'] / 1000:.1f} с", result["ms"])
+    return _item("telegram", "Telegram", "bad",
+                 f"Bot API через VPN недоступен: {_why(result)}", result["ms"])
 
 
 def _tun_active(cfg: dict | None) -> bool:

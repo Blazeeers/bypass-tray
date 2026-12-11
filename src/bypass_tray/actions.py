@@ -589,8 +589,74 @@ def run_elevated(args: list[str], cwd: str | None = None) -> bool:
     return _elevate(args, cwd)[0]
 
 
+#: Доверенные владельцы каталога элевации: администраторы и SYSTEM — те же
+#: SID, что сверяет элевированный скрипт ``scheduled_task``.
+TRUSTED_BATCH_OWNERS = ("S-1-5-32-544", "S-1-5-18")
+
+#: ``SE_FILE_OBJECT`` и ``OWNER_SECURITY_INFORMATION`` для
+#: ``GetNamedSecurityInfoW``.
+_SE_FILE_OBJECT = 1
+_OWNER_SECURITY_INFORMATION = 0x00000001
+
+
+def _dir_owner_trusted(directory: Path) -> bool:
+    """Владелец каталога — администраторы или SYSTEM.
+
+    Каталог, заранее созданный обычным процессом, принадлежит пользователю:
+    в нём .bat можно подменить между записью и чтением элевированным cmd
+    (TOCTOU). Владелец не определён — каталог считаем недоверенным.
+    """
+    try:
+        advapi = ctypes.windll.advapi32  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        return False
+    sid = ctypes.c_void_p()
+    if advapi.GetNamedSecurityInfoW(
+            ctypes.c_wchar_p(str(directory)), _SE_FILE_OBJECT,
+            _OWNER_SECURITY_INFORMATION, ctypes.byref(sid),
+            None, None, None, None) != 0:
+        return False
+    text = ctypes.c_wchar_p()
+    if advapi.ConvertSidToStringSidW(sid, ctypes.byref(text)) == 0:
+        return False
+    owner = text.value or ""
+    # Строку освобождаем; SID не освобождаем: способ его выделения не
+    # задокументирован, а LocalFree на нём роняет процесс. Утечка мала,
+    # вызов редкий (раз за элевацию).
+    ctypes.windll.kernel32.LocalFree(text)
+    return owner in TRUSTED_BATCH_OWNERS
+
+
+def _protected_batch_dir() -> Path | None:
+    """``%ProgramData%\\bypass-tray`` с доверенным владельцем или ``None``.
+
+    Как в ``scheduled_task.xml_dir``: каталог создаёт только элевированный
+    процесс (владелец — администраторы или SYSTEM), и обычный процесс того
+    же пользователя не может подменить в нём .bat до чтения elevated-cmd.
+    Свой mkdir не делаем: он оставил бы пользователю каталог с недоверенным
+    владельцем, и ``scheduled_task`` отказался бы регистрировать задачу.
+    """
+    base = os.environ.get("PROGRAMDATA")
+    if not sys.platform.startswith("win") or not base:
+        return None
+    directory = Path(base) / "bypass-tray"
+    if not directory.is_dir() or not _dir_owner_trusted(directory):
+        return None
+    return directory
+
+
 def _batch_dir() -> Path:
-    """Папка для временных .bat: data_dir, иначе %TEMP%."""
+    """Папка для временных .bat: доверенный ProgramData, иначе прежняя.
+
+    Элевированный cmd читает .bat после UAC-клика, поэтому файл кладётся в
+    ``%ProgramData%\\bypass-tray``, если каталог уже существует и его
+    владелец доверенный (TOCTOU закрыт). Нет такого каталога (первый запуск
+    до элевированной регистрации, не-Windows) — прежний каталог: риск
+    ограничен тем же согласием на UAC.
+    """
+    protected = _protected_batch_dir()
+    if protected is not None:
+        return protected
     try:
         directory = runtime.data_dir()
         directory.mkdir(parents=True, exist_ok=True)
@@ -626,7 +692,9 @@ def _elevate_batch(lines: list[str], attempts: int = 3,
     ``ShellExecuteW`` с длинной ``cmd /c "…&…"`` на этой машине иногда
     возвращает 5 и ничего не делает; элевация самого .bat надёжна.
     Файл НЕ удаляем сразу: ShellExecute асинхронный и elevated-cmd ещё не
-    прочитал его. Старые файлы вычищаются при следующем вызове.
+    прочитал его — от подмены между записью и этим чтением защищает
+    каталог с контролем владельца (``_batch_dir``). Старые файлы
+    вычищаются при следующем вызове.
     """
     path: Path | None = None
     try:

@@ -362,6 +362,26 @@ def _legacy_summary(data: dict) -> dict:
     }
 
 
+def _transfer_path_error(raw: str) -> str:
+    """Причина отказа пути переноса из WebView или ``""``, если путь годен.
+
+    Путь приходит со страницы, поэтому форму проверяем до обращения к
+    диску: относительный путь уехал бы в текущий каталог процесса, ``..``
+    поднялся бы из него, UNC и пространства имён устройств (``\\\\.\\``,
+    ``\\\\?\\``) вывели бы за пределы локальной ФС. Легитимный выбор файла
+    (любой локальный диск, включая съёмный) не затрагивается.
+    """
+    if any(ord(ch) < 32 for ch in raw):
+        return "путь содержит управляющие символы"
+    if any(part == ".." for part in Path(raw).parts):
+        return "путь не должен содержать «..»"
+    if raw.startswith(("\\\\", "//")):
+        return "путь должен быть локальным (без UNC и устройств)"
+    if not Path(raw).is_absolute():
+        return "укажите полный путь к файлу"
+    return ""
+
+
 #: Подсказки на шаге «Проверка»: что делать, если сервис не открылся.
 _VERIFY_HINTS = {
     "youtube": ("YouTube: включите обход DPI (zapret) или переключите "
@@ -1331,11 +1351,11 @@ class Api:
                 state = str((items.get("telegram") or {}).get("state") or "")
                 if state == "ok":
                     telegram_status = "ok"
-                    telegram_detail = f"{where} · отвечает"
+                    telegram_detail = f"{where} · Bot API отвечает"
                 elif state in ("bad", "off"):
                     telegram_status = "fail"
                     telegram_detail = f"{where} · " + (
-                        "нужен VPN" if state == "off" else "не отвечает")
+                        "нужен VPN" if state == "off" else "Bot API не отвечает")
 
         telegram_node = {
             "id": "telegram", "title": "Telegram", "path": telegram_path,
@@ -2770,12 +2790,13 @@ class Api:
                               text="перебираю стратегии…")
             sweep = getattr(self.app, "sweep", None) or {}
             message = str(sweep.get("message") or "")
+            hint = str(sweep.get("hint") or "")
             if not done:
                 return {"ok": False, "error": "перебор не завершился",
                         "message": message}
             progress(text=message or "перебор завершён", percent=100,
                      step="done")
-            return {"ok": True, "message": message}
+            return {"ok": True, "message": message, "hint": hint}
 
         return self._submit("sweep_strategies", fn, "Перебор стратегий")
 
@@ -3331,6 +3352,9 @@ class Api:
         path = str(args.get("path") or "").strip()
         if not path:
             return {"accepted": False, "error": "не указан путь экспорта"}
+        error = _transfer_path_error(path)
+        if error:
+            return {"accepted": False, "error": error}
         result = transfer.export_settings(
             dict(getattr(self.app, "cfg", None) or {}), Path(path),
             include_secrets=bool(args.get("include_secrets", False)))
@@ -3343,6 +3367,9 @@ class Api:
         path = str(args.get("path") or "").strip()
         if not path:
             return {"accepted": False, "error": "не указан путь импорта"}
+        error = _transfer_path_error(path)
+        if error:
+            return {"accepted": False, "error": error}
         lock = getattr(self.app, "_cfg_lock", None)
         if lock is None:
             return self._import_settings_locked(Path(path))

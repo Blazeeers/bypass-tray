@@ -43,10 +43,13 @@ const WIZARD_PROFILES = [
   },
 ];
 
+// Подписи шага «Проверка»: telegram — это Bot API через VPN, а не
+// tg-ws-proxy (порт), поэтому в подписи видно, что именно проверяется.
 const VERIFY_LABELS = {
   youtube: "YouTube",
   discord: "Discord",
-  telegram: "Telegram",
+  telegram: "Telegram · Bot API",
+  tgwsproxy: "tg-ws-proxy · порт",
   zapret: "Обход DPI",
   vpn: "VPN",
 };
@@ -817,6 +820,10 @@ export function mount(root) {
       activeJobId = jobId;
       const job = await trackJob(jobId);
       strategyMsg = job && job.message ? job.message : "Прогон завершён";
+      // Подсказка о системном DNS: когда цели не прошли из-за сети, а не
+      // из-за стратегий — без неё «не найдено» выглядит виной перебора.
+      const hint = job && job.result && job.result.hint;
+      if (hint) strategyMsg = `${strategyMsg} — ${hint}`;
     } else {
       strategyMsg = "Прогон завершён";
     }

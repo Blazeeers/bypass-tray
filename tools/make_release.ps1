@@ -18,6 +18,7 @@ if (-not (Test-Path -LiteralPath $appDir)) {
 
 $required = @(
     (Join-Path $appDir "Обходы.exe"),
+    (Join-Path $appDir "unins.exe"),
     (Join-Path $appDir "web\index.html"),
     (Join-Path $appDir "bin\tun2socks.exe"),
     (Join-Path $appDir "bin\wintun.dll")
@@ -42,6 +43,7 @@ try {
 
 $wanted = @(
     "Обходы/Обходы.exe",
+    "Обходы/unins.exe",
     "Обходы/web/index.html",
     "Обходы/bin/tun2socks.exe",
     "Обходы/bin/wintun.dll"

@@ -83,6 +83,12 @@ WINDOW_SHOW_DELAY = 0.3
 TRAY_RUN_ATTEMPTS = 3
 TRAY_RETRY_DELAY = 2.0
 
+#: Ждём подтверждения статуса после тумблера zapret: UAC-элевация асинхронна,
+#: служба поднимается не сразу. Пока ждём, тумблер остаётся занятым; по
+#: истечении таймаута busy снимаем и пишем предупреждение в журнал.
+ZAPRET_CONFIRM_TIMEOUT = 15.0
+ZAPRET_CONFIRM_INTERVAL = 1.0
+
 
 def should_show_on_start(argv=None, state: dict | None = None) -> bool:
     """Показывать ли окно сразу после старта.
@@ -2770,15 +2776,50 @@ class TrayApp:
             # Состояние — вспомогательное: его сбой не отменяет действие.
             pass
 
+    def _zapret_running(self) -> bool:
+        """Работает ли winws/служба zapret по последнему снимку статуса."""
+        return bool(((self.status or {}).get("zapret") or {}).get("running"))
+
     def _confirm_zapret(self, enabled: bool) -> None:
-        """Ставит/снимает флаг ручного выключения по фактическому статусу."""
-        running = bool(((self.status or {}).get("zapret") or {}).get("running"))
-        if enabled and running:
+        """Ставит/снимает флаг ручного выключения только по подтверждённому статусу.
+
+        UAC-элевация асинхронна: в момент возврата действия служба могла ещё
+        не подняться, и единственное чтение показало бы старый ``running`` —
+        подтверждение молча делало бы ничего, и тумблер пришлось бы жать
+        заново. Поэтому статус опрашиваем с таймаутом: пока ждём, тумблер
+        держит busy, а если
+        целевое состояние не подтвердилось к дедлайну — busy снимаем и пишем
+        предупреждение в журнал.
+        """
+        deadline = time.monotonic() + ZAPRET_CONFIRM_TIMEOUT
+        running = self._zapret_running()
+        while running != enabled:
+            if time.monotonic() >= deadline:
+                activity.log("zapret: статус не подтвердил "
+                             + ("запуск" if enabled else "остановку"),
+                             kind="warn")
+                self.refresh_activity()
+                return
+            # Текст busy меняем: видно, что ждём UAC/службу, а не «залипла»
+            # кнопка. busy есть, пока after() не вернулась (см. _run_action_busy).
+            busy = getattr(self, "busy", None)
+            if isinstance(busy, dict) and busy.get("zapret"):
+                busy["zapret"] = "ждём подтверждения UAC/службы…"
+            self._signature = None
+            # Не ждём 5-секундного тика: кэш сбрасываем и пересчитываем
+            # снимок сразу — и для UI, и для следующей итерации опроса.
+            status.invalidate()
+            refresh = getattr(self, "refresh", None)
+            if callable(refresh):
+                refresh()
+            time.sleep(ZAPRET_CONFIRM_INTERVAL)
+            running = self._zapret_running()
+        if enabled:
             self._zapret_user_off = False
             self._zapret_off_pending = False
             self._persist_zapret_off(False)
             self._after_zapret_started()
-        elif not enabled and not running:
+        else:
             self._zapret_user_off = True
             self._persist_zapret_off(True)
             self._after_zapret_stopped()
@@ -3676,7 +3717,16 @@ class TrayApp:
                 self.sweep["message"] = message
                 self.notify(message)
             else:
-                self.sweep["message"] = report.get("results") and "Рабочая стратегия не найдена" or "Перебор не завершён"
+                self.sweep["hint"] = ""
+                if report.get("network_issue"):
+                    # Цели не прошли из-за среды (сеть/системный DNS): это не
+                    # провал стратегий — говорим прямо и даём подсказку.
+                    self.sweep["hint"] = str(report.get("hint") or "")
+                    self.sweep["message"] = (
+                        "Стратегии не при чём: цели не отвечают из-за сети "
+                        "или системного DNS")
+                else:
+                    self.sweep["message"] = report.get("results") and "Рабочая стратегия не найдена" or "Перебор не завершён"
                 self.notify("Автоподбор: " + self.sweep["message"])
         except Exception:  # noqa: BLE001
             self.sweep["running"] = False

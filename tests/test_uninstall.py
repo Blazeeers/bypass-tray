@@ -88,6 +88,13 @@ class ScriptTests(unittest.TestCase):
         self.assertTrue(uninstall.is_own_entry("_wmi.pyd"))
         self.assertFalse(uninstall.is_own_entry("мои-заметки.txt"))
 
+    def test_manifest_includes_unins_exe(self) -> None:
+        # unins.exe лежит в корне сборки, поэтому должен быть в манифесте:
+        # иначе скрипт удаления сочтёт его чужим файлом и не удалит папку.
+        self.assertIn("unins.exe", uninstall.manifest())
+        self.assertTrue(uninstall.is_own_entry("unins.exe"))
+        self.assertTrue(uninstall.is_own_entry("UNINS.EXE"))
+
     def test_foreign_entries_detects_stranger(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -262,6 +269,64 @@ class StartGuardTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         launch.assert_called_once()
         self.assertTrue(self.script_path().is_file())
+
+
+class StandaloneTests(unittest.TestCase):
+    """unins.exe: тот же сценарий удаления, но код выхода вместо dict."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="bypass-tray-uninst-")
+        self.addCleanup(self._tmp.cleanup)
+        patcher = mock.patch.object(uninstall.tempfile, "gettempdir",
+                                    return_value=self._tmp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def script_path(self) -> Path:
+        return Path(self._tmp.name) / "bypass-tray-uninstall" / "uninstall.ps1"
+
+    def _run(self, argv: list[str], launch_ok: bool = True) -> int:
+        with mock.patch.object(uninstall.app_paths, "is_frozen",
+                               return_value=True), \
+                mock.patch.object(uninstall, "launch",
+                                  return_value=launch_ok), \
+                mock.patch("builtins.print"):
+            return uninstall.standalone(argv)
+
+    def test_launches_script_and_returns_zero(self) -> None:
+        self.assertEqual(self._run([]), 0)
+        self.assertTrue(self.script_path().is_file())
+
+    def test_script_does_not_wait_for_app_pid(self) -> None:
+        # unins.exe не ждёт PID трей-приложения: приложения может не быть.
+        self._run([])
+        text = self.script_path().read_text(encoding="utf-8-sig")
+        self.assertIn("$AppPid = 0", text)
+
+    def test_uac_cancelled_returns_one(self) -> None:
+        self.assertEqual(self._run([], launch_ok=False), 1)
+
+    def test_not_allowed_returns_one_without_launch(self) -> None:
+        with mock.patch.object(uninstall.app_paths, "is_frozen",
+                               return_value=False), \
+                mock.patch.dict(os.environ), \
+                mock.patch.object(uninstall, "launch") as launch, \
+                mock.patch("builtins.print"):
+            os.environ.pop(uninstall.ALLOW_ENV, None)
+            code = uninstall.standalone([])
+        self.assertEqual(code, 1)
+        launch.assert_not_called()
+        self.assertFalse(self.script_path().exists())
+
+    def test_with_data_flag_adds_data_block(self) -> None:
+        self.assertEqual(self._run(["--with-data"]), 0)
+        text = self.script_path().read_text(encoding="utf-8-sig")
+        self.assertIn("Join-Path $env:APPDATA 'bypass-tray'", text)
+
+    def test_without_data_keeps_user_data(self) -> None:
+        self._run([])
+        text = self.script_path().read_text(encoding="utf-8-sig")
+        self.assertNotIn("Join-Path $env:APPDATA 'bypass-tray'", text)
 
 
 if __name__ == "__main__":
