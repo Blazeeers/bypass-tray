@@ -152,6 +152,7 @@ JOB_ACTIONS = (
     "wizard_test",
     "wizard_install_all",
     "check_app_update",
+    "update_app",
 )
 
 #: Вердикт health → трёхцветный уровень (как ``ui.report_level``, но без Tk).
@@ -3448,34 +3449,54 @@ class Api:
     def _a_update_app(self, args: dict) -> dict:
         """Обновить собранную программу и выйти: её ждёт ``update.ps1``.
 
-        ``self_update.start`` сам вызывает ``app_update.prepare`` (скачивание
-        архива и проверка ``Обходы.exe``), пишет скрипт и запускает его с UAC.
-        В исходниках самообновление недоступно — вернётся отказ без выхода.
+        Архив с GitHub весит десятки мегабайт и на медленном канале качается
+        минутами, поэтому действие — фоновая задача: синхронный вызов держал
+        бы мост WebView2 и упирался в клиентский таймаут UI (120 с), показывая
+        «нет ответа» при живом обновлении. ``self_update.start`` сам вызывает
+        ``app_update.prepare`` (скачивание и проверка ``Обходы.exe``), пишет
+        скрипт и запускает его с UAC. В исходниках самообновление недоступно —
+        задача вернёт отказ без выхода.
         """
-        if self._shutting_down:
-            return {"ok": False, "version": "", "restarting": False,
-                    "error": "приложение закрывается"}
-        try:
-            release = app_update.latest_release()
-        except Exception as exc:  # noqa: BLE001 - сеть не должна ронять UI
-            return {"ok": False, "version": "", "restarting": False,
-                    "error": f"{type(exc).__name__}: {exc}"}
-        if not release:
-            return {"ok": False, "version": "", "restarting": False,
-                    "error": "нет связи с GitHub или релиза сборки"}
-        version = str(release.get("version") or "")
-        installed = app_update.current_version()
-        if not app_update._is_newer(installed, version):
-            return {"ok": False, "version": version, "restarting": False,
-                    "error": (f"установлена последняя версия ({installed}); "
-                              "обновлять нечего")}
-        result = self_update.start(release)
-        if not result.get("ok"):
-            return {"ok": False, "version": version, "restarting": False,
-                    "error": str(result.get("reason")
-                                 or "обновление не запустилось")}
-        self._stop_soon()
-        return {"ok": True, "version": version, "restarting": True}
+
+        def fn(progress) -> dict:
+            if self._shutting_down:
+                return {"ok": False, "error": "приложение закрывается"}
+            progress(text="проверяю обновление программы…", percent=1,
+                     step="update_app")
+            try:
+                release = app_update.latest_release()
+            except Exception as exc:  # noqa: BLE001 - сеть не должна ронять UI
+                return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            if not release:
+                return {"ok": False,
+                        "error": "нет связи с GitHub или релиза сборки"}
+            version = str(release.get("version") or "")
+            installed = app_update.current_version()
+            if not app_update._is_newer(installed, version):
+                return {"ok": False,
+                        "error": (f"установлена последняя версия ({installed}); "
+                                  "обновлять нечего")}
+
+            def report(percent, text) -> None:
+                # 100 % оставляем для «скрипт запущен»: prepare сообщает 100
+                # сразу после последнего байта, а впереди ещё хеш и UAC.
+                progress(text=text, percent=max(1, min(99, int(percent))),
+                         step="update_app")
+
+            result = self_update.start(release, on_progress=report)
+            if not result.get("ok"):
+                return {"ok": False,
+                        "error": str(result.get("reason")
+                                     or "обновление не запустилось")}
+            progress(text=f"обновление {version} скачано, перезапускаю…",
+                     percent=100, step="done")
+            # update.ps1 ждёт именно этот процесс: выходим после ответа задачи.
+            self._stop_soon()
+            return {"ok": True, "version": version, "restarting": True,
+                    "message": (f"обновление {version} скачано — приложение "
+                                "перезапустится")}
+
+        return self._submit("update_app", fn, "Обновление программы")
 
     def _a_check_app_update(self, args: dict) -> dict:
         """Проверка релиза программы: сеть в фоновой задаче, не в снимке."""

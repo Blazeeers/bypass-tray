@@ -452,9 +452,35 @@ class AppUpdateBannerTests(unittest.TestCase):
     def test_banner_markup_present(self) -> None:
         self.assertIn('id="dash-app-update"', DASH)
         self.assertIn("card banner banner--warn", DASH)
-        self.assertIn("renderUpdateBanner(snap)", DASH)
+        self.assertIn("renderUpdateBanner(state)", DASH)
         self.assertIn("app_update", DASH)
         self.assertIn("update_available", DASH)
+
+    def test_banner_shows_update_progress(self) -> None:
+        # Обновление идёт фоновой задачей: баннер обязан показывать её
+        # прогресс и держать кнопку выключенной, иначе клик выглядит мёртвым.
+        self.assertIn('item.kind === "update_app"', DASH)
+        self.assertIn("Обновляю программу", DASH)
+        self.assertIn("button.disabled = running", DASH)
+
+    def test_dismiss_hides_failed_banner(self) -> None:
+        # «Позже» после отказа обязано убрать баннер: иначе он перерисовывается
+        # заново и кнопка выглядит мёртвой. Ошибка уже показана тостом.
+        start = DASH.index('root.querySelector("#dash-app-update-later")')
+        block = DASH[start:DASH.index("}, { signal: controller.signal });", start)]
+        self.assertIn("appUpdateFailed = \"\";", block)
+        self.assertIn("appUpdateDismissed = true;", block)
+
+    def test_task_found_by_kind_remembers_id(self) -> None:
+        # Задачу, найденную по kind, запоминаем по id: без этого результат
+        # теряется при перерисовке и после возврата на Главную.
+        start = DASH.index("function appUpdateTask(state)")
+        block = DASH[start:DASH.index("function renderUpdateBanner(state)", start)]
+        self.assertIn("appUpdateJob = found.id;", block)
+
+    def test_busy_is_translated(self) -> None:
+        self.assertIn('result.error === "busy"', DASH)
+        self.assertIn("обновление уже идёт", DASH)
 
     def test_update_button_calls_backend(self) -> None:
         self.assertIn('api.action("update_app")', DASH)

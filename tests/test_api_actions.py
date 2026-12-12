@@ -14,7 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from bypass_tray import api, app_update, config, wizard  # noqa: E402
+from bypass_tray import api, app_update, config, self_update, wizard  # noqa: E402
 
 
 class FakeApp:
@@ -1306,20 +1306,107 @@ class ComponentsActionTests(unittest.TestCase):
 
 
 class AppUpdateActionTests(unittest.TestCase):
-    """Обновление программы: та же версия — отказ с понятной причиной."""
+    """Самообновление программы: фоновая задача, прогресс, отказы.
+
+    Скачивание релиза идёт минутами, поэтому действие обязано вернуть id
+    задачи сразу: синхронный вызов упирался в клиентский таймаут UI (120 с)
+    и показывал «нет ответа», хотя обновление продолжалось.
+    """
+
+    @staticmethod
+    def _release(version: str = "9.9.9") -> dict:
+        return {"tag": f"v{version}", "version": version,
+                "url": "https://github.com/x/y/build.zip",
+                "size": 1, "published_at": ""}
+
+    def test_update_app_returns_job_immediately(self) -> None:
+        instance, _app = facade()
+        with mock.patch.object(app_update, "latest_release",
+                               return_value=self._release()):
+            result = instance.action("update_app")
+        self.assertTrue(result["accepted"], result)
+        self.assertTrue(result["job"])
+        # Ответ пришёл до конца загрузки: задача ещё живёт или уже закончила.
+        self.assertIsInstance(instance.jobs.get(result["job"]), dict)
 
     def test_update_app_same_version_refused(self) -> None:
         instance, _app = facade()
         installed = app_update.current_version()
-        release = {"tag": f"v{installed}", "version": installed,
-                   "url": "https://github.com/x/y/build.zip",
-                   "size": 1, "published_at": ""}
+        release = self._release(installed)
         with mock.patch.object(app_update, "latest_release",
                                return_value=release):
             result = instance.action("update_app")
-        self.assertFalse(result["accepted"], result)
-        self.assertIn("последняя версия", result["error"])
-        self.assertIn(installed, result["error"])
+        self.assertTrue(result["accepted"], result)
+        job = wait_job(instance, result["job"])
+        self.assertFalse(job["ok"], job)
+        self.assertIn("последняя версия", job["error"])
+        self.assertIn(installed, job["error"])
+
+    def test_update_app_success_reports_progress_and_stops_app(self) -> None:
+        instance, _app = facade()
+        seen = {}
+
+        def fake_start(release, on_progress=None):
+            on_progress(40, "скачано 20 из 50 МБ")
+            seen["first"] = instance.jobs.list()[0]
+            on_progress(100, "скачано")
+            seen["second"] = instance.jobs.list()[0]
+            return {"ok": True, "script": "update.ps1", "reason": "",
+                    "verified": True}
+
+        with mock.patch.object(app_update, "latest_release",
+                               return_value=self._release()), \
+                mock.patch.object(self_update, "start",
+                                  side_effect=fake_start), \
+                mock.patch.object(api.Api, "_stop_soon") as stop_soon:
+            result = instance.action("update_app")
+            job = wait_job(instance, result["job"])
+        stop_soon.assert_called_once()
+        self.assertTrue(job["ok"], job)
+        self.assertEqual(job["result"].get("version"), "9.9.9")
+        self.assertTrue(job["result"].get("restarting"))
+        # Прогресс доходит до задачи, а 100 % загрузки не выдаётся за готовое
+        # обновление: впереди ещё хеш и UAC.
+        self.assertEqual(seen["first"]["percent"], 40)
+        self.assertIn("20 из 50", seen["first"]["message"])
+        self.assertEqual(seen["second"]["percent"], 99)
+
+    def test_update_app_failure_reason_reaches_job(self) -> None:
+        instance, _app = facade()
+        with mock.patch.object(app_update, "latest_release",
+                               return_value=self._release()), \
+                mock.patch.object(
+                    self_update, "start",
+                    return_value={"ok": False, "script": "",
+                                  "reason": "UAC отменён или PowerShell "
+                                            "не запустился"}), \
+                mock.patch.object(api.Api, "_stop_soon") as stop_soon:
+            result = instance.action("update_app")
+            job = wait_job(instance, result["job"])
+        self.assertFalse(job["ok"], job)
+        self.assertIn("UAC", job["error"])
+        stop_soon.assert_not_called()
+
+    def test_update_app_second_click_while_running_is_busy(self) -> None:
+        instance, _app = facade()
+        gate = threading.Event()
+
+        def blocking_start(release, on_progress=None):
+            gate.wait(5)
+            return {"ok": True, "script": "update.ps1", "reason": ""}
+
+        with mock.patch.object(app_update, "latest_release",
+                               return_value=self._release()), \
+                mock.patch.object(self_update, "start",
+                                  side_effect=blocking_start), \
+                mock.patch.object(api.Api, "_stop_soon"):
+            first = instance.action("update_app")
+            second = instance.action("update_app")
+            gate.set()
+            job = wait_job(instance, first["job"])
+        self.assertTrue(first["accepted"], first)
+        self.assertFalse(second["accepted"], second)
+        self.assertTrue(job["ok"], job)
 
 
 class DisableAllTests(unittest.TestCase):

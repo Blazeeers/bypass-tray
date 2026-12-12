@@ -250,6 +250,10 @@ export function mount(root) {
   let probeIds = [];
   // «Позже» прячет баннер обновления до перезапуска приложения.
   let appUpdateDismissed = false;
+  // Самообновление идёт фоновой задачей: id запоминаем при клике, прогресс
+  // и ошибку показываем в том же баннере.
+  let appUpdateJob = null;
+  let appUpdateFailed = "";
   // Пока идёт аварийное выключение — спиннер на кнопке, повтор игнорируем.
   let panicBusy = false;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -778,29 +782,63 @@ export function mount(root) {
               ${pending ? "disabled" : ""}>Повторить</button>`;
   }
 
-  function renderUpdateBanner(snap) {
+  // Задача самообновления из снимка: после клика знаем её id, а до первого
+  // снимка с этой задачей ищем активную по kind и запоминаем найденный id,
+  // иначе результат задачи теряется при перерисовке.
+  function appUpdateTask(state) {
+    const jobs = (state && state.jobs) || [];
+    if (appUpdateJob) {
+      const found = jobs.find((item) => item.id === appUpdateJob);
+      if (found) return found;
+    }
+    const found = jobs.find((item) => item.kind === "update_app" && !item.done);
+    if (found) {
+      appUpdateJob = found.id;
+      return found;
+    }
+    return null;
+  }
+
+  function renderUpdateBanner(state) {
     const banner = root.querySelector("#dash-app-update");
     if (!banner) return;
+    const snap = state && state.snapshot;
     const info = (snap && snap.app_update) || {};
     const available = Boolean(snap && snap.app_update
       && snap.app_update.update_available);
-    if (appUpdateDismissed || !available) {
+    const task = appUpdateTask(state);
+    const running = Boolean(task && !task.done);
+    // Пока идёт скачивание или висит ошибка, баннер виден даже после
+    // «Позже»: это прогресс и результат, а не предложение обновиться.
+    if (!running && !appUpdateFailed && (appUpdateDismissed || !available)) {
       banner.hidden = true;
       return;
     }
     const latest = String(info.latest || "").trim();
     const text = root.querySelector("#dash-app-update-text");
+    const button = root.querySelector("#dash-app-update-run");
     if (text) {
-      text.textContent = latest
-        ? `Доступна новая версия программы: ${latest}.`
-        : "Доступна новая версия программы.";
+      if (running) {
+        const percent = task.percent != null ? ` ${Math.round(task.percent)}%` : "";
+        text.textContent = `Обновляю программу${percent}: ${task.message || "подготовка…"}`;
+      } else if (appUpdateFailed) {
+        text.textContent = `Обновление не удалось: ${appUpdateFailed}`;
+      } else {
+        text.textContent = latest
+          ? `Доступна новая версия программы: ${latest}.`
+          : "Доступна новая версия программы.";
+      }
+    }
+    if (button) {
+      button.disabled = running;
+      button.textContent = running ? "Обновляю…" : "Обновить";
     }
     banner.hidden = false;
   }
 
   function render(state) {
     const snap = state.snapshot;
-    renderUpdateBanner(snap);
+    renderUpdateBanner(state);
     renderMap(snap);
     renderDestinations(snap);
     renderProfileChips(snap);
@@ -1248,17 +1286,26 @@ export function mount(root) {
 
   root.querySelector("#dash-app-update-run").addEventListener("click", () => {
     runAction("Обновление программы", async () => {
+      appUpdateFailed = "";
       const result = await api.action("update_app");
+      if (result && result.accepted === false && result.error === "busy") {
+        return { ...result, error: "обновление уже идёт" };
+      }
       if (result && result.accepted !== false) {
-        notify("Обновление запущено — приложение перезапустится", "ok");
+        appUpdateJob = result.job || null;
+        notify("Скачиваю обновление в фоне — приложение перезапустится", "info");
+        render(lastState);
       }
       return result;
     });
   }, { signal: controller.signal });
 
   root.querySelector("#dash-app-update-later").addEventListener("click", () => {
+    // «Позже» убирает баннер окончательно: отказ уже показан тостом, иначе
+    // кнопка выглядит мёртвой — баннер перерисовывался бы снова.
+    appUpdateFailed = "";
     appUpdateDismissed = true;
-    renderUpdateBanner(lastState.snapshot);
+    renderUpdateBanner(lastState);
   }, { signal: controller.signal });
 
   // Тема меняет только цвет: линии перечерчиваем, чтобы не ждать resize.
@@ -1290,6 +1337,16 @@ export function mount(root) {
           if (failed) failure(job.error || "не удалось", "Сценарий");
           else notify(job.message || "Сценарий применён", "ok");
           loadScenarios(root);
+        }
+      }
+      // Самообновление завершилось: отказ показываем в баннере и тостом,
+      // при успехе приложение всё равно перезапустится само.
+      const updateTask = appUpdateTask(state);
+      if (updateTask && updateTask.done) {
+        appUpdateJob = null;
+        if (updateTask.ok === false) {
+          appUpdateFailed = updateTask.error || "не удалось";
+          failure(appUpdateFailed, "Обновление программы");
         }
       }
       render(state);
