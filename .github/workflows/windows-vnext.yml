@@ -1,0 +1,46 @@
+name: windows-vnext
+
+# Сборка и тесты нового Windows-клиента (windows/).
+# Запуск: пуш и PR ветки windows-next. Прежний клиент не затрагивается.
+
+on:
+  push:
+    branches:
+      - windows-next
+  pull_request:
+    branches:
+      - windows-next
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: windows/global.json
+
+      - name: Сборка Release
+        run: ./windows/build.ps1 -Configuration Release
+
+      - name: Тесты
+        run: ./windows/test.ps1
+
+      - name: Артефакты тестов
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: windows/TestResults/*.trx
+          if-no-files-found: ignore
