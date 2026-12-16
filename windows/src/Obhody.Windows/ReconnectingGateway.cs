@@ -104,7 +104,18 @@ public sealed class ReconnectingGateway : ICoreGateway, IDisposable
     {
         var api = await WaitForApiAsync(ct).ConfigureAwait(false);
         var result = await api.GetStateAsync(ct).ConfigureAwait(false);
-        return SnapshotMapper.MapStateGet(result);
+        var snapshot = SnapshotMapper.MapStateGet(result);
+        try
+        {
+            var health = await api.GetHealthAsync(ct).ConfigureAwait(false);
+            snapshot = SnapshotMapper.ApplyHealth(snapshot, health);
+        }
+        catch (CoreRpcException)
+        {
+            // Health недоступен — состояние сеанса остаётся неизвестным (Stopped).
+        }
+
+        return snapshot;
     }
 
     public async Task<MutationResult> SelectNodeAsync(string operationId, string nodeId, int expectedConfigRev, int catalogRev, CancellationToken ct)

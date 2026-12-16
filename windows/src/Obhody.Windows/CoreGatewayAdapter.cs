@@ -16,7 +16,18 @@ public sealed class CoreGatewayAdapter(RpcConnection connection) : ICoreGateway
     public async Task<CoreSnapshot> GetSnapshotAsync(CancellationToken ct)
     {
         var result = await _api.GetStateAsync(ct).ConfigureAwait(false);
-        return SnapshotMapper.MapStateGet(result);
+        var snapshot = SnapshotMapper.MapStateGet(result);
+        try
+        {
+            var health = await _api.GetHealthAsync(ct).ConfigureAwait(false);
+            snapshot = SnapshotMapper.ApplyHealth(snapshot, health);
+        }
+        catch (CoreRpcException)
+        {
+            // Health недоступен — состояние сеанса остаётся неизвестным (Stopped).
+        }
+
+        return snapshot;
     }
 
     public async Task<MutationResult> SelectNodeAsync(string operationId, string nodeId, int expectedConfigRev, int catalogRev, CancellationToken ct)
@@ -55,30 +66,65 @@ public static class SnapshotMapper
 {
     public static CoreSnapshot MapStateGet(JsonElement root)
     {
-        // state.get: {revision?, data: snapshot, instance_id, event_seq}.
+        // Живой ответ state.get (демон 16de836): {data:{active_node, applied_node,
+        // active_profile, catalog:{rev, nodes}}, event_seq, instance_id, revision}.
+        // Минимальная схема snapshot.schema.json дополнительно допускает
+        // connection{desired, actual, selected} — читаем оба источника.
         var data = root.TryGetProperty("data", out var d) ? d : root;
 
         var connection = data.TryGetProperty("connection", out var c) ? c : default;
-        var actual = connection.ValueKind == JsonValueKind.Object &&
-                     connection.TryGetProperty("actual", out var a) ? a.GetString() : null;
 
         return new CoreSnapshot
         {
             InstanceId = ReadString(root, "instance_id") ?? ReadString(data, "instance_id") ?? "",
             EventSeq = ReadInt64(root, "event_seq") ?? ReadInt64(root, "seq") ?? 0,
-            ConfigRev = ReadInt32(data, "config_rev") ?? 1,
-            CatalogRev = ReadInt32(data, "catalog_rev") ?? 1,
-            Session = ParseSessionState(actual),
+            ConfigRev = ReadInt32(root, "revision") ?? ReadInt32(data, "config_rev") ?? 1,
+            CatalogRev = ReadCatalogRev(data),
+            Session = SessionState.Stopped,
             Generation = ReadInt64(data, "generation") ?? 0,
-            Observation = ParseObservation(ReadString(data, "observation")),
+            Observation = SessionObservation.Unknown,
             Reason = ReadString(data, "reason"),
-            ActiveNode = ReadNullableString(connection, "selected"),
-            AppliedNode = ReadNullableString(connection, "applied_node"),
-            PendingNode = ReadNullableString(connection, "pending_node"),
+            ActiveNode = ReadNullableString(data, "active_node") ?? ReadNullableString(connection, "selected"),
+            AppliedNode = ReadNullableString(data, "applied_node") ?? ReadNullableString(connection, "applied_node"),
+            PendingNode = ReadNullableString(data, "pending_node") ?? ReadNullableString(connection, "pending_node"),
             ActiveProfile = ReadNullableString(data, "active_profile"),
             EffectiveProfile = ReadNullableString(data, "effective_profile"),
             PendingProfile = ReadNullableString(data, "pending_profile"),
             Nodes = ReadNodes(data),
+        };
+    }
+
+    private static int ReadCatalogRev(JsonElement data)
+    {
+        if (data.ValueKind == JsonValueKind.Object &&
+            data.TryGetProperty("catalog", out var catalog) &&
+            catalog.ValueKind == JsonValueKind.Object &&
+            catalog.TryGetProperty("rev", out var rev) &&
+            rev.TryGetInt32(out var revValue))
+        {
+            return revValue;
+        }
+
+        return ReadInt32(data, "catalog_rev") ?? 1;
+    }
+
+    /// <summary>
+    /// Состояние сеанса берётся из core.health (session.state), а не из
+    /// state.get: health.status не доказывает рабочий сеанс.
+    /// </summary>
+    public static CoreSnapshot ApplyHealth(CoreSnapshot snapshot, JsonElement health)
+    {
+        if (!health.TryGetProperty("session", out var session) || session.ValueKind != JsonValueKind.Object)
+        {
+            return snapshot;
+        }
+
+        return snapshot with
+        {
+            Session = ParseSessionState(ReadString(session, "state")),
+            Generation = ReadInt64(session, "generation") ?? snapshot.Generation,
+            Observation = ParseObservation(ReadString(session, "observation")),
+            Reason = ReadString(session, "reason"),
         };
     }
 
