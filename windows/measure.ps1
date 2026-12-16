@@ -16,6 +16,7 @@
 param(
     [string]$DataDir = (Join-Path ([System.IO.Path]::GetTempPath()) ('obhody-measure-' + [Guid]::NewGuid().ToString('N'))),
     [int]$Seconds = 120,
+    [switch]$TrayOnly,
     [string]$ExePath = (Join-Path $PSScriptRoot 'src/Obhody.Desktop/bin/Release/net10.0-windows/Obhody.Desktop.exe')
 )
 
@@ -28,7 +29,12 @@ if (-not (Test-Path $ExePath)) {
 
 New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 
-$process = Start-Process -FilePath $ExePath -ArgumentList @('--data-dir', $DataDir) -PassThru
+$arguments = @('--data-dir', ('"' + $DataDir + '"'))
+if ($TrayOnly) {
+    $arguments += '--tray-only'
+}
+
+$process = Start-Process -FilePath $ExePath -ArgumentList $arguments -PassThru
 $samples = [System.Collections.Generic.List[double]]::new()
 try {
     $deadline = (Get-Date).AddSeconds($Seconds)
@@ -54,15 +60,18 @@ $sorted = $samples | Sort-Object
 $p50 = $sorted[[int]($sorted.Count * 0.5)]
 $p95 = $sorted[[Math]::Min([int]($sorted.Count * 0.95), $sorted.Count - 1)]
 
+$budget = if ($TrayOnly) { 70 } else { 140 }
+
 [pscustomobject]@{
+    Mode      = if ($TrayOnly) { 'tray' } else { 'window-open' }
     Samples   = $samples.Count
     P50MiB    = [Math]::Round($p50, 1)
     P95MiB    = [Math]::Round($p95, 1)
     MaxMiB    = [Math]::Round($sorted[-1], 1)
-    BudgetMiB = 140
+    BudgetMiB = $budget
 } | Format-List
 
-if ($p95 -gt 140) {
-    Write-Warning "p95 превышает бюджет 140 МиБ — см. план, раздел 6."
+if ($p95 -gt $budget) {
+    Write-Warning "p95 превышает бюджет $budget МиБ — см. план, раздел 6."
 }
 exit 0

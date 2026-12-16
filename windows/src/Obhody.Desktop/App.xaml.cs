@@ -17,6 +17,7 @@ public partial class App : System.Windows.Application, IDisposable
         GC.SuppressFinalize(this);
     }
     private const string DataDirArgument = "--data-dir";
+    private const string TrayOnlyArgument = "--tray-only";
 
     private SingleInstance? _singleInstance;
     private SessionController? _controller;
@@ -59,7 +60,11 @@ public partial class App : System.Windows.Application, IDisposable
         SingleInstance.StartActivationListener(ShowMainWindow);
         _gateway.Start();
 
-        ShowMainWindow();
+        // Запуск в трей не создаёт главное окно (план, фаза 01).
+        if (!e.Args.Contains(TrayOnlyArgument, StringComparer.Ordinal))
+        {
+            ShowMainWindow();
+        }
     }
 
     private static string ResolveDataDir(string[] args)
