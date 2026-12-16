@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Obhody.Domain\Obhody.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Obhody.CoreClient\Obhody.CoreClient.csproj" />
+    <ProjectReference Include="..\..\src\Obhody.Application\Obhody.Application.csproj" />
+    <ProjectReference Include="..\..\src\Obhody.Migration\Obhody.Migration.csproj" />
+    <ProjectReference Include="..\..\src\Obhody.Windows\Obhody.Windows.csproj" />
+  </ItemGroup>
+</Project>

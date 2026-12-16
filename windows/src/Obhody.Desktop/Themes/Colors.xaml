@@ -1,0 +1,28 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Тёмная палитра (план, раздел 3): фон, поверхность, текст, подпись, акцент, предупреждение, ошибка. -->
+    <Color x:Key="DarkBackground">#101419</Color>
+    <Color x:Key="DarkSurface">#181E25</Color>
+    <Color x:Key="DarkText">#F1F5F9</Color>
+    <Color x:Key="DarkCaption">#A8B5C4</Color>
+    <Color x:Key="DarkAccent">#68DFC0</Color>
+    <Color x:Key="DarkWarning">#F4C278</Color>
+    <Color x:Key="DarkError">#FF918F</Color>
+
+    <!-- Светлая палитра. -->
+    <Color x:Key="LightBackground">#F4F6F8</Color>
+    <Color x:Key="LightSurface">#FFFFFF</Color>
+    <Color x:Key="LightText">#17212D</Color>
+    <Color x:Key="LightCaption">#526275</Color>
+    <Color x:Key="LightAccent">#006C58</Color>
+    <Color x:Key="LightWarning">#865000</Color>
+    <Color x:Key="LightError">#AD2636</Color>
+
+    <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource DarkBackground}" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource DarkSurface}" />
+    <SolidColorBrush x:Key="TextBrush" Color="{StaticResource DarkText}" />
+    <SolidColorBrush x:Key="CaptionBrush" Color="{StaticResource DarkCaption}" />
+    <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource DarkAccent}" />
+    <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource DarkWarning}" />
+    <SolidColorBrush x:Key="ErrorBrush" Color="{StaticResource DarkError}" />
+</ResourceDictionary>

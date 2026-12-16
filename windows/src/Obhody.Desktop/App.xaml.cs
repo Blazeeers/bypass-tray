@@ -1,0 +1,101 @@
+using System.IO;
+using System.Windows;
+using Obhody.Application;
+using Obhody.Desktop.ViewModels;
+using Obhody.Windows;
+
+namespace Obhody.Desktop;
+
+public partial class App : System.Windows.Application, IDisposable
+{
+    public void Dispose()
+    {
+        _gateway?.Dispose();
+        _controller?.Dispose();
+        _tray?.Dispose();
+        _singleInstance?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+    private const string DataDirArgument = "--data-dir";
+
+    private SingleInstance? _singleInstance;
+    private SessionController? _controller;
+    private ReconnectingGateway? _gateway;
+    private TrayIconAdapter? _tray;
+    private MainWindow? _mainWindow;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _singleInstance = new SingleInstance();
+        if (!_singleInstance.IsPrimary)
+        {
+            SingleInstance.SignalActivate();
+            Shutdown();
+            return;
+        }
+
+        var dataDir = ResolveDataDir(e.Args);
+        SessionController? controller = null;
+        _gateway = new ReconnectingGateway(
+            dataDir,
+            onConnected: () =>
+            {
+                controller!.OnConnected();
+                _ = controller.RefreshSnapshotAsync(CancellationToken.None);
+            },
+            onDisconnected: () => controller!.OnDisconnected());
+        controller = new SessionController(_gateway);
+        _controller = controller;
+
+        _controller.LinkChanged += link => _tray?.Update(link);
+        _tray = new TrayIconAdapter(new SessionBridge(
+            updateTray: _ => { },
+            panic: () => controller.PanicDisableAsync(CancellationToken.None)));
+        _tray.OpenRequested += ShowMainWindow;
+        _tray.ExitRequested += () => Shutdown();
+
+        SingleInstance.StartActivationListener(ShowMainWindow);
+        _gateway.Start();
+
+        ShowMainWindow();
+    }
+
+    private static string ResolveDataDir(string[] args)
+    {
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == DataDirArgument)
+            {
+                return args[i + 1];
+            }
+        }
+
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(local, "Obhody", "profile");
+    }
+
+    private void ShowMainWindow()
+    {
+        if (_mainWindow is not null)
+        {
+            _mainWindow.Activate();
+            return;
+        }
+
+        _mainWindow = new MainWindow(new MainViewModel(_controller!));
+        _mainWindow.Closed += (_, _) => _mainWindow = null;
+        _mainWindow.Show();
+        _mainWindow.Activate();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _gateway?.CancelAndDispose();
+        _controller?.Dispose();
+        _tray?.Dispose();
+        _singleInstance?.Dispose();
+        base.OnExit(e);
+    }
+}

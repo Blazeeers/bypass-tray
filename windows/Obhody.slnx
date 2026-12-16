@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Obhody.Application/Obhody.Application.csproj" />
+    <Project Path="src/Obhody.CoreClient/Obhody.CoreClient.csproj" />
+    <Project Path="src/Obhody.Desktop/Obhody.Desktop.csproj" />
+    <Project Path="src/Obhody.Domain/Obhody.Domain.csproj" />
+    <Project Path="src/Obhody.Migration/Obhody.Migration.csproj" />
+    <Project Path="src/Obhody.Windows/Obhody.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Obhody.Tests/Obhody.Tests.csproj" />
+  </Folder>
+</Solution>

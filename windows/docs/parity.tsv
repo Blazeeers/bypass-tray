@@ -1,0 +1,21 @@
+id	old_path	scenario	new_path	data_source	method_role	limits	status	test	evidence	owner
+P-01	Панель «Подключить» (ui.py)	Запуск обхода	Обзор → «Подключить»	core connection.start	mutate	expected_config_rev	реализовано	SessionControllerTests.StartOnlyFromStopped	30/30 тестов, 2026-12-16, клиент 88e53d9	vNext
+P-02	Панель «Отключить» (ui.py)	Остановка обхода	Обзор → «Остановить»	core connection.stop	mutate	expected_config_rev	реализовано	—	—	vNext
+P-03	Панель «Перезапустить»	Перезапуск сеанса	core connection.restart	mutate	expected_config_rev	реализовано	SessionControllerTests.RestartAppliesPendingNode	30/30, 2026-12-16	vNext
+P-04	Список серверов VPN (ui.py)	Выбор узла A→B	Подключения → выбор узла	core connection.select	mutate	deferred при активном сеансе	реализовано	SessionControllerTests.SelectWhileRunningKeepsAppliedAndShowsPending	30/30, 2026-12-16	vNext
+P-05	Карточки сервисов (ui.py)	Статус сервисов	Обзор → граф/список	core state.get	read	—	реализовано	GraphBuilderTests	30/30, 2026-12-16	vNext
+P-06	Профили «Просто работает/Игры/Стримы/Максимум» (presets.py)	Сценарии	Профили	core profiles.list/profiles.apply	read+mutate	20 старых профилей сопоставлять отдельно	обнаружено	—	—	vNext
+P-07	Шаблоны игр cs2/dota2/valorant/roblox/warframe/minecraft/steam-downloads/twitch/obs/discord (profile_templates.py)	Игровые режимы	Профили → шаблоны	core profiles (нет отдельного метода)	—	возможность создания пользовательского профиля требует подтверждённого способа записи	обнаружено	—	—	vNext
+P-08	Настройки (settings_ui.py)	Параметры	Настройки	core settings.get/settings.patch	read+mutate	секреты маскируются	реализовано	—	—	vNext
+P-09	Проверки здоровья (health.py)	Проверки	Проверка	core checks.run/jobs.*	long	область измерения уточнить	обнаружено	—	—	vNext
+P-10	Аварийное отключение (panic.py)	Экстренная остановка	Обзор → «Отключить всё»	core panic.disable_all	long	completed/skipped/uncertain/failed	реализовано	DomainTests.PanicAvailableInAnyConnectedState	30/30, 2026-12-16	vNext
+P-11	Автоподбор стратегии zapret (strategy.py)	Подбор стратегии	—	core: нет метода	—	CORE-03	требуется ядро	—	docs/core-requests	CORE-03
+P-12	Telegram-прокси (telegram.py)	Telegram-режим	Настройки → Компоненты	core settings.patch (ключи)/платформенный адаптер	—	ограничения режима показать честно	обнаружено	—	—	vNext
+P-13	TUN (tun.py)	Полный туннель	core system.elevated tun_create/tun_remove	mutate	UAC, wintun.dll в комплекте	обнаружено	—	—	vNext
+P-14	Маршруты сайтов (routes.py, xray_routes)	Правила доменов	—	core: нет универсального метода маршрутов	—	CORE-01	требуется ядро	—	docs/core-requests	CORE-01
+P-15	Перенос 2.x (transfer.py)	Миграция данных	Мастер переноса	core transfer.analyze/import/export/restore	+ Obhody.Migration	секреты через разрешённое хранилище	обнаружено	—	—	vNext
+P-16	Обновления (updates.py, self_update.py)	Обновление компонентов	Компоненты	core prepare/abort/commit_update + updater.*	transaction	подпись и хеш до установки	обнаружено	—	—	vNext
+P-17	Автозапуск (autostart.py)	Автозапуск	Настройки → Поведение	core/платформенный адаптер	—	настраивать в одном месте	обнаружено	—	—	vNext
+P-18	Журнал действий (activity.py)	Журнал	core events.subscribe + локальный журнал	read	обезличивание, без токенов	обнаружено	—	—	vNext
+P-19	Измерения по узлам (xraystats.py)	Замеры серверов	Проверка	core: нет привязки результата к узлу	—	CORE-04	требуется ядро	—	docs/core-requests	CORE-04
+P-20	Безопасное добавление подключений (vpn_import.py)	Импорт ссылок	core transfer.analyze (частично)	—	vless/vmess/trojan/ss/подписка раздельно	обнаружено	—	—	vNext
