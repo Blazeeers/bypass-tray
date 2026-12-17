@@ -38,6 +38,12 @@ public partial class App : System.Windows.Application, IDisposable
         }
 
         var dataDir = ResolveDataDir(e.Args);
+        if (Environment.GetEnvironmentVariable("OBHODY_LINK_TRACE") == "1")
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "obhody-link.log"),
+                $"startup args=[{string.Join("|", e.Args)}] dataDir={dataDir}\n");
+        }
+
         SessionController? controller = null;
         _gateway = new ReconnectingGateway(
             dataDir,
@@ -46,11 +52,15 @@ public partial class App : System.Windows.Application, IDisposable
                 controller!.OnConnected();
                 _ = controller.RefreshSnapshotAsync(CancellationToken.None);
             },
-            onDisconnected: () => controller!.OnDisconnected());
+            onDisconnected: () => controller!.OnDisconnected())
+        {
+            OnProfileEvent = (instanceId, seq) => controller?.HandleEvent(instanceId, seq),
+        };
         controller = new SessionController(_gateway);
         _controller = controller;
 
-        _controller.LinkChanged += link => _tray?.Update(link);
+        // Трей обновляется из потока шлюза: WinForms-меню требует поток UI.
+        _controller.LinkChanged += link => Dispatcher.BeginInvoke(() => _tray?.Update(link));
         _tray = new TrayIconAdapter(new SessionBridge(
             updateTray: _ => { },
             panic: () => controller.PanicDisableAsync(CancellationToken.None)));

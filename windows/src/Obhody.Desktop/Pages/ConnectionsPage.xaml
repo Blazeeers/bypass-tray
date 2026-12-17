@@ -7,6 +7,13 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <TextBlock Text="Подключения" Style="{StaticResource SectionText}" />
+        <StackPanel Grid.Row="1" Style="{StaticResource EmptyStatePanel}"
+                    Visibility="{Binding HasNodes, Converter={StaticResource InverseBoolToVisibility}}">
+            <TextBlock Text="◇" FontSize="42" HorizontalAlignment="Center"
+                       Foreground="{StaticResource CaptionBrush}" />
+            <TextBlock Margin="0,12,0,0" Text="Узлы появятся после обновления каталога ядром."
+                       Style="{StaticResource BodyText}" HorizontalAlignment="Center" />
+        </StackPanel>
         <ListBox Grid.Row="1" Margin="0,12,0,0" ItemsSource="{Binding Nodes}"
                  AutomationProperties.Name="Узлы каталога">
             <ListBox.ItemTemplate>

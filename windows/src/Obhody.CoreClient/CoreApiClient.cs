@@ -43,17 +43,29 @@ public sealed class CoreApiClient(RpcConnection connection)
     }
 
     /// <summary>
-    /// core.hello — рукопожатие и открытие канала событий. Токен берётся
-    /// из endpoint.json профиля и не логируется.
+    /// core.hello для канала команд: первое сообщение соединения обязательно
+    /// (рукопожатие), канал команд обслуживает RPC-методы. Токен берётся из
+    /// endpoint.json профиля и не логируется. required — массив, не булево:
+    /// живой демон 16de836 отклоняет булево значение INVALID_PARAMS.
     /// </summary>
-    public async Task<JsonElement> HelloAsync(string token, CancellationToken ct)
+    public async Task<JsonElement> HelloAsync(string token, CancellationToken ct) =>
+        await HelloInternalAsync(token, "commands", ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// Отдельное рукопожатие канала событий: соединение с каналом events
+    /// обслуживает только подписку, RPC-вызовы в нём отклоняются.
+    /// </summary>
+    public async Task<JsonElement> HelloEventsAsync(string token, CancellationToken ct) =>
+        await HelloInternalAsync(token, "events", ct).ConfigureAwait(false);
+
+    private async Task<JsonElement> HelloInternalAsync(string token, string channel, CancellationToken ct)
     {
         var parameters = RpcParams.ToElement(RpcParams.Of(
             ("client", ClientName),
             ("client_version", "0.1.0"),
             ("api_versions", new[] { ApiVersion }),
-            ("required", false),
-            ("channel", "events"),
+            ("required", Array.Empty<string>()),
+            ("channel", channel),
             ("token", token)));
         return await connection.CallAsync("core.hello", parameters, ct).ConfigureAwait(false);
     }

@@ -7,6 +7,13 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <TextBlock Text="Журнал" Style="{StaticResource SectionText}" />
+        <StackPanel Grid.Row="1" Style="{StaticResource EmptyStatePanel}"
+                    Visibility="{Binding HasJournal, Converter={StaticResource InverseBoolToVisibility}}">
+            <TextBlock Text="◇" FontSize="42" HorizontalAlignment="Center"
+                       Foreground="{StaticResource CaptionBrush}" />
+            <TextBlock Margin="0,12,0,0" Text="Журнал пуст — записи появятся после изменений состояния."
+                       Style="{StaticResource BodyText}" HorizontalAlignment="Center" />
+        </StackPanel>
         <ListBox Grid.Row="1" Margin="0,12,0,0" ItemsSource="{Binding Journal}"
                  AutomationProperties.Name="Журнал действий">
             <ListBox.ItemTemplate>

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Obhody.Application;
 using Obhody.CoreClient;
 using Obhody.Domain;
@@ -22,6 +23,9 @@ public sealed class ReconnectingGateway : ICoreGateway, IDisposable
     private CoreApiClient? _api;
     private int _started;
 
+    /// <summary>События профиля с отдельного соединения канала events.</summary>
+    public Action<string, long>? OnProfileEvent { get; set; }
+
     public ReconnectingGateway(string dataDir, Action onConnected, Action onDisconnected)
     {
         _dataDir = dataDir;
@@ -37,14 +41,34 @@ public sealed class ReconnectingGateway : ICoreGateway, IDisposable
         }
     }
 
+    private static void Trace(string message)
+    {
+        if (Environment.GetEnvironmentVariable("OBHODY_LINK_TRACE") != "1")
+        {
+            return;
+        }
+
+        try
+        {
+            var path = Path.Combine(Path.GetTempPath(), "obhody-link.log");
+            File.AppendAllText(path, $"{DateTimeOffset.UtcNow:HH:mm:ss.fff} {message}\n");
+        }
+        catch (IOException)
+        {
+            // Трассировка не рвёт работу.
+        }
+    }
+
     private async Task RunLoopAsync(CancellationToken ct)
     {
         int attempt = 0;
+        Trace("loop start");
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 var endpoint = EndpointLocator.TryLocate(_dataDir);
+                Trace($"locate: {(endpoint is null ? "null" : endpoint.Host + ":" + endpoint.Port)}");
                 if (endpoint is null)
                 {
                     _onDisconnected();
@@ -55,6 +79,7 @@ public sealed class ReconnectingGateway : ICoreGateway, IDisposable
                 var connection = await RpcConnection.ConnectAsync(endpoint.Host, endpoint.Port, ct).ConfigureAwait(false);
                 var api = new CoreApiClient(connection);
                 await api.HelloAsync(endpoint.Token, ct).ConfigureAwait(false);
+                Trace("hello ok");
 
                 await _callGate.WaitAsync(ct).ConfigureAwait(false);
                 _connection = connection;
@@ -63,6 +88,10 @@ public sealed class ReconnectingGateway : ICoreGateway, IDisposable
 
                 _onConnected();
                 attempt = 0;
+
+                // Отдельное соединение канала событий: RPC в канале events
+                // не обслуживается, поэтому события читаются здесь.
+                _ = Task.Run(() => RunEventsLoopAsync(endpoint, ct), CancellationToken.None);
 
                 var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 connection.Closed += _ => closed.TrySetResult(true);
@@ -79,8 +108,9 @@ public sealed class ReconnectingGateway : ICoreGateway, IDisposable
             {
                 break;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Trace("loop error: " + ex.GetType().Name + ": " + ex.Message);
                 _onDisconnected();
             }
 
@@ -97,6 +127,60 @@ public sealed class ReconnectingGateway : ICoreGateway, IDisposable
             {
                 break;
             }
+        }
+    }
+
+    /// <summary>
+    /// Цикл канала событий: рукопожатие events, подписка с instance_id из
+    /// снимка, пересылка событий в OnProfileEvent. При обрыве — выход;
+    /// новый цикл создаётся при следующем подключении командного канала.
+    /// </summary>
+    private async Task RunEventsLoopAsync(EndpointLocator.EndpointInfo endpoint, CancellationToken ct)
+    {
+        try
+        {
+            var api = await WaitForApiAsync(ct).ConfigureAwait(false);
+            var snapshot = await GetSnapshotAsync(ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(snapshot.InstanceId))
+            {
+                return;
+            }
+
+            using var eventsConnection = await RpcConnection.ConnectAsync(endpoint.Host, endpoint.Port, ct).ConfigureAwait(false);
+            var eventsApi = new CoreApiClient(eventsConnection);
+            await eventsApi.HelloEventsAsync(endpoint.Token, ct).ConfigureAwait(false);
+            await eventsApi.SubscribeEventsAsync(snapshot.InstanceId, 0, ct).ConfigureAwait(false);
+
+            eventsApi.ProfileEvent += notification =>
+            {
+                try
+                {
+                    if (notification.TryGetProperty("params", out var parameters) &&
+                        parameters.ValueKind == JsonValueKind.Object &&
+                        parameters.TryGetProperty("instance_id", out var instance) &&
+                        parameters.TryGetProperty("seq", out var seq) &&
+                        instance.GetString() is string instanceId &&
+                        seq.TryGetInt64(out var seqValue))
+                    {
+                        OnProfileEvent?.Invoke(instanceId, seqValue);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Повреждённое событие не рвёт соединение.
+                }
+            };
+
+            var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            eventsConnection.Closed += _ => closed.TrySetResult(true);
+            await closed.Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+            // События — не критичный канал: сбой не рвёт командное соединение.
         }
     }
 

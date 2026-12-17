@@ -50,8 +50,14 @@ public sealed class GraphView : Panel
     private Size _renderedSize;
     private double _renderedDpi;
 
-    private static void OnGraphChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
-        ((GraphView)d).InvalidateVisual();
+    private static void OnGraphChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        // Кнопки узлов добавляются в Measure: одного InvalidateVisual мало —
+        // повторный Measure без изменения размера не запрашивается.
+        var view = (GraphView)d;
+        view.InvalidateMeasure();
+        view.InvalidateVisual();
+    }
 
     protected override Size MeasureOverride(Size availableSize)
     {

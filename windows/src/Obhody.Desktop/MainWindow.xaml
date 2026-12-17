@@ -22,6 +22,7 @@
                            Style="{StaticResource SectionText}" />
                 <ListBox ItemsSource="{Binding Pages}" SelectedValue="{Binding SelectedPage}"
                          SelectedValuePath="Id" ItemContainerStyle="{StaticResource NavigationRailItem}"
+                         Background="Transparent" BorderThickness="0"
                          AutomationProperties.Name="Разделы">
                     <ListBox.ItemTemplate>
                         <DataTemplate>

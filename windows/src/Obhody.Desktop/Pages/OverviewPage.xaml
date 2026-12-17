@@ -45,6 +45,17 @@
             <controls:GraphView x:Name="GraphHost"
                                 Graph="{Binding Graph}"
                                 SelectedNodeId="{Binding SelectedNodeId, Mode=TwoWay}" />
+            <StackPanel Style="{StaticResource EmptyStatePanel}"
+                        Visibility="{Binding HasNodes, Converter={StaticResource InverseBoolToVisibility}}">
+                <TextBlock Text="◇" FontSize="42" HorizontalAlignment="Center"
+                           Foreground="{StaticResource CaptionBrush}" />
+                <TextBlock Margin="0,12,0,0" Text="Ядро не подключено — граф появится после подключения."
+                           Style="{StaticResource BodyText}" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" TextAlignment="Center" />
+                <TextBlock Margin="0,8,0,0" Style="{StaticResource CaptionTextStyle}"
+                           Text="Убедитесь, что демон ядра запущен; статус связи — вверху окна."
+                           TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+            </StackPanel>
             <ListBox x:Name="NodeList" Visibility="Collapsed"
                      ItemsSource="{Binding Nodes}"
                      AutomationProperties.Name="Список маршрутов">

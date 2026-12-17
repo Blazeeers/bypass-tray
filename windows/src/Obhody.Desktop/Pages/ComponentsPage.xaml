@@ -17,6 +17,13 @@
         </DockPanel>
         <TextBlock Grid.Row="1" Margin="0,8,0,0" Text="{Binding UpdateState}"
                    Style="{StaticResource CaptionTextStyle}" AutomationProperties.LiveSetting="Polite" />
+        <StackPanel Grid.Row="2" Style="{StaticResource EmptyStatePanel}"
+                    Visibility="{Binding HasComponents, Converter={StaticResource InverseBoolToVisibility}}">
+            <TextBlock Text="◇" FontSize="42" HorizontalAlignment="Center"
+                       Foreground="{StaticResource CaptionBrush}" />
+            <TextBlock Margin="0,12,0,0" Text="Компоненты появятся после подключения к ядру."
+                       Style="{StaticResource BodyText}" HorizontalAlignment="Center" />
+        </StackPanel>
         <ItemsControl Grid.Row="2" Margin="0,12,0,0" ItemsSource="{Binding Components}"
                       AutomationProperties.Name="Состояние компонентов">
             <ItemsControl.ItemTemplate>

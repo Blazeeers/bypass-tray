@@ -11,6 +11,7 @@
                 <ResourceDictionary Source="Themes/Components.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <local:PageVisibilityConverter x:Key="PageVisibility" />
+            <local:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

@@ -12,6 +12,13 @@
             <Button DockPanel.Dock="Right" Content="Обновить"
                     Command="{Binding LoadProfilesCommand}" AutomationProperties.Name="Обновить список профилей" />
         </DockPanel>
+        <StackPanel Grid.Row="1" Style="{StaticResource EmptyStatePanel}"
+                    Visibility="{Binding HasProfiles, Converter={StaticResource InverseBoolToVisibility}}">
+            <TextBlock Text="◇" FontSize="42" HorizontalAlignment="Center"
+                       Foreground="{StaticResource CaptionBrush}" />
+            <TextBlock Margin="0,12,0,0" Text="Профили появятся после обновления списка."
+                       Style="{StaticResource BodyText}" HorizontalAlignment="Center" />
+        </StackPanel>
         <ListBox Grid.Row="1" Margin="0,12,0,0" ItemsSource="{Binding Profiles}"
                  AutomationProperties.Name="Профили">
             <ListBox.ItemTemplate>

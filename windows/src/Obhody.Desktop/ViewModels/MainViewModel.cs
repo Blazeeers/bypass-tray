@@ -133,6 +133,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<CatalogNode> Nodes => _controller.Link.Snapshot?.Nodes ?? [];
 
+    public bool HasNodes => Nodes.Count > 0;
+    public bool HasProfiles => Profiles.Count > 0;
+    public bool HasComponents => Components.Count > 0;
+    public bool HasJournal => Journal.Count > 0;
+
     public static string VersionText => "Обходы 0.1.0 (vNext) · ядро bypass-manager 16de836 · API v1";
 
     public MainViewModel(SessionController controller)
@@ -178,6 +183,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ActiveProfile = link.Snapshot?.ActiveProfile;
         _journal.Add($"Связь: {link.State}, состояние: {link.Snapshot?.Session.ToString() ?? "неизвестно"}");
         OnPropertyChanged(nameof(Nodes));
+        OnPropertyChanged(nameof(HasNodes));
         OnPropertyChanged(nameof(StatusTag));
         OnPropertyChanged(nameof(StartAvailability));
         OnPropertyChanged(nameof(StopAvailability));
@@ -254,6 +260,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             Profiles = await _profilesService.ListAsync(ct).ConfigureAwait(false);
+            OnPropertyChanged(nameof(HasProfiles));
         }
         catch (Exception ex)
         {
@@ -284,6 +291,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             Components = await _componentsService.GetAsync(ct).ConfigureAwait(false);
+            OnPropertyChanged(nameof(HasComponents));
         }
         catch (Exception ex)
         {
@@ -466,10 +474,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnJournalChanged()
     {
+        // Журнал обновляется из потока шлюза: CollectionView требует
+        // поток Dispatcher, иначе WPF бросает NotSupportedException.
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            ApplyJournal();
+            return;
+        }
+
+        dispatcher.BeginInvoke(ApplyJournal);
+    }
+
+    private void ApplyJournal()
+    {
         Journal.Clear();
         foreach (var entry in _journal.Snapshot())
         {
             Journal.Add(entry);
         }
+
+        OnPropertyChanged(nameof(HasJournal));
     }
 }
