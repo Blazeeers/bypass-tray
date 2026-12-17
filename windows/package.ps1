@@ -50,17 +50,22 @@ if (Test-Path $zipPath) {
 Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zipPath
 Write-Host "Архив: $zipPath"
 
-$iscc = Get-Command ISCC -ErrorAction SilentlyContinue
-if (-not $iscc -and (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
-    $iscc = @{ Source = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' }
+$isccCandidates = @(
+    'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+    'C:\Program Files\Inno Setup 6\ISCC.exe',
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+)
+$isccPath = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $isccPath) {
+    $isccCmd = Get-Command ISCC -ErrorAction SilentlyContinue
+    $isccPath = $isccCmd.Source
 }
 
 if (-not $SkipInstaller) {
-    if (-not $iscc) {
+    if (-not $isccPath) {
         Write-Warning 'Inno Setup не найден — установщик пропущен (только zip).'
     }
     else {
-        $isccPath = if ($iscc -is [System.Management.Automation.ApplicationInfo]) { $iscc.Source } else { $iscc.Source }
         & $isccPath (Join-Path $root 'installer/obhody.iss') "/DAppDir=$publishDir"
         if ($LASTEXITCODE -ne 0) {
             Write-Error 'Сборка установщика не удалась.'
