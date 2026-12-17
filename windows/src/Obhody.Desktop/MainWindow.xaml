@@ -47,6 +47,7 @@
                 <pages:ProfilesPage Visibility="{Binding IsProfiles, Converter={StaticResource PageVisibility}}" />
                 <pages:ComponentsPage Visibility="{Binding IsComponents, Converter={StaticResource PageVisibility}}" />
                 <pages:ChecksPage Visibility="{Binding IsChecks, Converter={StaticResource PageVisibility}}" />
+                <pages:MigrationPage Visibility="{Binding IsMigration, Converter={StaticResource PageVisibility}}" />
                 <pages:LogsPage Visibility="{Binding IsLogs, Converter={StaticResource PageVisibility}}" />
                 <pages:SettingsPage Visibility="{Binding IsSettings, Converter={StaticResource PageVisibility}}" />
                 <pages:AboutPage Visibility="{Binding IsAbout, Converter={StaticResource PageVisibility}}" />

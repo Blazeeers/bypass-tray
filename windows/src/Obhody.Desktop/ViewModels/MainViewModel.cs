@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Obhody.Application;
 using Obhody.Domain;
+using Obhody.Migration;
 
 namespace Obhody.Desktop.ViewModels;
 
@@ -14,6 +15,7 @@ public enum PageId
     Profiles,
     Components,
     Checks,
+    Migration,
     Logs,
     Settings,
     About,
@@ -69,6 +71,7 @@ public partial class MainViewModel : ObservableObject
     public bool IsProfiles => SelectedPage == PageId.Profiles;
     public bool IsComponents => SelectedPage == PageId.Components;
     public bool IsChecks => SelectedPage == PageId.Checks;
+    public bool IsMigration => SelectedPage == PageId.Migration;
     public bool IsLogs => SelectedPage == PageId.Logs;
     public bool IsSettings => SelectedPage == PageId.Settings;
     public bool IsAbout => SelectedPage == PageId.About;
@@ -80,6 +83,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsProfiles));
         OnPropertyChanged(nameof(IsComponents));
         OnPropertyChanged(nameof(IsChecks));
+        OnPropertyChanged(nameof(IsMigration));
         OnPropertyChanged(nameof(IsLogs));
         OnPropertyChanged(nameof(IsSettings));
         OnPropertyChanged(nameof(IsAbout));
@@ -119,6 +123,7 @@ public partial class MainViewModel : ObservableObject
         new(PageId.Profiles, "Профили", "☰"),
         new(PageId.Components, "Компоненты", "⚙"),
         new(PageId.Checks, "Проверки", "✓"),
+        new(PageId.Migration, "Перенос", "↦"),
         new(PageId.Logs, "Журнал", "≡"),
         new(PageId.Settings, "Настройки", "⚒"),
         new(PageId.About, "О программе", "ⓘ"),
@@ -365,11 +370,54 @@ public partial class MainViewModel : ObservableObject
             "Профили" => PageId.Profiles,
             "Компоненты" => PageId.Components,
             "Проверки" => PageId.Checks,
+            "Перенос" => PageId.Migration,
             "Журнал" => PageId.Logs,
             "Настройки" => PageId.Settings,
             "О программе" => PageId.About,
             _ => SelectedPage,
         };
+    }
+
+    [ObservableProperty]
+    private string _legacyDir = "";
+
+    [ObservableProperty]
+    private IReadOnlyList<PlanItem> _migrationPlan = [];
+
+    [ObservableProperty]
+    private string _migrationReport = "";
+
+    [RelayCommand]
+    private void AnalyzeMigration()
+    {
+        try
+        {
+            var config = LegacyConfigReader.Read(LegacyDir);
+            var plan = MigrationPlanner.Plan(config);
+            MigrationPlan = [.. plan.Migrate, .. plan.NeedsConfirmation];
+            MigrationReport = config.Warnings.Count > 0 ? string.Join("; ", config.Warnings) : "";
+            _journal.Add($"Перенос: анализ {LegacyDir} — {MigrationPlan.Count} пунктов");
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Перенос: " + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExecuteMigrationAsync(CancellationToken ct)
+    {
+        try
+        {
+            var service = new MigrationService(_controller.Gateway);
+            var report = await service.ExecuteAsync(LegacyDir, Guid.NewGuid().ToString("N"), ct).ConfigureAwait(false);
+            MigrationReport = string.Join("; ", report.Applied.Concat(report.Skipped).Concat(report.Errors));
+            _journal.Add($"Перенос: применено {report.Applied.Count}, пропущено {report.Skipped.Count}, ошибок {report.Errors.Count}");
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Перенос: " + ex.Message);
+        }
     }
 
     public IEnumerable<string> FilteredPaletteEntries =>
