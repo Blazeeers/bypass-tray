@@ -57,7 +57,9 @@ public partial class App : System.Windows.Application, IDisposable
         _tray.OpenRequested += ShowMainWindow;
         _tray.ExitRequested += () => Shutdown();
 
-        SingleInstance.StartActivationListener(ShowMainWindow);
+        // Канал активации работает в фоновом потоке: окно создаётся только
+        // в потоке UI.
+        SingleInstance.StartActivationListener(() => Dispatcher.Invoke(ShowMainWindow));
         _gateway.Start();
 
         // Запуск в трей не создаёт главное окно (план, фаза 01).
@@ -89,8 +91,13 @@ public partial class App : System.Windows.Application, IDisposable
             return;
         }
 
-        _mainWindow = new MainWindow(new MainViewModel(_controller!));
-        _mainWindow.Closed += (_, _) => _mainWindow = null;
+        var viewModel = new MainViewModel(_controller!);
+        _mainWindow = new MainWindow(viewModel);
+        _mainWindow.Closed += (_, _) =>
+        {
+            _mainWindow = null;
+            viewModel.Dispose();
+        };
         _mainWindow.Show();
         _mainWindow.Activate();
     }

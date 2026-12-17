@@ -28,7 +28,7 @@ public sealed record PageEntry(PageId Id, string Title, string Glyph);
 /// Один снимок ядра питает обзор, список и трей. Команды — только через
 /// SessionController и сервисы страниц; линии графа действий не несут.
 /// </summary>
-public partial class MainViewModel : ObservableObject
+public partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly SessionController _controller;
     private readonly ProfilesService _profilesService;
@@ -146,14 +146,7 @@ public partial class MainViewModel : ObservableObject
 
         _controller.LinkChanged += OnLinkChanged;
         _controller.CommandFailed += OnCommandFailed;
-        _journal.Changed += () =>
-        {
-            Journal.Clear();
-            foreach (var entry in _journal.Snapshot())
-            {
-                Journal.Add(entry);
-            }
-        };
+        _journal.Changed += OnJournalChanged;
     }
 
     /// <summary>Метка статуса для StatusBadge: ok/warn/error/idle.</summary>
@@ -457,4 +450,26 @@ public partial class MainViewModel : ObservableObject
         string.IsNullOrEmpty(PaletteQuery)
             ? Pages.Select(p => p.Title)
             : Pages.Where(p => p.Title.Contains(PaletteQuery, StringComparison.CurrentCultureIgnoreCase)).Select(p => p.Title);
+
+    /// <summary>
+    /// Освобождение при закрытии окна: контроллер сеанса живёт всё время
+    /// приложения и держит подписки — без отписки каждая закрытая модель
+    /// остаётся в памяти.
+    /// </summary>
+    public void Dispose()
+    {
+        _controller.LinkChanged -= OnLinkChanged;
+        _controller.CommandFailed -= OnCommandFailed;
+        _journal.Changed -= OnJournalChanged;
+        GC.SuppressFinalize(this);
+    }
+
+    private void OnJournalChanged()
+    {
+        Journal.Clear();
+        foreach (var entry in _journal.Snapshot())
+        {
+            Journal.Add(entry);
+        }
+    }
 }

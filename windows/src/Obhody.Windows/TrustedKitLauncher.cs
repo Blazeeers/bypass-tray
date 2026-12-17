@@ -37,6 +37,10 @@ public static class TrustedKitLauncher
 {
     private const string TaskName = "Obhody.TrustedKit";
 
+    /// <summary>Символы, недопустимые в аргументах комплекта (оболочка не используется,
+    /// но schtasks трактует /TR как строку командной строки).</summary>
+    private static readonly char[] ForbiddenArgumentChars = ['&', '|', '<', '>', '^', '%', '"'];
+
     public static LaunchResult Launch(string kitExe, IReadOnlyList<string> arguments)
     {
         if (!File.Exists(kitExe))
@@ -44,13 +48,28 @@ public static class TrustedKitLauncher
             return new LaunchResult(false, "Комплект не найден: " + kitExe);
         }
 
-        // Имя задачи фиксировано; аргументы передаются списком, без оболочки.
+        foreach (var argument in arguments)
+        {
+            if (argument.Any(c => ForbiddenArgumentChars.Contains(c)))
+            {
+                return new LaunchResult(false, "Недопустимый символ в аргументе комплекта");
+            }
+        }
+
+        // Имя задачи фиксировано; командная строка комплекта — одной строкой /TR.
+        // Планировщик не кавычит путь с пробелами сам — кавычки ставим явно.
+        // /SC ONCE требует /ST — задаём текущее время; запуск выполняется
+        // сразу командой /Run, время старта роли не играет.
+        var quotedExe = kitExe.Contains(' ') ? '"' + kitExe + '"' : kitExe;
+        var commandLine = arguments.Count == 0
+            ? quotedExe
+            : quotedExe + " " + string.Join(" ", arguments.Select(a => a.Contains(' ') ? '"' + a + '"' : a));
         var createArgs = new List<string>
         {
-            "/Create", "/TN", TaskName, "/TR", kitExe,
-            "/SC", "ONCE", "/RL", "HIGHEST", "/F",
+            "/Create", "/TN", TaskName, "/TR", commandLine,
+            "/SC", "ONCE", "/ST", DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+            "/RL", "HIGHEST", "/F",
         };
-        createArgs.AddRange(arguments);
 
         var create = RunSchtasks(createArgs);
         if (!create.Success)
