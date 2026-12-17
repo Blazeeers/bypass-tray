@@ -59,6 +59,9 @@ public sealed class CoreGatewayAdapter(RpcConnection connection) : ICoreGateway
         var result = await _api.PanicDisableAsync(operationId, ct).ConfigureAwait(false);
         return MutationMapper.Map(result);
     }
+
+    public Task<JsonElement> RawCallAsync(string method, JsonElement? parameters, CancellationToken ct) =>
+        _api.CallRawAsync(method, parameters, ct);
 }
 
 /// <summary>Сопоставление ответов state.get и мутаций с доменной моделью.</summary>

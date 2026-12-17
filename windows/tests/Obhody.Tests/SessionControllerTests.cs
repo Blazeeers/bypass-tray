@@ -55,6 +55,9 @@ file sealed class FakeGateway : ICoreGateway
 
     public Task<MutationResult> PanicDisableAsync(string operationId, CancellationToken ct) =>
         Task.FromResult(new MutationResult(false, null, null));
+
+    public Task<System.Text.Json.JsonElement> RawCallAsync(string method, System.Text.Json.JsonElement? parameters, CancellationToken ct) =>
+        throw new NotSupportedException("Подменное ядро не поддерживает прямые вызовы.");
 }
 
 public class SessionControllerTests

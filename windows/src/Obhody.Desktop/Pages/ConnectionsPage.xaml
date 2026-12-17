@@ -1,0 +1,28 @@
+<UserControl x:Class="Obhody.Desktop.Pages.ConnectionsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <TextBlock Text="Подключения" Style="{StaticResource SectionText}" />
+        <ListBox Grid.Row="1" Margin="0,12,0,0" ItemsSource="{Binding Nodes}"
+                 AutomationProperties.Name="Узлы каталога">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel LastChildFill="False" Margin="0,4">
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource BodyText}" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Id}" Margin="12,0,0,0"
+                                   Style="{StaticResource CaptionTextStyle}" VerticalAlignment="Center" />
+                        <Button DockPanel.Dock="Right" Content="Выбрать" Margin="12,0,0,0"
+                                Command="{Binding DataContext.SelectNodeCommand,
+                                          RelativeSource={RelativeSource AncestorType=Window}}"
+                                CommandParameter="{Binding Id}"
+                                AutomationProperties.Name="Выбрать узел" />
+                    </DockPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</UserControl>

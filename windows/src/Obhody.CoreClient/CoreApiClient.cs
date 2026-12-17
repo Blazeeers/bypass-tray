@@ -100,4 +100,35 @@ public sealed class CoreApiClient(RpcConnection connection)
     public async Task<JsonElement> SubscribeEventsAsync(string instanceId, long afterSeq, CancellationToken ct) =>
         await connection.CallAsync("events.subscribe",
             RpcParams.ToElement(RpcParams.Of(("instance_id", instanceId), ("after_seq", afterSeq))), ct).ConfigureAwait(false);
+
+    public async Task<JsonElement> ProfilesListAsync(CancellationToken ct) =>
+        await connection.CallAsync("profiles.list", null, ct).ConfigureAwait(false);
+
+    public async Task<JsonElement> ProfilesApplyAsync(string operationId, string profileId, int expectedConfigRev, CancellationToken ct) =>
+        await connection.CallAsync("profiles.apply",
+            RpcParams.ToElement(RpcParams.Of(
+                ("operation_id", operationId),
+                ("profile_id", profileId),
+                ("expected_config_rev", expectedConfigRev))), ct).ConfigureAwait(false);
+
+    public async Task<JsonElement> SettingsGetAsync(CancellationToken ct) =>
+        await connection.CallAsync("settings.get", null, ct).ConfigureAwait(false);
+
+    /// <summary>patch — JSON-строка, не объект (требование контракта).</summary>
+    public async Task<JsonElement> SettingsPatchAsync(string operationId, string patchJson, int expectedConfigRev, CancellationToken ct) =>
+        await connection.CallAsync("settings.patch",
+            RpcParams.ToElement(RpcParams.Of(
+                ("operation_id", operationId),
+                ("patch", patchJson),
+                ("expected_config_rev", expectedConfigRev))), ct).ConfigureAwait(false);
+
+    public async Task<JsonElement> ChecksRunAsync(string operationId, CancellationToken ct) =>
+        await connection.CallAsync("checks.run",
+            RpcParams.ToElement(RpcParams.Of(("operation_id", operationId))), ct).ConfigureAwait(false);
+
+    public async Task<JsonElement> JobsGetAsync(string operationId, string? jobId, CancellationToken ct) =>
+        await connection.CallAsync("jobs.get",
+            RpcParams.ToElement(RpcParams.Of(
+                ("operation_id", operationId),
+                ("job_id", jobId))), ct).ConfigureAwait(false);
 }

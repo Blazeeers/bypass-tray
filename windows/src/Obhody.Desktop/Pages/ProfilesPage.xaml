@@ -1,0 +1,31 @@
+<UserControl x:Class="Obhody.Desktop.Pages.ProfilesPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Loaded="OnLoaded">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <DockPanel LastChildFill="False">
+            <TextBlock Text="Профили" Style="{StaticResource SectionText}" />
+            <Button DockPanel.Dock="Right" Content="Обновить"
+                    Command="{Binding LoadProfilesCommand}" AutomationProperties.Name="Обновить список профилей" />
+        </DockPanel>
+        <ListBox Grid.Row="1" Margin="0,12,0,0" ItemsSource="{Binding Profiles}"
+                 AutomationProperties.Name="Профили">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel LastChildFill="False" Margin="0,4">
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource BodyText}" />
+                        <Button DockPanel.Dock="Right" Content="Применить" Margin="12,0,0,0"
+                                Command="{Binding DataContext.ApplyProfileCommand,
+                                          RelativeSource={RelativeSource AncestorType=Window}}"
+                                CommandParameter="{Binding Id}"
+                                AutomationProperties.Name="Применить профиль" />
+                    </DockPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</UserControl>

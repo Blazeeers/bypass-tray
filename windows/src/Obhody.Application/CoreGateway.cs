@@ -17,4 +17,7 @@ public interface ICoreGateway
     Task<MutationResult> StartAsync(string operationId, int expectedConfigRev, CancellationToken ct);
     Task<MutationResult> StopAsync(string operationId, int expectedConfigRev, CancellationToken ct);
     Task<MutationResult> PanicDisableAsync(string operationId, CancellationToken ct);
+
+    /// <summary>Прямой вызов публичного метода (страницы: профили, настройки, проверки).</summary>
+    Task<System.Text.Json.JsonElement> RawCallAsync(string method, System.Text.Json.JsonElement? parameters, CancellationToken ct);
 }

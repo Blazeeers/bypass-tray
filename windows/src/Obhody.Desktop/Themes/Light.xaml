@@ -1,0 +1,14 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Светлая палитра: те же ключи, что в тёмной теме. -->
+    <SolidColorBrush x:Key="BackgroundBrush" Color="#F4F6F8" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="TextBrush" Color="#17212D" />
+    <SolidColorBrush x:Key="CaptionBrush" Color="#526275" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#006C58" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#865000" />
+    <SolidColorBrush x:Key="ErrorBrush" Color="#AD2636" />
+    <SolidColorBrush x:Key="RailBrush" Color="#EAEFF3" />
+    <SolidColorBrush x:Key="RailSelectedBrush" Color="#DCE5EC" />
+    <SolidColorBrush x:Key="BorderBrush" Color="#C9D4DE" />
+</ResourceDictionary>

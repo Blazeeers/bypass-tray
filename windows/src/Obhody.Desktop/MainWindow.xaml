@@ -1,84 +1,88 @@
 <Window x:Class="Obhody.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:controls="clr-namespace:Obhody.Desktop.Controls"
+        xmlns:pages="clr-namespace:Obhody.Desktop.Pages"
+        xmlns:vm="clr-namespace:Obhody.Desktop.ViewModels"
         Title="Обходы"
         Width="1180" Height="760" MinWidth="800" MinHeight="560"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BackgroundBrush}"
         FontFamily="{StaticResource AppFont}">
-    <Grid Margin="28">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="44" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="216" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-        <!-- Полоса состояния и подключения -->
-        <DockPanel Grid.Row="0" LastChildFill="False">
-            <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center"
-                       Text="{Binding StatusCaption}" Style="{StaticResource BodyText}"
-                       AutomationProperties.LiveSetting="Polite" />
-            <Button DockPanel.Dock="Right" Content="Схема / Список" Margin="12,0,0,0"
-                    Command="{Binding ToggleViewCommand}" AutomationProperties.Name="Переключить схема или список" />
-            <Button DockPanel.Dock="Right" Content="Отключить всё" Margin="12,0,0,0"
-                    Command="{Binding PanicCommand}" AutomationProperties.Name="Аварийное отключить всё" />
-            <Button DockPanel.Dock="Right" Content="Остановить" Margin="12,0,0,0"
-                    Command="{Binding StopCommand}" AutomationProperties.Name="Остановить соединение" />
-            <Button DockPanel.Dock="Right" Content="Подключить" Margin="12,0,0,0"
-                    Command="{Binding StartCommand}" AutomationProperties.Name="Подключить соединение" />
-        </DockPanel>
-
-        <!-- Отложенный выбор: A работает, B запланирован -->
-        <Border x:Name="DeferredBanner" Grid.Row="1" Margin="0,12,0,0" Padding="16,12"
-                CornerRadius="14" Background="{StaticResource SurfaceBrush}"
-                Visibility="Collapsed" AutomationProperties.Name="Отложенное переключение">
-            <DockPanel LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center"
-                           Text="{Binding DeferredCaption}" Style="{StaticResource BodyText}"
-                           Foreground="{StaticResource WarningBrush}" />
-                <Button DockPanel.Dock="Right" Content="Оставить на потом" Margin="12,0,0,0"
-                        Command="{Binding KeepDeferredCommand}" AutomationProperties.Name="Оставить отложенный выбор на потом" />
-                <Button DockPanel.Dock="Right" Content="Перезапустить" Margin="12,0,0,0"
-                        Command="{Binding RestartCommand}" AutomationProperties.Name="Перезапустить и применить отложенный узел" />
+        <!-- Навигационная рейка -->
+        <Border Grid.Column="0" Background="{StaticResource RailBrush}" Padding="6,12">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Обходы" Margin="14,0,0,16"
+                           Style="{StaticResource SectionText}" />
+                <ListBox ItemsSource="{Binding Pages}" SelectedValue="{Binding SelectedPage}"
+                         SelectedValuePath="Id" ItemContainerStyle="{StaticResource NavigationRailItem}"
+                         AutomationProperties.Name="Разделы">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding Glyph}" Width="24" />
+                                <TextBlock Text="{Binding Title}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
             </DockPanel>
         </Border>
 
-        <!-- Граф или список -->
-        <Grid Grid.Row="2" Margin="0,16,0,0">
-            <controls:GraphView x:Name="GraphHost"
-                                Graph="{Binding Graph}"
-                                SelectedNodeId="{Binding SelectedNodeId, Mode=TwoWay}" />
-            <ListBox x:Name="NodeList" Visibility="Collapsed"
-                     ItemsSource="{Binding Nodes}"
-                     AutomationProperties.Name="Список маршрутов">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <DockPanel LastChildFill="False">
-                            <TextBlock Text="{Binding Name}" Style="{StaticResource BodyText}" />
-                            <Button DockPanel.Dock="Right" Content="Выбрать" Margin="12,0,0,0"
-                                    Command="{Binding DataContext.SelectNodeCommand,
-                                              RelativeSource={RelativeSource AncestorType=Window}}"
-                                    CommandParameter="{Binding Id}"
-                                    AutomationProperties.Name="Выбрать узел" />
-                        </DockPanel>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+        <!-- Контент -->
+        <Grid Grid.Column="1" Margin="28">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0">
+                <pages:OverviewPage Visibility="{Binding IsOverview, Converter={StaticResource PageVisibility}}" />
+                <pages:ConnectionsPage Visibility="{Binding IsConnections, Converter={StaticResource PageVisibility}}" />
+                <pages:ProfilesPage Visibility="{Binding IsProfiles, Converter={StaticResource PageVisibility}}" />
+                <pages:ComponentsPage Visibility="{Binding IsComponents, Converter={StaticResource PageVisibility}}" />
+                <pages:ChecksPage Visibility="{Binding IsChecks, Converter={StaticResource PageVisibility}}" />
+                <pages:LogsPage Visibility="{Binding IsLogs, Converter={StaticResource PageVisibility}}" />
+                <pages:SettingsPage Visibility="{Binding IsSettings, Converter={StaticResource PageVisibility}}" />
+                <pages:AboutPage Visibility="{Binding IsAbout, Converter={StaticResource PageVisibility}}" />
+            </Grid>
+
+            <!-- Ошибка остаётся до разрешения -->
+            <Border x:Name="ErrorBanner" Grid.Row="1" Style="{StaticResource InlineErrorPanel}"
+                    Visibility="Collapsed" AutomationProperties.Name="Сообщение об ошибке">
+                <DockPanel LastChildFill="False">
+                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center"
+                               Text="{Binding ErrorMessage}" Style="{StaticResource BodyText}"
+                               Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap" />
+                    <Button DockPanel.Dock="Right" Content="Скрыть" Margin="12,0,0,0"
+                            Command="{Binding DismissErrorCommand}" AutomationProperties.Name="Скрыть сообщение об ошибке" />
+                </DockPanel>
+            </Border>
         </Grid>
 
-        <!-- Ошибка остаётся до разрешения -->
-        <Border x:Name="ErrorBanner" Grid.Row="3" Margin="0,12,0,0" Padding="16,12"
-                CornerRadius="14" Background="{StaticResource SurfaceBrush}"
-                Visibility="Collapsed" AutomationProperties.Name="Сообщение об ошибке">
-            <DockPanel LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center"
-                           Text="{Binding ErrorMessage}" Style="{StaticResource BodyText}"
-                           Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap" />
-                <Button DockPanel.Dock="Right" Content="Скрыть" Margin="12,0,0,0"
-                        Command="{Binding DismissErrorCommand}" AutomationProperties.Name="Скрыть сообщение об ошибке" />
-            </DockPanel>
-        </Border>
+        <!-- Палитра команд (Ctrl+K) -->
+        <Popup x:Name="PalettePopup" IsOpen="{Binding IsPaletteOpen, Mode=TwoWay}"
+               PlacementTarget="{Binding RelativeSource={RelativeSource AncestorType=Window}}"
+               Placement="Center" StaysOpen="False" AllowsTransparency="True">
+            <Border Style="{StaticResource DetailPanePanel}" Width="420">
+                <StackPanel>
+                    <TextBox Text="{Binding PaletteQuery, UpdateSourceTrigger=PropertyChanged}"
+                             FontSize="16" AutomationProperties.Name="Поиск команды" />
+                    <ListBox Margin="0,8,0,0" MaxHeight="280" ItemsSource="{Binding FilteredPaletteEntries}"
+                             AutomationProperties.Name="Команды">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" Style="{StaticResource BodyText}" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </StackPanel>
+            </Border>
+        </Popup>
     </Grid>
 </Window>

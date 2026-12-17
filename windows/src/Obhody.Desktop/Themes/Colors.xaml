@@ -25,4 +25,7 @@
     <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource DarkAccent}" />
     <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource DarkWarning}" />
     <SolidColorBrush x:Key="ErrorBrush" Color="{StaticResource DarkError}" />
+    <SolidColorBrush x:Key="RailBrush" Color="#12181F" />
+    <SolidColorBrush x:Key="RailSelectedBrush" Color="#232D38" />
+    <SolidColorBrush x:Key="BorderBrush" Color="#2A3542" />
 </ResourceDictionary>

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -6,13 +7,35 @@ using Obhody.Domain;
 
 namespace Obhody.Desktop.ViewModels;
 
+public enum PageId
+{
+    Overview,
+    Connections,
+    Profiles,
+    Components,
+    Checks,
+    Logs,
+    Settings,
+    About,
+}
+
+public sealed record PageEntry(PageId Id, string Title, string Glyph);
+
 /// <summary>
-/// Состояние главного экрана. Один снимок питает граф, список и трей.
-/// Все команды идут через SessionController; линии графа действий не несут.
+/// Состояние приложения: навигация, страницы, граф, журнал, тема.
+/// Один снимок ядра питает обзор, список и трей. Команды — только через
+/// SessionController и сервисы страниц; линии графа действий не несут.
 /// </summary>
 public partial class MainViewModel : ObservableObject
 {
     private readonly SessionController _controller;
+    private readonly ProfilesService _profilesService;
+    private readonly SettingsService _settings;
+    private readonly ChecksService _checks;
+    private readonly ComponentsService _componentsService;
+    private readonly LogJournal _journal = new();
+    private string? _pendingCheckJobId;
+    private string _pendingCheckOperationId = "";
 
     [ObservableProperty]
     private GraphModel _graph = GraphModel.Empty;
@@ -38,14 +61,108 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string? _selectedNodeId;
 
+    [ObservableProperty]
+    private PageId _selectedPage = PageId.Overview;
+
+    public bool IsOverview => SelectedPage == PageId.Overview;
+    public bool IsConnections => SelectedPage == PageId.Connections;
+    public bool IsProfiles => SelectedPage == PageId.Profiles;
+    public bool IsComponents => SelectedPage == PageId.Components;
+    public bool IsChecks => SelectedPage == PageId.Checks;
+    public bool IsLogs => SelectedPage == PageId.Logs;
+    public bool IsSettings => SelectedPage == PageId.Settings;
+    public bool IsAbout => SelectedPage == PageId.About;
+
+    partial void OnSelectedPageChanged(PageId value)
+    {
+        OnPropertyChanged(nameof(IsOverview));
+        OnPropertyChanged(nameof(IsConnections));
+        OnPropertyChanged(nameof(IsProfiles));
+        OnPropertyChanged(nameof(IsComponents));
+        OnPropertyChanged(nameof(IsChecks));
+        OnPropertyChanged(nameof(IsLogs));
+        OnPropertyChanged(nameof(IsSettings));
+        OnPropertyChanged(nameof(IsAbout));
+    }
+
+    [ObservableProperty]
+    private bool _isLightTheme;
+
+    [ObservableProperty]
+    private bool _isPaletteOpen;
+
+    [ObservableProperty]
+    private string _paletteQuery = "";
+
+    [ObservableProperty]
+    private IReadOnlyList<ProfileItem> _profiles = [];
+
+    [ObservableProperty]
+    private string? _activeProfile;
+
+    [ObservableProperty]
+    private IReadOnlyList<ComponentStatus> _components = [];
+
+    [ObservableProperty]
+    private string _checkState = "нет запуска";
+
+    [ObservableProperty]
+    private string _settingsMode = "";
+
+    [ObservableProperty]
+    private int _settingsRevision;
+
+    public IReadOnlyList<PageEntry> Pages { get; } =
+    [
+        new(PageId.Overview, "Обзор", "◈"),
+        new(PageId.Connections, "Подключения", "⇄"),
+        new(PageId.Profiles, "Профили", "☰"),
+        new(PageId.Components, "Компоненты", "⚙"),
+        new(PageId.Checks, "Проверки", "✓"),
+        new(PageId.Logs, "Журнал", "≡"),
+        new(PageId.Settings, "Настройки", "⚒"),
+        new(PageId.About, "О программе", "ⓘ"),
+    ];
+
+    public ObservableCollection<JournalEntry> Journal { get; } = [];
+
     public IReadOnlyList<CatalogNode> Nodes => _controller.Link.Snapshot?.Nodes ?? [];
+
+    public static string VersionText => "Обходы 0.1.0 (vNext) · ядро bypass-manager 16de836 · API v1";
 
     public MainViewModel(SessionController controller)
     {
         _controller = controller;
+        _profilesService = new ProfilesService(controller.Gateway);
+        _settings = new SettingsService(controller.Gateway);
+        _checks = new ChecksService(controller.Gateway);
+        _componentsService = new ComponentsService(controller.Gateway);
+
         _controller.LinkChanged += OnLinkChanged;
-        _controller.CommandFailed += message => ErrorMessage = message;
+        _controller.CommandFailed += OnCommandFailed;
+        _journal.Changed += () =>
+        {
+            Journal.Clear();
+            foreach (var entry in _journal.Snapshot())
+            {
+                Journal.Add(entry);
+            }
+        };
     }
+
+    /// <summary>Метка статуса для StatusBadge: ok/warn/error/idle.</summary>
+    public string StatusTag => LinkState switch
+    {
+        LinkState.Disconnected => "error",
+        LinkState.Connecting => "idle",
+        _ => _controller.Link.Snapshot?.Session switch
+        {
+            SessionState.Running => "ok",
+            SessionState.Degraded => "error",
+            SessionState.Starting or SessionState.Stopping or SessionState.Recovery => "warn",
+            _ => "idle",
+        } ?? "idle",
+    };
 
     public ActionAvailability StartAvailability => ActionAvailabilityRules.Start(_controller.Link);
     public ActionAvailability StopAvailability => ActionAvailabilityRules.Stop(_controller.Link);
@@ -59,11 +176,20 @@ public partial class MainViewModel : ObservableObject
         Graph = link.Snapshot is { } snapshot ? GraphBuilder.Build(snapshot) : GraphModel.Empty;
         DeferredCaption = Graph.DeferredCaption;
         StatusCaption = BuildStatusCaption(link);
+        ActiveProfile = link.Snapshot?.ActiveProfile;
+        _journal.Add($"Связь: {link.State}, состояние: {link.Snapshot?.Session.ToString() ?? "неизвестно"}");
         OnPropertyChanged(nameof(Nodes));
+        OnPropertyChanged(nameof(StatusTag));
         OnPropertyChanged(nameof(StartAvailability));
         OnPropertyChanged(nameof(StopAvailability));
         OnPropertyChanged(nameof(RestartAvailability));
         OnPropertyChanged(nameof(PanicAvailability));
+    }
+
+    private void OnCommandFailed(string message)
+    {
+        ErrorMessage = message;
+        _journal.Add("Ошибка: " + message);
     }
 
     private static string BuildStatusCaption(SnapshotLink link) => link.State switch
@@ -111,4 +237,143 @@ public partial class MainViewModel : ObservableObject
     /// <summary>«Оставить на потом»: отложенный выбор остаётся в ядре, подсказка скрывается.</summary>
     [RelayCommand]
     private void KeepDeferred() => DeferredCaption = null;
+
+    [RelayCommand]
+    private async Task LoadProfilesAsync(CancellationToken ct)
+    {
+        try
+        {
+            Profiles = await _profilesService.ListAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Профили: " + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ApplyProfileAsync(string profileId, CancellationToken ct)
+    {
+        try
+        {
+            var operationId = Guid.NewGuid().ToString("D");
+            var result = await _profilesService.ApplyAsync(operationId, profileId, SettingsRevision, ct).ConfigureAwait(false);
+            SettingsRevision = result.ConfigRev;
+            _journal.Add($"Профиль {profileId}: deferred={result.Deferred}, применён={result.AppliedProfile ?? "—"}");
+            await _controller.RefreshSnapshotAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Профиль: " + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task LoadComponentsAsync(CancellationToken ct)
+    {
+        try
+        {
+            Components = await _componentsService.GetAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Компоненты: " + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task RunCheckAsync(CancellationToken ct)
+    {
+        try
+        {
+            _pendingCheckOperationId = Guid.NewGuid().ToString("D");
+            _pendingCheckJobId = await _checks.RunAsync(_pendingCheckOperationId, ct).ConfigureAwait(false);
+            CheckState = "задание отправлено: " + _pendingCheckJobId;
+            _journal.Add("Проверка запущена: " + _pendingCheckJobId);
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Проверка: " + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task RefreshCheckAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(_pendingCheckJobId))
+        {
+            return;
+        }
+
+        try
+        {
+            var job = await _checks.GetAsync(_pendingCheckOperationId, _pendingCheckJobId, ct).ConfigureAwait(false);
+            CheckState = job.State;
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Проверка: " + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task LoadSettingsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var model = await _settings.GetAsync(ct).ConfigureAwait(false);
+            SettingsRevision = model.ConfigRev;
+            SettingsMode = model.Mode ?? "";
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Настройки: " + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveSettingsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var operationId = Guid.NewGuid().ToString("D");
+            var patch = $"{{\"mode\":\"{SettingsMode}\"}}";
+            SettingsRevision = await _settings.PatchAsync(operationId, patch, SettingsRevision, ct).ConfigureAwait(false);
+            _journal.Add($"Настройки сохранены, ревизия {SettingsRevision}");
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Настройки: " + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private void OpenPalette()
+    {
+        IsPaletteOpen = true;
+        PaletteQuery = "";
+    }
+
+    [RelayCommand]
+    private void RunPalette(string entry)
+    {
+        IsPaletteOpen = false;
+        SelectedPage = entry switch
+        {
+            "Обзор" => PageId.Overview,
+            "Подключения" => PageId.Connections,
+            "Профили" => PageId.Profiles,
+            "Компоненты" => PageId.Components,
+            "Проверки" => PageId.Checks,
+            "Журнал" => PageId.Logs,
+            "Настройки" => PageId.Settings,
+            "О программе" => PageId.About,
+            _ => SelectedPage,
+        };
+    }
+
+    public IEnumerable<string> FilteredPaletteEntries =>
+        string.IsNullOrEmpty(PaletteQuery)
+            ? Pages.Select(p => p.Title)
+            : Pages.Where(p => p.Title.Contains(PaletteQuery, StringComparison.CurrentCultureIgnoreCase)).Select(p => p.Title);
 }

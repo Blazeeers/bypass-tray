@@ -148,6 +148,12 @@ public sealed class ReconnectingGateway : ICoreGateway, IDisposable
         return MutationMapper.Map(await api.PanicDisableAsync(operationId, ct).ConfigureAwait(false));
     }
 
+    public async Task<System.Text.Json.JsonElement> RawCallAsync(string method, System.Text.Json.JsonElement? parameters, CancellationToken ct)
+    {
+        var api = await WaitForApiAsync(ct).ConfigureAwait(false);
+        return await api.CallRawAsync(method, parameters, ct).ConfigureAwait(false);
+    }
+
     private async Task<CoreApiClient> WaitForApiAsync(CancellationToken ct)
     {
         if (_api is { } ready)

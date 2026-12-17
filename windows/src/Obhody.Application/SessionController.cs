@@ -9,6 +9,9 @@ namespace Obhody.Application;
 public sealed class SessionController(ICoreGateway gateway) : IDisposable
 {
     private readonly ICoreGateway _gateway = gateway;
+
+    /// <summary>Шлюз для сервисов страниц (профили, настройки, проверки).</summary>
+    public ICoreGateway Gateway => _gateway;
     private readonly SemaphoreSlim _commandGate = new(1, 1);
     private readonly Dictionary<string, string> _intentOperationIds = new(StringComparer.Ordinal);
 
