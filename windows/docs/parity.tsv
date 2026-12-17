@@ -2,7 +2,7 @@ id	old_path	scenario	new_path	data_source	method_role	limits	status	test	evidenc
 P-01	Панель «Подключить» (ui.py)	Запуск обхода	Обзор → «Подключить»	core connection.start	mutate	expected_config_rev	реализовано	SessionControllerTests.StartOnlyFromStopped	30/30 тестов, 2026-12-16, клиент 88e53d9	vNext
 P-02	Панель «Отключить» (ui.py)	Остановка обхода	Обзор → «Остановить»	core connection.stop	mutate	expected_config_rev	реализовано	—	—	vNext
 P-03	Панель «Перезапустить»	Перезапуск сеанса	core connection.restart	mutate	expected_config_rev	реализовано	SessionControllerTests.RestartAppliesPendingNode	30/30, 2026-12-16	vNext
-P-04	Список серверов VPN (ui.py)	Выбор узла A→B	Подключения → выбор узла	core connection.select	mutate	deferred при активном сеансе	реализовано	SessionControllerTests.SelectWhileRunningKeepsAppliedAndShowsPending	30/30, 2026-12-16	vNext
+P-04	Список серверов VPN (ui.py)	Выбор узла A→B	Подключения → выбор узла	core connection.select	mutate	deferred при активном сеансе	реализовано	SessionControllerTests + integration-test.ps1	19/19 живой демон 16de836, 2026-12-17	vNext
 P-05	Карточки сервисов (ui.py)	Статус сервисов	Обзор → граф/список	core state.get	read	—	реализовано	GraphBuilderTests	30/30, 2026-12-16	vNext
 P-06	Профили «Просто работает/Игры/Стримы/Максимум» (presets.py)	Сценарии	Страница «Профили»	core profiles.list/profiles.apply	read+mutate	20 старых профилей сопоставлять отдельно	реализовано	—	2026-12-17	vNext
 P-07	Шаблоны игр cs2/dota2/valorant/roblox/warframe/minecraft/steam-downloads/twitch/obs/discord (profile_templates.py)	Игровые режимы	Профили → шаблоны	core profiles (нет отдельного метода)	—	возможность создания пользовательского профиля требует подтверждённого способа записи	обнаружено	—	—	vNext
