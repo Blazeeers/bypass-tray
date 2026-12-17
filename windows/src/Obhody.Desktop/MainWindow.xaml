@@ -4,6 +4,7 @@
         xmlns:pages="clr-namespace:Obhody.Desktop.Pages"
         xmlns:vm="clr-namespace:Obhody.Desktop.ViewModels"
         Title="Обходы"
+        Icon="Assets/obhody.ico"
         Width="1180" Height="760" MinWidth="800" MinHeight="560"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BackgroundBrush}"

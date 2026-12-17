@@ -142,6 +142,7 @@ public partial class MainViewModel : ObservableObject
         _settings = new SettingsService(controller.Gateway);
         _checks = new ChecksService(controller.Gateway);
         _componentsService = new ComponentsService(controller.Gateway);
+        _updates = new UpdateService(controller.Gateway);
 
         _controller.LinkChanged += OnLinkChanged;
         _controller.CommandFailed += OnCommandFailed;
@@ -227,8 +228,19 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private Task RestartAsync(CancellationToken ct) => _controller.RestartAsync(ct);
 
+    /// <summary>Подтверждение опасного действия задаёт окно (модало).</summary>
+    public event Func<Task<bool>>? ConfirmPanicAsync;
+
     [RelayCommand]
-    private Task PanicAsync(CancellationToken ct) => _controller.PanicDisableAsync(ct);
+    private async Task PanicAsync(CancellationToken ct)
+    {
+        if (ConfirmPanicAsync is not null && !await ConfirmPanicAsync().ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await _controller.PanicDisableAsync(ct).ConfigureAwait(false);
+    }
 
     [RelayCommand]
     private Task SelectNodeAsync(string nodeId, CancellationToken ct) => _controller.SelectNodeAsync(nodeId, ct);
@@ -376,6 +388,27 @@ public partial class MainViewModel : ObservableObject
             "О программе" => PageId.About,
             _ => SelectedPage,
         };
+    }
+
+    [ObservableProperty]
+    private string _updateState = "не проверялось";
+
+    private readonly UpdateService _updates;
+
+    [RelayCommand]
+    private async Task CheckUpdatesAsync(CancellationToken ct)
+    {
+        try
+        {
+            var operationId = Guid.NewGuid().ToString("D");
+            var job = await _updates.CheckAsync(operationId, ct).ConfigureAwait(false);
+            UpdateState = "проверка отправлена: " + (job.Length > 0 ? job : "без задания");
+            _journal.Add("Обновления: " + UpdateState);
+        }
+        catch (Exception ex)
+        {
+            OnCommandFailed("Обновления: " + ex.Message);
+        }
     }
 
     [ObservableProperty]

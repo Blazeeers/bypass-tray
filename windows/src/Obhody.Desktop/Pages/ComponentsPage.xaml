@@ -5,14 +5,19 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <DockPanel LastChildFill="False">
             <TextBlock Text="Компоненты" Style="{StaticResource SectionText}" />
-            <Button DockPanel.Dock="Right" Content="Обновить"
+            <Button DockPanel.Dock="Right" Content="Проверить обновления"
+                    Command="{Binding CheckUpdatesCommand}" AutomationProperties.Name="Проверить обновления" />
+            <Button DockPanel.Dock="Right" Content="Обновить" Margin="12,0,0,0"
                     Command="{Binding LoadComponentsCommand}" AutomationProperties.Name="Обновить статус компонентов" />
         </DockPanel>
-        <ItemsControl Grid.Row="1" Margin="0,12,0,0" ItemsSource="{Binding Components}"
+        <TextBlock Grid.Row="1" Margin="0,8,0,0" Text="{Binding UpdateState}"
+                   Style="{StaticResource CaptionTextStyle}" AutomationProperties.LiveSetting="Polite" />
+        <ItemsControl Grid.Row="2" Margin="0,12,0,0" ItemsSource="{Binding Components}"
                       AutomationProperties.Name="Состояние компонентов">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>

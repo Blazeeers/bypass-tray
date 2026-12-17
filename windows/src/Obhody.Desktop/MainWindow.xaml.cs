@@ -15,6 +15,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = viewModel;
 
+        _viewModel.ConfirmPanicAsync += () => Task.FromResult(
+            ConfirmDialog.Ask(this, "Аварийно отключить все соединения?"));
         viewModel.PropertyChanged += OnViewModelChanged;
         Loaded += (_, _) => SyncErrorBanner();
     }
