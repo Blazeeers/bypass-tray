@@ -12,6 +12,12 @@
 папка возвращается на место и запускается, а в
 ``%APPDATA%\\bypass-tray\\self-update.log`` пишется «откат: новая версия не
 стартовала».
+
+Папку программы после выхода трея ещё держат дочерние процессы (WebView2,
+xray.exe, tun2socks.exe) и антивирус, поэтому переименование и перенос
+повторяются до ``RENAME_WAIT_SECONDS``. При любой ошибке (в том числе до
+переименования — битый архив, нет exe) старая версия возвращается на место
+и запускается: пользователь не остаётся без трея.
 """
 
 from __future__ import annotations
@@ -25,6 +31,9 @@ from . import actions, app_paths, app_update
 WAIT_SECONDS = 60
 #: Сколько ждём признак успешного старта новой версии.
 SUCCESS_WAIT_SECONDS = 60
+#: Сколько ждём освобождения папки программы (её держат дочерние процессы
+#: трея и антивирус) перед переименованием и переносом новой версии.
+RENAME_WAIT_SECONDS = 45
 
 _TEMPLATE = """param([int]$ProcessId)
 
@@ -46,31 +55,108 @@ function Write-Log([string]$Text) {
     Add-Content -LiteralPath $LogPath -Value "[$stamp] $Text" -Encoding UTF8
 }
 
+function Test-OldAlive {
+    try {
+        return [bool](Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
+    } catch { return $false }
+}
+
 function Stop-NewProcess {
     if ($null -ne $StartedProcess) {
         try {
             if (-not $StartedProcess.HasExited) {
                 Stop-Process -Id $StartedProcess.Id -Force -ErrorAction SilentlyContinue
+                $StartedProcess.WaitForExit(3000) | Out-Null
             }
         } catch { Write-Log "остановка новой версии: $($_.Exception.Message)" }
     }
 }
 
-function Restore-Old {
-    if ($OldDir -and (Test-Path -LiteralPath $OldDir)) {
-        if (Test-Path -LiteralPath $AppDir) {
-            for ($i = 1; $i -le 5; $i++) {
-                Remove-Item -LiteralPath $AppDir -Recurse -Force -ErrorAction SilentlyContinue
-                if (-not (Test-Path -LiteralPath $AppDir)) { break }
-                Start-Sleep -Seconds 1
+# Перенос с повтором: папку могут держать дочерние процессы трея или
+# антивирус, поэтому ждём до $Seconds, а не падаем с первой попытки.
+function Move-WithRetry([string]$Source, [string]$Destination, [string]$What, [int]$Seconds) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            Move-Item -LiteralPath $Source -Destination $Destination -ErrorAction Stop
+            if ($attempt -gt 1) { Write-Log "${What}: получилось с попытки $attempt" }
+            return
+        } catch {
+            if ((Get-Date) -ge $deadline) { throw }
+            if (($attempt -eq 1) -or (($attempt % 5) -eq 0)) {
+                Write-Log "${What}: попытка $attempt не прошла, жду: $($_.Exception.Message)"
             }
+            Start-Sleep -Seconds 1
         }
-        if (-not (Test-Path -LiteralPath $AppDir)) {
-            Move-Item -LiteralPath $OldDir -Destination $AppDir -ErrorAction SilentlyContinue
-            Write-Log 'старая версия восстановлена'
-        } else {
-            Write-Log "не удалось освободить $AppDir для отката: старая папка $OldDir"
+    }
+}
+
+# Переименование папки программы: повторяем, пока её не отпустят.
+function Rename-AppDir([string]$Path, [string]$NewName) {
+    $deadline = (Get-Date).AddSeconds(@RENAME_WAIT@)
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            Rename-Item -LiteralPath $Path -NewName $NewName -ErrorAction Stop
+            if ($attempt -gt 1) { Write-Log "переименование папки: удалось с попытки $attempt" }
+            return
+        } catch {
+            if ((Get-Date) -ge $deadline) { throw }
+            if (($attempt -eq 1) -or (($attempt % 5) -eq 0)) {
+                Write-Log "папка занята, попытка $attempt (жду до @RENAME_WAIT@ с): $($_.Exception.Message)"
+            }
+            Start-Sleep -Seconds 1
         }
+    }
+}
+
+function Restore-Old {
+    if (-not ($OldDir -and (Test-Path -LiteralPath $OldDir))) { return }
+    if (Test-Path -LiteralPath $AppDir) {
+        for ($i = 1; $i -le 15; $i++) {
+            Remove-Item -LiteralPath $AppDir -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $AppDir)) { break }
+            Start-Sleep -Seconds 1
+        }
+    }
+    if (Test-Path -LiteralPath $AppDir) {
+        Write-Log "не удалось освободить $AppDir для отката: старая папка $OldDir"
+        return
+    }
+    try {
+        Move-WithRetry $OldDir $AppDir 'возврат старой папки' 15
+        Write-Log 'старая версия восстановлена'
+    } catch {
+        Write-Log "не удалось вернуть старую папку из $OldDir : $($_.Exception.Message)"
+    }
+}
+
+function Start-OldVersion {
+    if (Test-OldAlive) {
+        Write-Log "старая версия ещё работает (PID $ProcessId) — запуск не нужен"
+        return
+    }
+    $dir = $AppDir
+    # Если старая папка ещё лежит под .old-именем, запускаем именно её: в
+    # $AppDir мог остаться провалившийся новый exe (Restore-Old не смог
+    # освободить папку). После успешного возврата .old уже не существует.
+    if ($OldDir -and (Test-Path -LiteralPath (Join-Path $OldDir $ExeName))) {
+        $dir = $OldDir
+    }
+    $exe = Join-Path $dir $ExeName
+    if (-not (Test-Path -LiteralPath $exe)) {
+        Write-Log "старая версия не запущена: нет $exe"
+        return
+    }
+    try {
+        Start-Process -FilePath $exe -WorkingDirectory $dir
+        Write-Log 'старая версия запущена'
+        if ($dir -ne $AppDir) { Write-Log "запущена из $dir" }
+    } catch {
+        Write-Log ("старая версия не запущена: " + $_.Exception.Message)
     }
 }
 
@@ -86,7 +172,7 @@ try {
     $Stage = Join-Path $Parent ($Name + '.new-' + $Stamp)
 
     if (Test-Path -LiteralPath $AppDir) {
-        Rename-Item -LiteralPath $AppDir -NewName (Split-Path -Leaf $OldDir)
+        Rename-AppDir $AppDir (Split-Path -Leaf $OldDir)
         Write-Log "старая папка: $OldDir"
     }
 
@@ -96,7 +182,7 @@ try {
         Select-Object -First 1
     if (-not $found) { throw "в архиве нет $ExeName" }
     $Payload = $found.Directory.FullName
-    Move-Item -LiteralPath $Payload -Destination $AppDir
+    Move-WithRetry $Payload $AppDir 'установка новой версии' @RENAME_WAIT@
 
     # Локальные данные прошлой версии важнее упаковки нового архива.
     foreach ($sub in @('bin', 'data')) {
@@ -151,10 +237,7 @@ try {
         Stop-NewProcess
         Start-Sleep -Milliseconds 800
         Restore-Old
-        if (Test-Path -LiteralPath (Join-Path $AppDir $ExeName)) {
-            Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $AppDir
-            Write-Log 'старая версия запущена'
-        }
+        Start-OldVersion
         exit 1
     }
 
@@ -166,10 +249,13 @@ try {
 catch {
     Write-Log ("ошибка: " + $_.Exception.Message)
     Stop-NewProcess
-    if (Test-Path -LiteralPath $Stage) {
+    if ($Stage -and (Test-Path -LiteralPath $Stage)) {
         Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue
     }
     Restore-Old
+    # И при ошибке до переименования (папка на месте), и после возврата
+    # старой папки пользователь должен получить работающий трей.
+    Start-OldVersion
     exit 1
 }
 """
@@ -181,12 +267,15 @@ def _quote(value) -> str:
 
 
 def write_script(app_dir, zip_path, exe_name: str = app_update.EXE_NAME,
-                 version: str = "") -> Path:
+                 version: str = "",
+                 rename_wait_seconds: int = RENAME_WAIT_SECONDS,
+                 wait_seconds: int = WAIT_SECONDS) -> Path:
     """Пишет ``update.ps1`` рядом с архивом и возвращает его путь.
 
-    Скрипт самодостаточен: пути, имя exe и версия вписаны литералами,
-    параметром передаётся только PID (его знает вызывающий). Кодировка —
-    UTF-8 с BOM: Windows PowerShell 5.1 без BOM читает кириллицу как ANSI.
+    Скрипт самодостаточен: пути, имя exe, версия и терпение к занятой папке
+    вписаны литералами, параметром передаётся только PID (его знает
+    вызывающий). Кодировка — UTF-8 с BOM: Windows PowerShell 5.1 без BOM
+    читает кириллицу как ANSI.
     """
     app = Path(app_dir).resolve()
     archive = Path(zip_path).resolve()
@@ -196,8 +285,9 @@ def write_script(app_dir, zip_path, exe_name: str = app_update.EXE_NAME,
               .replace("@ZIP_PATH@", _quote(archive))
               .replace("@EXE_NAME@", _quote(exe_name))
               .replace("@NEW_VERSION@", _quote(str(version or "")))
-              .replace("@WAIT@", str(WAIT_SECONDS))
-              .replace("@SUCCESS_WAIT@", str(SUCCESS_WAIT_SECONDS)))
+              .replace("@WAIT@", str(int(wait_seconds)))
+              .replace("@SUCCESS_WAIT@", str(SUCCESS_WAIT_SECONDS))
+              .replace("@RENAME_WAIT@", str(int(rename_wait_seconds))))
     script_path.write_text(script, encoding="utf-8-sig")
     return script_path
 

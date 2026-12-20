@@ -4,12 +4,12 @@
 ; Сборка: "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" packaging\obhody.iss
 
 #define AppName "Обходы"
-#define AppVersion "2.0.6.2"
+#define AppVersion "2.0.6.3"
 #define AppPublisher "Blazeeers"
 #define AppURL "https://github.com/Blazeeers/bypass-tray"
 #define AppExe "Обходы.exe"
 ; Source и OutputDir считаются от каталога этого файла (packaging\).
-#define SourceDir AddBackslash(SourcePath) + "..\dist-20261212\Обходы"
+#define SourceDir AddBackslash(SourcePath) + "..\dist-20261220\Обходы"
 
 ; Проверки на этапе компиляции: установщик не соберётся с чужим набором
 ; или чужой версией exe, даже если папку сборки перепутали.
@@ -44,7 +44,7 @@ DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputDir=..\dist-20261212
+OutputDir=..\dist-20261220
 OutputBaseFilename=obhody-{#AppVersion}-setup
 SetupIconFile=bypass-tray.ico
 UninstallDisplayIcon={app}\{#AppExe}
