@@ -1,0 +1,45 @@
+# Пробелы ядра: данные без публичного API
+
+Шаблон на этапе 0. Сюда заносятся поля и сущности, которые существуют только в реализациях ответов и событий,
+а также состояния, для которых нет метода реестра. Для каждого пробела — воспроизводимый пример (метод/событие,
+каталог ядра, версия) и как клиент обходит пробел.
+
+На этапе 0 пробелы не зафиксированы: сверка registry.json с Приложением А расхождений не дала
+(79/79 методов, обязательные поля совпадают, docs/contract-report.md).
+
+## Этап 5 — пробелы, зафиксированные при построении графа
+
+| Пробел | Источник (метод/событие, ядро 466daef) | Обход клиентом |
+|---|---|---|
+| `connections.list.upstream` — свободный тег relay; перечень возможных значений в контракте не зафиксирован (в коде ядра тег — строка: "direct", "proxy", теги узлов/alternate-exit) | connections.list; internal/daemon/quality_rpc.go (connectionView) | Известные теги отображаются в колонки графа; неизвестный тег — вершина «путь неизвестен» с показом тега; вымышленные узлы не приписываются |
+| Список connections.list — только активные потоки relay, НЕ все сокеты процесса; имя процесса недоступно (target маскируется ядром) | docs/api.md (пассивная аналитика) | Подписи графа и UI явно говорят «активные потоки relay»; фильтр «приложение» не показывается как рабочий |
+| События потоков (открытие/закрытие/ошибка потока) в контракте не документированы — задокументированы только stats.updated, node.changed, routing.action_required, update.committed/aborted/resume_failed | docs/api.md; contracts/ipc/v1/event.schema.json (произвольная тема) | Обновление графа — опросом (≥2 с, один запрос в полёте); события используются только для журнала и ErrorCode (routing.action_required.blocked_by) |
+| Семантика `cursor`/`next_cursor` в api.md не описана (только «строка») | internal/daemon/quality_rpc.go: курсор — кодированная позиция flow_id, сортировка по flow_id, next_cursor пуст на последней странице | Пагинация по next_cursor до пустого курсора (не более 5 страниц по 500) |
+| `modules.list` на свежем профиле возвращает пустой список; полей модулей в контракте для «установка/разрешение/запуск/готовность/поколение/lease/ошибка» нет — это группы инспектора, а не поля ответа | modules.list (этап 5, реальный демон) | Инспектор показывает «поля нет»; группы заполняются по мере появления данных |
+| reachability.status.reason/proof/reserve на свежем профиле отсутствуют (цели не настроены) | reachability.status (этап 5) | Маркеры «поля нет»; в карточке графа — «нет данных», не «ошибок нет» |
+
+## Этап 6 — пробелы, зафиксированные при построении экрана «Модули»
+
+| Пробел | Источник (метод/событие, ядро 466daef) | Обход клиентом |
+|---|---|---|
+| «Последняя успешная проба» модуля в контракте нет: `modules.runtime.status` отдаёт last_transition/last_error, но не момент успешной проверки | modules.runtime.status; internal/daemon/module_runtime.go (snapshot) | Клиент фиксирует время последнего успешного чтения карточки локально (LastCheckedAt); подпись «проверено» — время чтения, не проба ядра |
+| `modules.plan` при пустом наборе модулей отдаёт `plan: null` (nil-слайс в Go) | internal/daemon/modules.go (handleModulesPlan) | Клиент трактует null/пустой массив как честное состояние «модулей нет», не ошибку |
+| `modules.settings.get` возвращает поля, вложенные в `settings`; launch_policy живёт там же | internal/daemon/module_ipc.go (handleModulesSettingsGet) | Карточка читает settings.settings.launch_policy; запасной источник — autostart из runtime-снимка |
+| tg-ws-proxy не поддерживает движковые профили: `modules.profiles.list` — пустой каталог (ValidateProfile — явный отказ) | internal/service/tgwsproxy/tgwsproxy.go (Profiles/ValidateProfile) | Цикл «Проверить» пропускает шаги профиля с причиной «локальный сервис»; карточка не предлагает профиль |
+| zapret2 readiness всегда degraded: «подтверждение перехвата трафика сервисом не заявляется» | internal/service/zapret2/zapret2.go (managedReadiness) | Клиент честно показывает degraded, не ready; «готовность адаптера» — факт подключения адаптера, не готовность перехвата |
+| `updater.modules.apply` требует kit_dir; метода поиска подписанных комплектов в контракте нет | registry.json (updater.modules.apply: kit_dir required) | Шаг «Обновление модуля» в цикле «Проверить» пропускается с явной причиной; kit_dir — только явное действие пользователя |
+| `modules.credentials.get` требует токен локального сеанса (сверка с токеном демона) | internal/daemon/module_ipc.go (handleModulesCredentialsGet) | Токен подставляется шлюзом из endpoint.json (CoreGateway); секрет не передаётся в VM/журнал |
+| Матрица VPN: контрольные цели и узлы не настроены на этой машине (quality_test_targets пуст, nodes.json не подготовлен); TUN без прав | reachability/routing.state (этап 3, lab-status.txt) | Ячейки «Не проверено»/«Не поддерживается» с причиной; пробы не выполняются молча |
+
+## Этап 7 — пробелы, зафиксированные при построении экранов «Проверки», «Сеть», «Перенос», «Обновления»
+
+| Пробел | Источник (метод/событие, ядро 466daef) | Обход клиентом |
+|---|---|---|
+| `networks.list` возвращает запомненные решения о сетях (`{networks: {key: Remembered}, current}`), а не таблицу адаптеров ОС (имя/тип/состояние/IP-адреса) — адаптеров в ответе нет | internal/daemon/network.go (handleNetworksList) | Экран «Сеть» показывает фактический ответ (current + ключи/стратегии/заметки); адаптеры ОС не выдумываются; расхождение с ожиданием ТЗ зафиксировано здесь |
+| `routes.list` возвращает слои маршрутизации (домен → путь: overrides/effective/last_audit_ms/snapshots), а не маршруты ОС (dest/gateway/interface/metric) | internal/daemon/routes.go (handleRoutesList) | Показываются фактические слои; таблица маршрутов ОС не строится (метода в контракте нет) |
+| `checks.run` требует непустой список targets (http/https URL); «проверок по умолчанию» в docs/api.md нет | internal/daemon/checks.go (handleChecksRun: len(targets)==0 → INVALID_PARAMS) | Пустой список отклоняется на клиенте с объяснением; имена проверок вне документации не выдумываются |
+| Состав теряемых данных при `reachability.reset` (scope, какие цели/записи сбрасываются) в api.md/registry не описан | registry.json (reachability.reset: scope?, expected_config_rev) | Диалог подтверждения прямо говорит: «состав теряемых данных ядро не описывает»; после сброса — повторный status |
+| Формы ответов `migration.tray.plan/apply` и `updater.*` в docs/api.md не задокументированы (только registry: параметры) | internal/daemon/migration_tray.go, updater.go, updater_kit.go | Клиент показывает поля, реально присутствующие в ответе (patch/notes/conflicts; policy/status/check/install/rollback); отсутствующие — «нет данных» |
+| Адаптер DRoute не подключён в лабораторной сборке: `droute.install/uninstall` → FEATURE_UNAVAILABLE | internal/daemon/server.go (Adapters.DRoute пуст) | Показ «не поддерживается этой сборкой» с причиной; установка/откат не предлагаются как выполнимые |
+| `system.elevated` на Windows требует помощник UAC; форма ответа (status) в api.md не описана | internal/daemon/server.go (handleSystemElevated) | PERMISSION_DENIED → «нужны права администратора» с инструкцией; права GUI не повышаются |
+| `updater.install` выполняет смену комплекта сам (блокировка профиля, демон остановлен); prepare/commit_update — отдельная ручная транзакция ядра, updater их не дублирует | internal/daemon/updater_kit.go (handleUpdaterInstall), updater.go (transitionUpdate) | UI разводит два пути: установка комплекта (updater.install) и ручная транзакция (core.prepare/commit/abort) — без двойного вызова prepare/commit |

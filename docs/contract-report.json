@@ -1,0 +1,2234 @@
+{
+  "generated": "2026-12-23T14:44:10.8541923+03:00",
+  "core_dir": "C:\\Users\\Egor Egorov\\bypass-manager-deepseek",
+  "core_sha": "466daefac130ab894c46b5b76b9005a8f30dfb9e",
+  "api_version": 1,
+  "message_limits": {
+    "max_message_bytes": 1048576,
+    "max_depth": 32,
+    "max_pending_requests": 16,
+    "max_event_queue": 256,
+    "max_connections": 8,
+    "max_event_buffer": 1024
+  },
+  "schemas": {
+    "request.schema.json": [
+      "jsonrpc",
+      "method"
+    ],
+    "snapshot.schema.json": [
+      "instance_id",
+      "seq",
+      "config_rev",
+      "catalog_rev",
+      "level",
+      "connection"
+    ],
+    "event.schema.json": [
+      "jsonrpc",
+      "method",
+      "params"
+    ],
+    "error.schema.json": [
+      "jsonrpc",
+      "id",
+      "error"
+    ],
+    "response.schema.json": [
+      "jsonrpc",
+      "id"
+    ]
+  },
+  "method_count": 79,
+  "methods": [
+    {
+      "name": "catalog.update",
+      "service": "core",
+      "family": "data",
+      "op_type": "long",
+      "capability": "catalog",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [
+        "source"
+      ],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "INVALID_PARAMS",
+        "VERIFY_FAILED",
+        "UPDATE_IN_PROGRESS"
+      ]
+    },
+    {
+      "name": "checks.run",
+      "service": "core",
+      "family": "checks",
+      "op_type": "long",
+      "capability": "checks",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "targets",
+          "type": "array",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "OPERATION_CONFLICT",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "connection.nodes",
+      "service": "core",
+      "family": "data",
+      "op_type": "read",
+      "capability": "connection.read",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "catalog_rev",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "connection.restart",
+      "service": "core",
+      "family": "connection",
+      "op_type": "mutate",
+      "capability": "connection.control",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "PERMISSION_DENIED",
+        "FEATURE_UNAVAILABLE",
+        "OUTCOME_UNKNOWN"
+      ]
+    },
+    {
+      "name": "connection.select",
+      "service": "core",
+      "family": "connection",
+      "op_type": "mutate",
+      "capability": "connection.select",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "catalog_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "node_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "PERMISSION_DENIED",
+        "INVALID_REQUEST"
+      ]
+    },
+    {
+      "name": "connection.start",
+      "service": "core",
+      "family": "connection",
+      "op_type": "mutate",
+      "capability": "connection.control",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "PERMISSION_DENIED",
+        "FEATURE_UNAVAILABLE",
+        "OUTCOME_UNKNOWN"
+      ]
+    },
+    {
+      "name": "connection.stop",
+      "service": "core",
+      "family": "connection",
+      "op_type": "mutate",
+      "capability": "connection.control",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "PERMISSION_DENIED",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "connections.list",
+      "service": "core",
+      "family": "routing",
+      "op_type": "read",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "cursor",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "masking": [
+        "target"
+      ],
+      "errors": []
+    },
+    {
+      "name": "core.abort_update",
+      "service": "core",
+      "family": "update",
+      "op_type": "transaction",
+      "capability": "update",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "UPDATE_IN_PROGRESS",
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "core.commit_update",
+      "service": "core",
+      "family": "update",
+      "op_type": "transaction",
+      "capability": "update",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "UPDATE_IN_PROGRESS",
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "core.health",
+      "service": "core",
+      "family": "discovery",
+      "op_type": "read",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "core.hello",
+      "service": "core",
+      "family": "discovery",
+      "op_type": "read",
+      "capability": null,
+      "channels": [
+        "commands",
+        "events"
+      ],
+      "params": [
+        {
+          "name": "api_versions",
+          "type": "array",
+          "required": true
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "client_version",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "required",
+          "type": "array",
+          "required": true
+        },
+        {
+          "name": "token",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "API_INCOMPATIBLE"
+      ]
+    },
+    {
+      "name": "core.prepare_update",
+      "service": "core",
+      "family": "update",
+      "op_type": "transaction",
+      "capability": "update",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "allow_interrupt",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "UPDATE_IN_PROGRESS",
+        "BUSY",
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "droute.install",
+      "service": "core",
+      "family": "droute",
+      "op_type": "mutate",
+      "capability": "droute",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "OPERATION_CONFLICT",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "droute.uninstall",
+      "service": "core",
+      "family": "droute",
+      "op_type": "mutate",
+      "capability": "droute",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "OPERATION_CONFLICT",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "events.subscribe",
+      "service": "core",
+      "family": "observation",
+      "op_type": "read",
+      "capability": "events",
+      "channels": [
+        "events"
+      ],
+      "params": [
+        {
+          "name": "after_seq",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "instance_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "stats",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "RESYNC_REQUIRED",
+        "API_INCOMPATIBLE"
+      ]
+    },
+    {
+      "name": "guard.arm",
+      "service": "core",
+      "family": "connection",
+      "op_type": "transaction",
+      "capability": "connection.control",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "instance_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "STALE_REVISION",
+        "PERMISSION_DENIED",
+        "OPERATION_CONFLICT",
+        "OUTCOME_UNKNOWN",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "health.get",
+      "service": "core",
+      "family": "health",
+      "op_type": "read",
+      "capability": "health",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "items",
+          "type": "array",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "health.run",
+      "service": "core",
+      "family": "health",
+      "op_type": "long",
+      "capability": "health",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "items",
+          "type": "array",
+          "required": false
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "jobs.cancel",
+      "service": "core",
+      "family": "observation",
+      "op_type": "mutate",
+      "capability": "jobs",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "jobs.get",
+      "service": "core",
+      "family": "observation",
+      "op_type": "read",
+      "capability": "jobs",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "jobs.list",
+      "service": "core",
+      "family": "observation",
+      "op_type": "read",
+      "capability": "jobs",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "migration.tray.apply",
+      "service": "core",
+      "family": "migration",
+      "op_type": "mutate",
+      "capability": "migration",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "OUTCOME_UNKNOWN",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "migration.tray.plan",
+      "service": "core",
+      "family": "migration",
+      "op_type": "read",
+      "capability": "migration",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": [
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "modules.credentials.get",
+      "service": "core",
+      "family": "modules",
+      "op_type": "read",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "token",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [
+        "connection"
+      ],
+      "errors": [
+        "PERMISSION_DENIED",
+        "FEATURE_UNAVAILABLE",
+        "INVALID_PARAMS"
+      ]
+    },
+    {
+      "name": "modules.disable",
+      "service": "core",
+      "family": "modules",
+      "op_type": "mutate",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "STALE_REVISION",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "modules.enable",
+      "service": "core",
+      "family": "modules",
+      "op_type": "mutate",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "STALE_REVISION",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "modules.get",
+      "service": "core",
+      "family": "modules",
+      "op_type": "read",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "modules.list",
+      "service": "core",
+      "family": "modules",
+      "op_type": "read",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "modules.plan",
+      "service": "core",
+      "family": "modules",
+      "op_type": "read",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "modules.profiles.list",
+      "service": "core",
+      "family": "modules",
+      "op_type": "read",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "FEATURE_UNAVAILABLE",
+        "INVALID_PARAMS"
+      ]
+    },
+    {
+      "name": "modules.profiles.select",
+      "service": "core",
+      "family": "modules",
+      "op_type": "mutate",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "FEATURE_UNAVAILABLE",
+        "INVALID_PARAMS",
+        "STALE_REVISION",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "modules.profiles.validate",
+      "service": "core",
+      "family": "modules",
+      "op_type": "read",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "FEATURE_UNAVAILABLE",
+        "INVALID_PARAMS"
+      ]
+    },
+    {
+      "name": "modules.runtime.restart",
+      "service": "core",
+      "family": "modules",
+      "op_type": "mutate",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "FEATURE_UNAVAILABLE",
+        "VERIFY_FAILED",
+        "OPERATION_CONFLICT",
+        "OUTCOME_UNKNOWN",
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "modules.runtime.start",
+      "service": "core",
+      "family": "modules",
+      "op_type": "mutate",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "FEATURE_UNAVAILABLE",
+        "VERIFY_FAILED",
+        "OPERATION_CONFLICT",
+        "OUTCOME_UNKNOWN",
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "modules.runtime.status",
+      "service": "core",
+      "family": "modules",
+      "op_type": "read",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "modules.runtime.stop",
+      "service": "core",
+      "family": "modules",
+      "op_type": "mutate",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "FEATURE_UNAVAILABLE",
+        "VERIFY_FAILED",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "modules.settings.get",
+      "service": "core",
+      "family": "modules",
+      "op_type": "read",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [
+        "secret"
+      ],
+      "errors": [
+        "INVALID_PARAMS"
+      ]
+    },
+    {
+      "name": "modules.settings.update",
+      "service": "core",
+      "family": "modules",
+      "op_type": "mutate",
+      "capability": "modules",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "patch",
+          "type": "object",
+          "required": true
+        }
+      ],
+      "masking": [
+        "patch"
+      ],
+      "errors": [
+        "FEATURE_UNAVAILABLE",
+        "INVALID_PARAMS",
+        "STALE_REVISION",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "networks.list",
+      "service": "core",
+      "family": "networks",
+      "op_type": "read",
+      "capability": "networks",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "operations.get",
+      "service": "core",
+      "family": "observation",
+      "op_type": "read",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [
+        "params"
+      ],
+      "errors": []
+    },
+    {
+      "name": "panic.disable_all",
+      "service": "core",
+      "family": "panic",
+      "op_type": "long",
+      "capability": "panic",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "OPERATION_CONFLICT",
+        "PERMISSION_DENIED",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "panic.resume",
+      "service": "core",
+      "family": "panic",
+      "op_type": "long",
+      "capability": "panic",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "OPERATION_CONFLICT",
+        "OUTCOME_UNKNOWN"
+      ]
+    },
+    {
+      "name": "profiles.apply",
+      "service": "core",
+      "family": "data",
+      "op_type": "mutate",
+      "capability": "profiles",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY"
+      ]
+    },
+    {
+      "name": "profiles.list",
+      "service": "core",
+      "family": "data",
+      "op_type": "read",
+      "capability": "profiles",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "quality.history",
+      "service": "core",
+      "family": "routing",
+      "op_type": "read",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "node",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [
+        "host"
+      ],
+      "errors": []
+    },
+    {
+      "name": "quality.nodes",
+      "service": "core",
+      "family": "routing",
+      "op_type": "read",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [
+        "host"
+      ],
+      "errors": []
+    },
+    {
+      "name": "quality.test",
+      "service": "core",
+      "family": "routing",
+      "op_type": "mutate",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "bytes",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "expected_rev",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [
+        "target"
+      ],
+      "errors": []
+    },
+    {
+      "name": "reachability.explain",
+      "service": "core",
+      "family": "routing",
+      "op_type": "read",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "game_port",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "host",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "port",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "process",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "transport",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "reachability.reset",
+      "service": "core",
+      "family": "routing",
+      "op_type": "mutate",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "reachability.status",
+      "service": "core",
+      "family": "routing",
+      "op_type": "read",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "routes.apply",
+      "service": "core",
+      "family": "routes",
+      "op_type": "mutate",
+      "capability": "routes",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "OUTCOME_UNKNOWN"
+      ]
+    },
+    {
+      "name": "routes.audit",
+      "service": "core",
+      "family": "routes",
+      "op_type": "long",
+      "capability": "routes",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "dry_run",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "full",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "routes.list",
+      "service": "core",
+      "family": "routes",
+      "op_type": "read",
+      "capability": "routes",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "routes.rollback",
+      "service": "core",
+      "family": "routes",
+      "op_type": "mutate",
+      "capability": "routes",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "OUTCOME_UNKNOWN"
+      ]
+    },
+    {
+      "name": "routing.respond",
+      "service": "core",
+      "family": "routing",
+      "op_type": "mutate",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "patch",
+          "type": "object",
+          "required": false
+        },
+        {
+          "name": "token",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [
+        "patch"
+      ],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY"
+      ]
+    },
+    {
+      "name": "routing.state",
+      "service": "core",
+      "family": "routing",
+      "op_type": "read",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "service_catalog.import",
+      "service": "core",
+      "family": "routing",
+      "op_type": "mutate",
+      "capability": "routing",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "package",
+          "type": "object",
+          "required": false
+        }
+      ],
+      "masking": [
+        "package"
+      ],
+      "errors": [
+        "VERIFY_FAILED",
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "INVALID_PARAMS",
+        "BUSY"
+      ]
+    },
+    {
+      "name": "settings.get",
+      "service": "core",
+      "family": "data",
+      "op_type": "read",
+      "capability": "settings",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "keys",
+          "type": "array",
+          "required": false
+        }
+      ],
+      "masking": [
+        "secret"
+      ],
+      "errors": []
+    },
+    {
+      "name": "settings.patch",
+      "service": "core",
+      "family": "data",
+      "op_type": "mutate",
+      "capability": "settings",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "patch",
+          "type": "object",
+          "required": true
+        }
+      ],
+      "masking": [
+        "patch"
+      ],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "state.get",
+      "service": "core",
+      "family": "observation",
+      "op_type": "read",
+      "capability": "state.read",
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "system.elevated",
+      "service": "core",
+      "family": "system",
+      "op_type": "mutate",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "FEATURE_UNAVAILABLE",
+        "PERMISSION_DENIED",
+        "INTERNAL_ERROR",
+        "OUTCOME_UNKNOWN"
+      ]
+    },
+    {
+      "name": "tgws.restart",
+      "service": "core",
+      "family": "tgws",
+      "op_type": "mutate",
+      "capability": "tgws",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "OPERATION_CONFLICT",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "transfer.analyze",
+      "service": "core",
+      "family": "data",
+      "op_type": "read",
+      "capability": "transfer",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [
+        "content"
+      ],
+      "errors": [
+        "INVALID_PARAMS",
+        "VERIFY_FAILED",
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "transfer.export",
+      "service": "core",
+      "family": "data",
+      "op_type": "mutate",
+      "capability": "transfer",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "include_secrets",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [
+        "content"
+      ],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "INVALID_PARAMS",
+        "VERIFY_FAILED",
+        "UPDATE_IN_PROGRESS"
+      ]
+    },
+    {
+      "name": "transfer.import",
+      "service": "core",
+      "family": "data",
+      "op_type": "mutate",
+      "capability": "transfer",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [
+        "content"
+      ],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "INVALID_PARAMS",
+        "VERIFY_FAILED",
+        "UPDATE_IN_PROGRESS"
+      ]
+    },
+    {
+      "name": "transfer.restore",
+      "service": "core",
+      "family": "data",
+      "op_type": "mutate",
+      "capability": "transfer",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "expected_config_rev",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "import_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [
+        "content"
+      ],
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "INVALID_PARAMS",
+        "VERIFY_FAILED",
+        "UPDATE_IN_PROGRESS"
+      ]
+    },
+    {
+      "name": "updater.check",
+      "service": "updater",
+      "family": "observation",
+      "op_type": "long",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "updater.hello",
+      "service": "updater",
+      "family": "discovery",
+      "op_type": "read",
+      "capability": null,
+      "channels": [
+        "commands",
+        "events"
+      ],
+      "params": [
+        {
+          "name": "api_versions",
+          "type": "array",
+          "required": true
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "client",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "client_version",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "required",
+          "type": "array",
+          "required": true
+        },
+        {
+          "name": "token",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "API_INCOMPATIBLE"
+      ]
+    },
+    {
+      "name": "updater.install",
+      "service": "updater",
+      "family": "update",
+      "op_type": "transaction",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "allow_interrupt",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "candidate_dir",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "expected_active_version",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "kit_dir",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "VERIFY_FAILED",
+        "UPDATE_IN_PROGRESS",
+        "BUSY",
+        "DATA_INCOMPATIBLE",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "updater.modules.apply",
+      "service": "updater",
+      "family": "update",
+      "op_type": "transaction",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "kit_dir",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "VERIFY_FAILED",
+        "UPDATE_IN_PROGRESS",
+        "BUSY",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "updater.modules.rollback",
+      "service": "updater",
+      "family": "update",
+      "op_type": "transaction",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "kit_dir",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "module_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "VERIFY_FAILED",
+        "UPDATE_IN_PROGRESS",
+        "BUSY",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "updater.policy.get",
+      "service": "updater",
+      "family": "update",
+      "op_type": "read",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "updater.policy.set",
+      "service": "updater",
+      "family": "update",
+      "op_type": "mutate",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "policy",
+          "type": "object",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "PERMISSION_DENIED"
+      ]
+    },
+    {
+      "name": "updater.rollback",
+      "service": "updater",
+      "family": "update",
+      "op_type": "transaction",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "kit_dir",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "VERIFY_FAILED",
+        "UPDATE_IN_PROGRESS",
+        "BUSY",
+        "OPERATION_CONFLICT"
+      ]
+    },
+    {
+      "name": "updater.status",
+      "service": "updater",
+      "family": "observation",
+      "op_type": "read",
+      "capability": null,
+      "channels": [
+        "commands"
+      ],
+      "params": [],
+      "masking": [],
+      "errors": []
+    },
+    {
+      "name": "zapret.restart",
+      "service": "core",
+      "family": "zapret",
+      "op_type": "mutate",
+      "capability": "zapret",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "OPERATION_CONFLICT",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "zapret.set_strategy",
+      "service": "core",
+      "family": "zapret",
+      "op_type": "mutate",
+      "capability": "zapret",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "OPERATION_CONFLICT",
+        "FEATURE_UNAVAILABLE"
+      ]
+    },
+    {
+      "name": "zapret.sweep",
+      "service": "core",
+      "family": "zapret",
+      "op_type": "long",
+      "capability": "zapret",
+      "channels": [
+        "commands"
+      ],
+      "params": [
+        {
+          "name": "bats",
+          "type": "array",
+          "required": false
+        },
+        {
+          "name": "operation_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "masking": [],
+      "errors": [
+        "BUSY",
+        "OPERATION_CONFLICT",
+        "FEATURE_UNAVAILABLE"
+      ]
+    }
+  ],
+  "catalog_count": 79,
+  "differences": [],
+  "ok": true
+}

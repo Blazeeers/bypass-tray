@@ -1,0 +1,46 @@
+=== dotnet test: scripts\test.ps1 (полный прогон, Release) ===
+=== Тесты BypassTray (Release) ===
+Тестовый запуск для <user home>\BypassTray\tests\Integration\bin\Release\net10.0\Integration.dll (.NETCoreApp,Version=v10.0)
+Тестовый запуск для <user home>\BypassTray\tests\Contract\bin\Release\net10.0\Contract.dll (.NETCoreApp,Version=v10.0)
+Тестовый запуск для <user home>\BypassTray\tests\Unit\bin\Release\net10.0\Unit.dll (.NETCoreApp,Version=v10.0)
+Общее количество тестовых файлов (1), соответствующих указанному шаблону.
+Общее количество тестовых файлов (1), соответствующих указанному шаблону.
+Общее количество тестовых файлов (1), соответствующих указанному шаблону.
+
+Пройден!   : не пройдено     0, пройдено     2, пропущено     0, всего     2, длительность 25 ms. - Contract.dll (net10.0)
+
+Пройден!   : не пройдено     0, пройдено    10, пропущено     0, всего    10, длительность 771 ms. - Integration.dll (net10.0)
+
+Пройден!   : не пройдено     0, пройдено   361, пропущено     0, всего   361, длительность 5 s. - Unit.dll (net10.0)
+Тесты прошли.
+
+=== tools\run-tests.ps1 (сборка + тесты + проверка отчёта-примера) ===
+  Определение проектов для восстановления...
+  Все проекты обновлены для восстановления.
+  Diagnostics -> <user home>\BypassTray\src\Diagnostics\bin\Release\net10.0\Diagnostics.dll
+  Ipc -> <user home>\BypassTray\src\Ipc\bin\Release\net10.0\Ipc.dll
+  Probe -> <user home>\BypassTray\tools\probe\bin\Release\net10.0\bypass-probe.dll
+  Application -> <user home>\BypassTray\src\Application\bin\Release\net10.0\Application.dll
+  Unit -> <user home>\BypassTray\tests\Unit\bin\Release\net10.0\Unit.dll
+  Contract -> <user home>\BypassTray\tests\Contract\bin\Release\net10.0\Contract.dll
+  Integration -> <user home>\BypassTray\tests\Integration\bin\Release\net10.0\Integration.dll
+  App -> <user home>\BypassTray\src\App\bin\Release\net10.0-windows\BypassTray.dll
+
+Сборка успешно завершена.
+    Предупреждений: 0
+    Ошибок: 0
+
+Прошло времени 00:00:01.28
+Тестовый запуск для <user home>\BypassTray\tests\Integration\bin\Release\net10.0\Integration.dll (.NETCoreApp,Version=v10.0)
+Тестовый запуск для <user home>\BypassTray\tests\Contract\bin\Release\net10.0\Contract.dll (.NETCoreApp,Version=v10.0)
+Тестовый запуск для <user home>\BypassTray\tests\Unit\bin\Release\net10.0\Unit.dll (.NETCoreApp,Version=v10.0)
+Общее количество тестовых файлов (1), соответствующих указанному шаблону.
+Общее количество тестовых файлов (1), соответствующих указанному шаблону.
+Общее количество тестовых файлов (1), соответствующих указанному шаблону.
+
+Пройден!   : не пройдено     0, пройдено     2, пропущено     0, всего     2, длительность 20 ms. - Contract.dll (net10.0)
+
+Пройден!   : не пройдено     0, пройдено    10, пропущено     0, всего    10, длительность 639 ms. - Integration.dll (net10.0)
+
+Пройден!   : не пройдено     0, пройдено   361, пропущено     0, всего   361, длительность 5 s. - Unit.dll (net10.0)
+Отчёт-пример: docs\report-sample\report.md, docs\report-sample\report.json — OK

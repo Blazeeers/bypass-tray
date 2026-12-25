@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>BypassTray</AssemblyName>
+    <RootNamespace>BypassTray.App</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Application\Application.csproj" />
+    <ProjectReference Include="..\Ipc\Ipc.csproj" />
+    <ProjectReference Include="..\Diagnostics\Diagnostics.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- internal-хуки анимаций GraphCanvas для Unit-тестов -->
+    <InternalsVisibleTo Include="Unit" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,133 @@
+{
+  "health": {
+    "api_version": 1,
+    "config_missing": [
+      "mode",
+      "active_profile",
+      "catalog"
+    ],
+    "executor": {
+      "generation": 0,
+      "path": "unknown",
+      "path_measured_at": "",
+      "path_stale": true,
+      "probe_cycles": 0,
+      "ready": false
+    },
+    "failover": {
+      "action": "",
+      "budget": {
+        "alternatives": 0,
+        "current": 0,
+        "exhausted": false,
+        "failures": 0
+      },
+      "executor": "off",
+      "last_action_ms": 0,
+      "mode": "passive",
+      "next_allowed_ms": 0,
+      "node": "",
+      "reason": "not_observed",
+      "state": 0
+    },
+    "graph": {
+      "edges": [
+        {
+          "from": "session",
+          "to": "executor"
+        },
+        {
+          "from": "executor",
+          "to": "http_path"
+        }
+      ],
+      "generation": 0,
+      "nodes": [
+        {
+          "id": "session",
+          "state": "stopped"
+        },
+        {
+          "id": "executor",
+          "state": "inactive"
+        },
+        {
+          "id": "http_path",
+          "state": "unknown"
+        }
+      ]
+    },
+    "instance_id": "10fe589a0bab5c47",
+    "platform": {
+      "available": true,
+      "resources": [
+        {
+          "enabled": true,
+          "owner": "foreign",
+          "resource": "system_proxy"
+        },
+        {
+          "enabled": false,
+          "resource": "autostart"
+        },
+        {
+          "enabled": false,
+          "error": "operation not permitted",
+          "resource": "tun"
+        }
+      ]
+    },
+    "profile_id": "default",
+    "readiness": {
+      "api": true,
+      "config": false,
+      "diagnostics_worker": true,
+      "executor": false,
+      "http_path": false,
+      "session": false,
+      "storage": true,
+      "worker": true
+    },
+    "session": {
+      "generation": 0,
+      "observation": "state",
+      "state": "stopped"
+    },
+    "status": "ok",
+    "version": "dev"
+  },
+  "hello": {
+    "api_version": 1,
+    "capabilities": [
+      "catalog",
+      "checks",
+      "connection.control",
+      "connection.read",
+      "connection.select",
+      "droute",
+      "events",
+      "health",
+      "jobs",
+      "migration",
+      "modules",
+      "networks",
+      "panic",
+      "profiles",
+      "routes",
+      "routing",
+      "settings",
+      "state.read",
+      "tgws",
+      "transfer",
+      "update",
+      "zapret"
+    ],
+    "core_version": "dev",
+    "data_schema": 2,
+    "instance_id": "10fe589a0bab5c47",
+    "mode": "ready",
+    "profile_id": "default",
+    "snapshot_schema": 1
+  }
+}
+

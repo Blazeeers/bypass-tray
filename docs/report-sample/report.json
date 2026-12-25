@@ -1,0 +1,365 @@
+{
+  "generated_at": "2026-12-24T07:50:03.8174762\u002B00:00",
+  "versions": {
+    "client": "BypassTray 1.0.0",
+    "core": "dev",
+    "os": "Microsoft Windows NT 10.0.26300.0"
+  },
+  "scenarios": [
+    {
+      "id": "T01",
+      "title": "Запуск без компонентов",
+      "mode": "интеграционный с демоном",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:50:03.5039228\u002B00:00",
+      "duration_ms": 1,
+      "expected": "Доступна диагностика; виден список отсутствующих компонентов (config_missing, модули не установлены).",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "diagnostics": "доступна",
+        "config_missing": "3",
+        "modules": "0"
+      },
+      "markers_after": {
+        "diagnostics": "доступна",
+        "config_missing": "3",
+        "modules": "0"
+      },
+      "evidence": "integration-тест (реальный демон)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T02",
+      "title": "Дроблёные кадры, неверный токен, несовместимая версия",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:49:58.0762421\u002B00:00",
+      "duration_ms": 154,
+      "expected": "Без зависания; понятный отказ (PERMISSION_DENIED / API_INCOMPATIBLE с supported_versions); секретов в журнале нет.",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "refusals": "0"
+      },
+      "markers_after": {
+        "refusals": "3"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T03",
+      "title": "Пропуск событий и перезапуск",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:49:58.2321416\u002B00:00",
+      "duration_ms": 138,
+      "expected": "Снимок согласован (resync: переснимок \u002B переподписка); старые потоки/события прежнего instance не смешиваются.",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {},
+      "markers_after": {
+        "event_seq": "5",
+        "instance_id": "inst-1"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T04",
+      "title": "Двойной start и потеря ответа",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:49:58.3708269\u002B00:00",
+      "duration_ms": 217,
+      "expected": "Одна операция (один operation_id, один [домен-1]); результат восстановлен сверкой [домен-2] \u002B [домен-3].",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "start_calls": "0"
+      },
+      "markers_after": {
+        "start_calls": "1"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T05",
+      "title": "Создать A и B, изменить A, перезапустить",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:49:58.5885285\u002B00:00",
+      "duration_ms": 2,
+      "expected": "Профиль B и неизвестные поля (чужие ключи settings) сохранены.",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "profiles": "0"
+      },
+      "markers_after": {
+        "profiles": "2"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T06",
+      "title": "Конкурентная правка",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:49:58.5911308\u002B00:00",
+      "duration_ms": 1,
+      "expected": "Конфликт показан до перезаписи: черновик сохранён, чужие изменения не перетёрты.",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "draft": "нет"
+      },
+      "markers_after": {
+        "draft": "нет"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T07",
+      "title": "Manual → Profile → Automatic",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:49:58.5925435\u002B00:00",
+      "duration_ms": 1,
+      "expected": "Запрошенное и применённое состояния проверены: патчи ушли, [домен-4] отражает пресет.",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "preset": "automatic"
+      },
+      "markers_after": {
+        "preset": "automatic"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T08",
+      "title": "Остановка основного пути",
+      "mode": "контролируемый стенд",
+      "status": "Не проверено",
+      "started_at": null,
+      "duration_ms": null,
+      "expected": "На новом потоке виден резерв либо обоснованный отказ.",
+      "actual": "—",
+      "failure_stage": null,
+      "markers_before": {},
+      "markers_after": {},
+      "evidence": "ручной шаг / стенд (не выполнялся)",
+      "cleanup_result": "не применялось (сценарий не выполнялся)",
+      "not_verified_reason": "Требуется контролируемый сетевой стенд (основной путь \u002B резерв): на машине разработчика недоступен."
+    },
+    {
+      "id": "T09",
+      "title": "Строгий VPN и недоступный узел",
+      "mode": "контролируемый стенд",
+      "status": "Не проверено",
+      "started_at": null,
+      "duration_ms": null,
+      "expected": "Контрольный сервер не получает прямой запрос.",
+      "actual": "—",
+      "failure_stage": null,
+      "markers_before": {},
+      "markers_after": {},
+      "evidence": "ручной шаг / стенд (не выполнялся)",
+      "cleanup_result": "не применялось (сценарий не выполнялся)",
+      "not_verified_reason": "Требуется контролируемый стенд и выключенный узел: на машине разработчика недоступен."
+    },
+    {
+      "id": "T10",
+      "title": "TGWS: отключение и восстановление",
+      "mode": "контролируемый стенд",
+      "status": "Не проверено",
+      "started_at": null,
+      "duration_ms": null,
+      "expected": "Разделены слушатель, адаптер и проверка Telegram.",
+      "actual": "—",
+      "failure_stage": null,
+      "markers_before": {},
+      "markers_after": {},
+      "evidence": "ручной шаг / стенд (не выполнялся)",
+      "cleanup_result": "не применялось (сценарий не выполнялся)",
+      "not_verified_reason": "Требуется установленный модуль tg-ws-proxy и Telegram-клиент: на машине разработчика модуль не установлен."
+    },
+    {
+      "id": "T11",
+      "title": "Сравнение zapret2",
+      "mode": "контролируемый стенд",
+      "status": "Не проверено",
+      "started_at": null,
+      "duration_ms": null,
+      "expected": "Исходная стратегия восстановлена; вывод соответствует наблюдениям.",
+      "actual": "—",
+      "failure_stage": null,
+      "markers_before": {},
+      "markers_after": {},
+      "evidence": "ручной шаг / стенд (не выполнялся)",
+      "cleanup_result": "не применялось (сценарий не выполнялся)",
+      "not_verified_reason": "Требуется установленный модуль zapret2 и цели quality_test_targets: на машине разработчика недоступны."
+    },
+    {
+      "id": "T12",
+      "title": "Разные процессы и игровые порты",
+      "mode": "контролируемый стенд",
+      "status": "Не проверено",
+      "started_at": null,
+      "duration_ms": null,
+      "expected": "У каждого потока видны свои доказательства.",
+      "actual": "—",
+      "failure_stage": null,
+      "markers_before": {},
+      "markers_after": {},
+      "evidence": "ручной шаг / стенд (не выполнялся)",
+      "cleanup_result": "не применялось (сценарий не выполнялся)",
+      "not_verified_reason": "Требуется контролируемый стенд с двумя процессами и игровым портом: на машине разработчика недоступен."
+    },
+    {
+      "id": "T13",
+      "title": "TUN, отказ UAC и штатная остановка",
+      "mode": "ручной",
+      "status": "Не проверено",
+      "started_at": null,
+      "duration_ms": null,
+      "expected": "Сеть возвращена в исходное состояние.",
+      "actual": "—",
+      "failure_stage": null,
+      "markers_before": {},
+      "markers_after": {},
+      "evidence": "ручной шаг / стенд (не выполнялся)",
+      "cleanup_result": "не применялось (сценарий не выполнялся)",
+      "not_verified_reason": "TUN без прав администратора на этой машине недоступен («operation not permitted» — docs/[домен-5]); UAC не запрашивался."
+    },
+    {
+      "id": "T14",
+      "title": "Panic и resume",
+      "mode": "интеграционный с демоном",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:50:03.7670986\u002B00:00",
+      "duration_ms": 44,
+      "expected": "Состояние подтверждено (panic_disabled=true → false, сеанс stopped); скрытого переподключения клиента нет.",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "panic_disabled": "нет данных"
+      },
+      "markers_after": {
+        "panic_disabled": "False"
+      },
+      "evidence": "integration-тест (реальный демон)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T15",
+      "title": "Перенос, неправильная подпись и откат",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:49:58.5938239\u002B00:00",
+      "duration_ms": 4,
+      "expected": "Ошибочный пакет не меняет рабочие данные: VERIFY_FAILED с reason_code, понятный текст.",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "settings": "не изменены"
+      },
+      "markers_after": {
+        "settings": "не изменены"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T16",
+      "title": "Отмена задания и выход в трей",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:49:58.5980684\u002B00:00",
+      "duration_ms": 4605,
+      "expected": "Отмена подтверждена; фоновый опрос графа остановлен (нет новых вызовов при скрытом окне).",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "polls": "-1"
+      },
+      "markers_after": {
+        "polls": "1"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T17",
+      "title": "Экспорт с контрольными секретами",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:50:03.8170439\u002B00:00",
+      "duration_ms": 1,
+      "expected": "Маркеры сохранены; контрольные секреты отсутствуют",
+      "actual": "Фактическое: утечек нет; псевдонимы согласованы",
+      "failure_stage": null,
+      "markers_before": {
+        "leaks": "0"
+      },
+      "markers_after": {
+        "leaks": "0"
+      },
+      "evidence": "unit-тест RunReportTests \u002B ScenarioReportTests",
+      "cleanup_result": "отчёт-пример записан без секретов",
+      "not_verified_reason": null
+    },
+    {
+      "id": "T18",
+      "title": "Потеря сети, сон и пробуждение",
+      "mode": "ручной",
+      "status": "Не проверено",
+      "started_at": null,
+      "duration_ms": null,
+      "expected": "Сеанс и граф сверены повторно; старое состояние помечено (IsStale).",
+      "actual": "—",
+      "failure_stage": null,
+      "markers_before": {},
+      "markers_after": {},
+      "evidence": "ручной шаг / стенд (не выполнялся)",
+      "cleanup_result": "не применялось (сценарий не выполнялся)",
+      "not_verified_reason": "Сон/пробуждение и реальная потеря сети — ручной шаг на реальном ПК; часть «обрыв связи → IsStale → переподключение» покрыта авто-тестами фейкового сервера."
+    },
+    {
+      "id": "T19",
+      "title": "Длительная работа и нагрузка",
+      "mode": "авто без сети",
+      "status": "пройден",
+      "started_at": "2026-12-24T07:50:03.2036641\u002B00:00",
+      "duration_ms": 25,
+      "expected": "Нет накопления: лимит ожидания (16) не превышен, число вызовов серверу совпадает, исключений нет.",
+      "actual": "факт: шаги пройдены",
+      "failure_stage": null,
+      "markers_before": {
+        "calls": "0"
+      },
+      "markers_after": {
+        "calls": "200"
+      },
+      "evidence": "unit-тест (фейковый сервер/шлюз)",
+      "cleanup_result": "очистка подтверждена",
+      "not_verified_reason": null
+    }
+  ]
+}

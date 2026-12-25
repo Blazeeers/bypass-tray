@@ -1,0 +1,10 @@
+<Solution>
+  <Project Path="src/App/App.csproj" />
+  <Project Path="src/Ipc/Ipc.csproj" />
+  <Project Path="src/Application/Application.csproj" />
+  <Project Path="src/Diagnostics/Diagnostics.csproj" />
+  <Project Path="tests/Unit/Unit.csproj" />
+  <Project Path="tests/Contract/Contract.csproj" />
+  <Project Path="tests/Integration/Integration.csproj" />
+  <Project Path="tools/probe/Probe.csproj" />
+</Solution>

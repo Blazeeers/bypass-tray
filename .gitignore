@@ -1,0 +1,13 @@
+# Build output
+bin/
+obj/
+artifacts/
+
+# Local run logs and lab data
+logs/
+*.log
+
+# IDE / user files
+.vs/
+.idea/
+*.user

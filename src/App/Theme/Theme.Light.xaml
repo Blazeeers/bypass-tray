@@ -1,0 +1,78 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <!-- Светлая тема. Те же ключи палитры, что и в Theme.Dark.xaml. -->
+
+    <!-- Поверхности -->
+    <SolidColorBrush x:Key="Window.Background" Color="#F2F4F8"/>
+    <SolidColorBrush x:Key="Surface.1" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Surface.2" Color="#F6F8FB"/>
+    <SolidColorBrush x:Key="Surface.3" Color="#EDF0F5"/>
+
+    <!-- Обводки и разделители -->
+    <SolidColorBrush x:Key="Border" Color="#D8DEE9"/>
+    <SolidColorBrush x:Key="Border.Subtle" Color="#E6EAF1"/>
+
+    <!-- Текст -->
+    <SolidColorBrush x:Key="Text.Primary" Color="#1B1F27"/>
+    <SolidColorBrush x:Key="Text.Secondary" Color="#49515F"/>
+    <SolidColorBrush x:Key="Text.Tertiary" Color="#79818F"/>
+
+    <!-- Акцент -->
+    <SolidColorBrush x:Key="Accent" Color="#3B76E8"/>
+    <SolidColorBrush x:Key="Accent.Hover" Color="#4F8CFF"/>
+    <SolidColorBrush x:Key="Accent.Pressed" Color="#2F62C9"/>
+    <SolidColorBrush x:Key="Accent.Subtle" Color="#E5EDFF"/>
+    <SolidColorBrush x:Key="Accent.Text" Color="#FFFFFF"/>
+
+    <!-- Семантические цвета -->
+    <SolidColorBrush x:Key="Success" Color="#1F8A3B"/>
+    <SolidColorBrush x:Key="Warning" Color="#B26A00"/>
+    <SolidColorBrush x:Key="Error" Color="#C62828"/>
+    <SolidColorBrush x:Key="Error.Subtle" Color="#FBE9E9"/>
+    <SolidColorBrush x:Key="Unknown" Color="#616161"/>
+
+    <!-- Статусы (символ дублирует цвет): ✓ / ! / ✕ / ? / — -->
+    <SolidColorBrush x:Key="Status.Ok" Color="#1F8A3B"/>
+    <SolidColorBrush x:Key="Status.Warn" Color="#B26A00"/>
+    <SolidColorBrush x:Key="Status.Error" Color="#C62828"/>
+    <SolidColorBrush x:Key="Status.Unknown" Color="#616161"/>
+    <SolidColorBrush x:Key="Status.Off" Color="#9AA1AC"/>
+    <!-- Полупрозрачные обводки пилюль (20% цвета статуса) -->
+    <SolidColorBrush x:Key="Status.Ok.Border" Color="#331F8A3B"/>
+    <SolidColorBrush x:Key="Status.Warn.Border" Color="#33B26A00"/>
+    <SolidColorBrush x:Key="Status.Error.Border" Color="#33C62828"/>
+    <SolidColorBrush x:Key="Status.Unknown.Border" Color="#33616161"/>
+    <SolidColorBrush x:Key="Status.Off.Border" Color="#339AA1AC"/>
+
+    <!-- Навигация -->
+    <SolidColorBrush x:Key="Nav.Hover" Color="#EDF0F5"/>
+    <SolidColorBrush x:Key="Nav.Selected" Color="#E5EDFF"/>
+    <SolidColorBrush x:Key="Nav.Selected.Bar" Color="#3B76E8"/>
+
+    <!-- Прокрутка -->
+    <SolidColorBrush x:Key="Scroll.Thumb" Color="#C4CBD6"/>
+    <SolidColorBrush x:Key="Scroll.Thumb.Hover" Color="#AEB6C2"/>
+
+    <!-- Граф (DrawingVisual читает через GraphTheme) -->
+    <SolidColorBrush x:Key="Graph.Text.Primary" Color="#1B1F27"/>
+    <SolidColorBrush x:Key="Graph.Text.Secondary" Color="#49515F"/>
+    <SolidColorBrush x:Key="Graph.Border" Color="#D8DEE9"/>
+    <SolidColorBrush x:Key="Graph.Border.Strong" Color="#1B1F27"/>
+    <SolidColorBrush x:Key="Graph.Edge" Color="#9AA1AC"/>
+    <SolidColorBrush x:Key="Graph.Edge.Thin" Color="#B6BDC9"/>
+    <SolidColorBrush x:Key="Graph.Edge.Observed" Color="#3B76E8"/>
+
+    <!-- Тень карточек -->
+    <DropShadowEffect x:Key="CardShadow" Color="#1B1F27" Opacity="0.12" BlurRadius="10" ShadowDepth="2" Direction="270"/>
+
+    <!-- Типографика: Segoe UI Variable / Segoe UI; шкала 22/16/13/12 -->
+    <FontFamily x:Key="Font.Primary">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <FontFamily x:Key="Font.Display">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <FontFamily x:Key="Font.Icon">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    <FontFamily x:Key="Font.Mono">Cascadia Mono, Consolas</FontFamily>
+    <sys:Double x:Key="Size.Hero">22</sys:Double>
+    <sys:Double x:Key="Size.Title">16</sys:Double>
+    <sys:Double x:Key="Size.Body">13</sys:Double>
+    <sys:Double x:Key="Size.Small">12</sys:Double>
+</ResourceDictionary>

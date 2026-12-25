@@ -1,0 +1,124 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Data;
+using BypassTray.Application.Navigation;
+using Screen = BypassTray.Application.Navigation.Screen;
+
+namespace BypassTray.App;
+
+/// <summary>Подложка выбранного пункта рейла: акцентная подложка темы либо прозрачная.</summary>
+public sealed class SelectedToBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is not true)
+            return System.Windows.Media.Brushes.Transparent;
+        var resources = System.Windows.Application.Current?.Resources;
+        return resources is not null && resources.Contains("Nav.Selected") && resources["Nav.Selected"] is System.Windows.Media.Brush brush
+            ? brush
+            : System.Windows.Media.Brushes.Transparent;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>bool → Visibility (для акцентной полосы выбранного пункта рейла).</summary>
+public sealed class BoolToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is true ? Visibility.Visible : Visibility.Hidden;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>Колонки виджетов главной: на окне от ~950 px — 2, иначе 1.</summary>
+public sealed class DashboardColumnsConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is double width && width >= 950 ? 2 : 1;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>
+/// Прокрутка графа: пока вершин нет — Disabled (холст равен.viewport, пустое состояние
+/// центрируется по видимой области); с вершинами — Auto (при нехватке ширины прокрутка
+/// вместо микро-масштаба).
+/// </summary>
+public sealed class GraphScrollConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is BypassTray.Application.Graph.GraphModel { Vertices.Count: > 0 }
+            ? System.Windows.Controls.ScrollBarVisibility.Auto
+            : System.Windows.Controls.ScrollBarVisibility.Disabled;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>Ширина правой карточки: развёрнута — 264 px, свёрнута — узкая полоса 40 px.</summary>
+public sealed class BoolToCardWidthConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is true ? 264.0 : 40.0;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>Кисть индикатора шагов мастера: активный шаг — акцент, остальное — приглушённый текст.</summary>
+public sealed class StepActiveBrushConverter : System.Windows.Data.IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, System.Globalization.CultureInfo culture)
+    {
+        var active = values.Length == 2 && Equals(values[0], values[1]);
+        var resources = System.Windows.Application.Current?.Resources;
+        var key = active ? "Accent" : "Text.Tertiary";
+        return resources is not null && resources.Contains(key) && resources[key] is System.Windows.Media.Brush brush
+            ? brush
+            : System.Windows.Media.Brushes.Gray;
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, System.Globalization.CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>Глиф Segoe Fluent Icons для экрана рейла (иконка по Id).</summary>
+public sealed class ScreenIconConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is Screen screen ? Icons.For(screen.Id) : string.Empty;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>Глифы экранов (Segoe Fluent Icons); покрытие проверено logs\glyph-sheet.png.</summary>
+internal static class Icons
+{
+    public static string For(ScreenId id) => id switch
+    {
+        ScreenId.Dashboard => "\uE80F",  // дом
+        ScreenId.Session => "\uE703",    // связь (подключение)
+        ScreenId.VpnNodes => "\uE704",   // вещание/узлы
+        ScreenId.Profiles => "\uE8FD",   // список правил
+        ScreenId.Automation => "\uE9D5", // автоматика (шестерёнка со стрелкой)
+        ScreenId.Catalog => "\uE8F1",    // каталог (список сервисов)
+        ScreenId.Modules => "\uE8F5",    // короб с шестерёнкой
+        ScreenId.Checks => "\uE930",     // круг с галочкой
+        ScreenId.Tests => "\uE9D2",      // испытания (щит с галочкой)
+        ScreenId.Events => "\uEC92",     // история (часы со стрелкой)
+        ScreenId.Markers => "\uE7B6",    // маркеры (булавка)
+        ScreenId.Contract => "\uE8A5",   // документ
+        ScreenId.Network => "\uE701",    // wifi
+        ScreenId.Transfer => "\uE8A0",   // перенос (стрелки)
+        ScreenId.Updates => "\uE895",    // синхронизация
+        ScreenId.Components => "\uEC7A", // инструменты (компоненты)
+        ScreenId.Settings => "\uE713",   // шестерёнка
+        ScreenId.About => "\uE946",      // о программе (информация)
+        _ => "\uE700",
+    };
+}

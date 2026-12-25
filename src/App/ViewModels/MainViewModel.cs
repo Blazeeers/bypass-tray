@@ -1,0 +1,5017 @@
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
+using System.Windows.Input;
+using System.Windows.Threading;
+using BypassTray.Application.Abstractions;
+using BypassTray.Application.Components;
+using BypassTray.Application.Core;
+using BypassTray.Application.Navigation;
+using BypassTray.Application.Onboarding;
+using BypassTray.Application.Scenarios;
+using BypassTray.Application.Settings;
+using BypassTray.Application.State;
+using BypassTray.Application.Testing;
+using BypassTray.Diagnostics.Masking;
+using BypassTray.Ipc.Transport;
+using Screen = BypassTray.Application.Navigation.Screen;
+using MessageBox = System.Windows.MessageBox;
+using MessageBoxButton = System.Windows.MessageBoxButton;
+using MessageBoxImage = System.Windows.MessageBoxImage;
+using MessageBoxResult = System.Windows.MessageBoxResult;
+
+namespace BypassTray.App.ViewModels;
+
+public sealed class MainViewModel : INotifyPropertyChanged
+{
+    private const string BypassCtlPath = @"C:\Users\Egor Egorov\bypass-manager-deepseek\bin\bypass-ctl.exe";
+
+    private readonly ICoreGateway _gateway;
+    private readonly IComponentLocator _locator;
+    private readonly ComponentInstaller _installer;
+    private readonly SessionController _session;
+    private readonly CoreMonitor _monitor;
+    private readonly QualityTestController _quality;
+    private readonly RoutingProfilesEditor _profiles;
+    private readonly RoutingAutomationEditor _automation;
+    private readonly RoutingActionRequiredController _actionRequired;
+    private readonly ServiceCatalogImporter _catalog;
+    private readonly DispatcherTimer _pollTimer;
+
+    // --- состояние экрана «Профили» (этап 4) ---
+    private RoutingProfilesData _profilesData = RoutingProfilesData.Empty;
+    private IReadOnlyList<JsonObject> _coreNodes = [];
+    private bool _reachabilityActive;
+    private string _profilesSignature = string.Empty;
+    private List<RoutingRule> _ruleDraft = [];
+    private int _selectedRuleIndex = -1;
+    private string _pendingRestartText = string.Empty;
+    private IReadOnlyList<RoutingProfileView> _profilesList = [];
+    private IReadOnlyList<string> _serviceOptions = [];
+    private IReadOnlyList<string> _serviceOptionsForCombo = ["(нет)"];
+    private RoutingProfileView? _selectedProfile;
+    private IReadOnlyList<string> _ruleTexts = [];
+    private string _ruleIssuesText = string.Empty;
+    private string _previewText = "Изменений нет: предпросмотр появится после правки.";
+    private string _profilesStatusText = "Нет данных.";
+    private string _catalogText = "Нет данных.";
+    private string _catalogMetaText = "Нет данных.";
+    private string _automationText = "Нет данных.";
+    private ActionRequiredCard? _actionCard;
+    private string _explainText = "Нет данных.";
+    private bool _hasPendingRestart;
+    private Screen _currentScreen = ScreenCatalog.ById(ScreenId.Dashboard);
+    private Screen? _selectedScreen;
+    private IReadOnlyList<StatusView> _badges =
+    [
+        new StatusView("Ядро", "—", StatusKind.Unknown),
+        new StatusView("Сеанс", "—", StatusKind.Unknown),
+        new StatusView("Захват", "—", StatusKind.Unknown),
+        new StatusView("Профиль", "—", StatusKind.Unknown),
+        new StatusView("Режим", "—", StatusKind.Unknown),
+    ];
+    private IReadOnlyList<StatusView> _readinessItems = [];
+    private string _captureText = "нет данных";
+    private string? _captureWarning;
+    private string? _proxyNote;
+    private string _executorDetail = "нет данных";
+    private string _sessionDetail = "нет данных";
+    private string _sessionStatusText = "нет данных";
+    private string _panicStatusText = "нет данных";
+    private IReadOnlyList<VpnNodeView> _nodes = [];
+    private VpnNodeView? _selectedNode;
+    private string _qualitySummaryText = "нет данных";
+    private string _qualityTargetsText = "нет данных";
+    private string _qualityMode = "small";
+    private string _qualityHistoryText = "нет данных";
+    private string? _statusMessage;
+    private ScreenId? _statusMessageScreen;
+    private bool _hasStaleDraft;
+    private string _diagnosticsHint = string.Empty;
+    private string? _lastError;
+    private ScreenId? _lastErrorScreen;
+    private string _lastUpdatedText = "нет данных";
+    private string _connectButtonText = "Подключить";
+    private bool _isBusy;
+    private bool _isCardExpanded = false; // «Главная» по умолчанию: карточка свёрнута (узкая полоса)
+    private bool _isWindowVisible;
+    private bool _isGraphVisible;
+    private string _systemInfoText = "нет данных";
+    private AppSnapshot? _lastSnapshot;
+    private string? _lastMonitorError;
+
+    // Последнее наблюдаемое состояние подключения: по смене дёргаем полный репейзер CanExecute
+    // (этап 16 — иначе команды с гейтом IsConnected «замерзают» в состоянии загрузки).
+    private bool _lastObservedConnected;
+
+    // --- этап 12: модульная главная, экран «Настройки», видимость разделов ---
+    private readonly ClientSettings _clientSettings;
+    private string _coreDirText = string.Empty;
+    private string _testDirText = string.Empty;
+    private string _coreExePathText = string.Empty;
+    private string _updaterExePathText = string.Empty;
+    private string _themeChoiceText = "Тёмная";
+    private bool _minimizeToTrayOnClose = true;
+    private bool _startMinimizedToTray;
+    private string _settingsErrorText = string.Empty;
+    private IReadOnlyList<DashboardWidget> _dashboardWidgets = [];
+    private IReadOnlyList<WidgetOption> _widgetOptions = [];
+    private IReadOnlyList<SectionOption> _sectionOptions = [];
+    private string _nextActionText = "нет данных";
+    private string _nodesSummaryText = "Нет данных.";
+    private string _recentEventsText = "Нет данных.";
+    private IReadOnlyList<TestScenarioRow> _testScenarioRows = [];
+    private string _aboutText = string.Empty;
+
+    // --- этап 13: компоненты, живой граф главной, мастер первого запуска ---
+    private IReadOnlyList<ComponentCardView> _componentCards = [];
+    private string _componentsSummaryText = "Поиск не выполнялся.";
+    private string _componentsStatusText = string.Empty;
+    private bool _isComponentsSearching;
+    private bool _isComponentsBusy;
+    private CancellationTokenSource? _componentsSearchCts;
+    private CancellationTokenSource? _componentsDownloadCts;
+    private IReadOnlyList<ComponentHit> _componentHits = [];
+    private IReadOnlyList<DashboardFlowRow> _dashboardFlows = [];
+    private string _dashboardGraphUpdatedText = string.Empty;
+    private string _dashboardGraphEmptyText = string.Empty;
+    private string _dashboardProfileText = "нет данных";
+    private string _dashboardModeText = "нет данных";
+    private string _dashboardNodeText = "нет данных";
+
+    // --- этап 5: граф и инспектор маркеров ---
+    private readonly BypassTray.Application.Graph.GraphProvider _graph;
+    private readonly MarkerInspector _markers = new();
+    private readonly List<CoreEvent> _eventJournal = [];
+    private BypassTray.Application.Graph.GraphModel? _graphModel;
+    private IReadOnlyList<BypassTray.Application.Graph.TrafficPoint> _trafficPoints = [];
+    private GraphViewMode _graphViewMode = GraphViewMode.Paths;
+    private string? _selectedGraphVertexId;
+    private string _graphDetailText = "Выберите вершину или связь на схеме — карточка покажет правило, причину, резерв, давность и источник.";
+    private string _graphDiffText = string.Empty;
+    private bool _isViewPaused;
+    private BypassTray.Application.Graph.GraphModel? _compareBefore;
+    private string? _filterProtocol;
+    private string? _filterPath;
+    private string _filterTimeMinutesText = string.Empty;
+    private bool _filterErrorsOnly;
+    private IReadOnlyList<MarkerRow> _markerRows = [];
+    private string _markersSearchText = string.Empty;
+    private bool _markersChangedSinceAction;
+    private string _markersStatusText = "нет данных";
+    private bool _markersTabActive;
+    private string _pinnedMarkerText = string.Empty;
+
+    // --- этап 6: экран «Модули», tg-ws-proxy, zapret2, матрица ---
+    private readonly ModuleCheckRunner _moduleCheck;
+    private readonly ZapretCompareController _zapretCompare;
+    private CancellationTokenSource? _moduleCheckCts;
+    private IReadOnlyList<ModuleCard> _moduleCards = [];
+    private ModuleCard? _selectedModule;
+    private IReadOnlyList<ModuleCheckStep> _moduleCheckSteps = [];
+    private bool _moduleCheckRunning;
+    private string _moduleStatusText = "Нет данных.";
+    private string _moduleCheckSummary = string.Empty;
+    private bool _modulesEmpty;
+    private IReadOnlyList<string> _tgwsCandidates = [];
+    private TgwsCard? _tgws;
+    private readonly TgwsLinkGuard _tgwsLink = new();
+    private TgwsVerification _tgwsVerification = TgwsVerification.NotChecked;
+    private string _tgwsLinkText = string.Empty;
+    private string _tgwsStatusText = string.Empty;
+    private ZapretSectionState? _zapret;
+    private string _zapretText = "Нет данных.";
+    private string _zapretCompareText = string.Empty;
+    private IReadOnlyList<MatrixRow> _matrixRows = [];
+    private MatrixRow? _selectedMatrixRow;
+    private string _matrixText = "Не проверено: пробы не выполнялись.";
+    private string _matrixTargetText = string.Empty;
+    private string _networkDiffText = string.Empty;
+    private NetworkSnapshot? _networkBefore;
+    private string _gameProbeText = "Не проверено: цель игры не задана.";
+
+    public MainViewModel(ICoreGateway gateway, string coreDir, string testDir, string? updaterExePath = null,
+        ClientSettings? clientSettings = null, IComponentLocator? locator = null, ComponentInstaller? installer = null)
+    {
+        _gateway = gateway;
+        _clientSettings = clientSettings ?? new ClientSettings();
+        _locator = locator ?? new ComponentLocator();
+        _installer = installer ?? new ComponentInstaller();
+        _session = new SessionController(gateway, new SystemClock());
+        _monitor = new CoreMonitor(gateway, new SystemClock());
+        _quality = new QualityTestController(gateway, new SystemClock());
+        _profiles = new RoutingProfilesEditor(gateway);
+        _automation = new RoutingAutomationEditor(gateway);
+        _actionRequired = new RoutingActionRequiredController(gateway, new SystemClock());
+        _catalog = new ServiceCatalogImporter(gateway);
+        _moduleCheck = new ModuleCheckRunner(gateway);
+        _zapretCompare = new ZapretCompareController(gateway);
+
+        // --- этап 7: Проверки, Сеть, Перенос, Обновления, Контракт ---
+        _journal = new CallJournal();
+        _checks = new ChecksModel(gateway, _journal);
+        _network = new NetworkModel(gateway, _journal);
+        _migration = new MigrationModel(gateway, _journal);
+        _updater = new UpdaterClient(coreDir, updaterExePath);
+        _updates = new UpdateModel(gateway, _updater, _journal);
+        _contract = new ContractTable(_journal);
+        _zapretCompare.Probe = (url, ct) => new ZapretHttpProbe().MeasureAsync(url, ct);
+        _monitor.Updated += view => System.Windows.Application.Current?.Dispatcher.Invoke(() => ApplyMonitor(view));
+        _actionRequired.CardChanged += card => System.Windows.Application.Current?.Dispatcher.Invoke(() => ApplyActionCard(card));
+        _graph = new BypassTray.Application.Graph.GraphProvider(gateway, new SystemClock());
+        _graph.ModelUpdated += model => System.Windows.Application.Current?.Dispatcher.Invoke(() => ApplyGraphModel(model));
+        gateway.CoreEventReceived += coreEvent =>
+        {
+            _actionRequired.OnCoreEvent(coreEvent);
+            // Журнал событий: связанные события карточки графа и инспектор маркеров.
+            _eventJournal.Add(coreEvent);
+            if (_eventJournal.Count > 50)
+                _eventJournal.RemoveAt(0);
+            UpdateRecentEvents();
+            _markers.OnCoreEvent(coreEvent);
+        };
+        CoreDirText = coreDir;
+        TestDirText = testDir;
+        _coreExePathText = _clientSettings.CoreExePath ?? string.Empty;
+        _updaterExePathText = _clientSettings.UpdaterExePath ?? updaterExePath ?? string.Empty;
+        _themeChoiceText = _clientSettings.Theme == "light" ? "Светлая" : "Тёмная";
+        _minimizeToTrayOnClose = _clientSettings.MinimizeToTrayOnClose;
+        _startMinimizedToTray = _clientSettings.StartMinimizedToTray;
+        _testScenarioRows = [.. ScenarioCatalog.All.Select(s => new TestScenarioRow(
+            s.Id, s.Title,
+            s.Mode switch
+            {
+                TestMode.AutoNoNetwork => "авто (без сети)",
+                TestMode.IntegrationDaemon => "интеграционный (демон)",
+                TestMode.ControlledBench => "контролируемый стенд",
+                TestMode.Manual => "ручной",
+                _ => s.Mode.ToString(),
+            },
+            s.NotVerifiedReason ?? "—"))];
+        _aboutText = $"клиент: Bypass Tray {ClientVersion}\nкаталог ядра: {coreDir}\nтестовый каталог: {testDir}";
+        _gateway.SnapshotChanged += OnSnapshotChanged;
+        _lastObservedConnected = gateway.IsConnected;
+        NavigateCommand = new RelayCommandParam<Screen>(Navigate);
+        ToggleConnectCommand = new RelayCommand(ToggleConnectAsync, () => !IsBusy);
+        StopCommand = new RelayCommand(StopAsync, () => _gateway.IsConnected && !IsBusy);
+        StartSessionCommand = new RelayCommand(RunStartSessionAsync, () => CanRunSession);
+        StopSessionCommand = new RelayCommand(RunStopSessionAsync, () => CanRunSession);
+        RestartSessionCommand = new RelayCommand(RunRestartSessionAsync, () => CanRunSession);
+        PanicDisableCommand = new RelayCommand(RunPanicDisableAsync, () => _gateway.IsConnected && !IsBusy);
+        PanicResumeCommand = new RelayCommand(RunPanicResumeAsync, () => _gateway.IsConnected && !IsBusy);
+        RetryStaleCommand = new RelayCommand(RunRetryStaleAsync, () => HasStaleDraft && !IsBusy);
+        RefreshDataCommand = new RelayCommand(async () => await RefreshDataAsync(), () => !IsBusy);
+        SelectNodeCommand = new RelayCommand(RunSelectNodeAsync, () => SelectedNode is not null && !IsBusy);
+        RunQualityTestCommand = new RelayCommand(RunQualityTestAsync, () => _gateway.IsConnected && !IsBusy);
+        CancelQualityTestCommand = new RelayCommand(RunCancelQualityTestAsync, () => _gateway.IsConnected && !IsBusy);
+        ShowQualityHistoryCommand = new RelayCommand(RunQualityHistoryAsync, () => _gateway.IsConnected && !IsBusy);
+        CopyErrorCommand = new RelayCommand(CopyError, () => LastError is not null);
+        OpenErrorObjectCommand = new RelayCommand(OpenErrorObject, () => LastErrorScreen is not null);
+        ToggleCardCommand = new RelayCommand(() => IsCardExpanded = !IsCardExpanded);
+        DeselectCommand = new RelayCommand(Deselect);
+
+        // --- этап 11: тема и тосты ---
+        NavGroups = BuildNavGroups();
+        ToggleThemeCommand = new RelayCommand(() => SetTheme(Theme == "light" ? "dark" : "light"));
+        DismissToastCommand = new RelayCommandParam<int>(DismissToast);
+
+        // --- этап 12: главная (виджеты), «Настройки», видимость разделов ---
+        RebuildDashboard();
+        SaveSettingsCommand = new RelayCommand(SaveSettings);
+        ResetSettingsCommand = new RelayCommand(ResetSettings);
+        MoveWidgetUpCommand = new RelayCommandParam<string>(id => MoveWidget(id, -1), _ => true);
+        MoveWidgetDownCommand = new RelayCommandParam<string>(id => MoveWidget(id, +1), _ => true);
+
+        // --- этап 13: компоненты, мастер первого запуска ---
+        ComponentsSearchCommand = new RelayCommand(async () => await RunComponentsSearchAsync(), () => !IsComponentsSearching && !IsComponentsBusy);
+        ComponentsAdoptCommand = new RelayCommandParam<string>(async id => await RunAdoptComponentAsync(id), _ => !IsComponentsBusy);
+        ComponentsRemoveCommand = new RelayCommandParam<string>(id => RunRemoveComponent(id), _ => !IsComponentsBusy);
+        ComponentsDownloadCommand = new RelayCommandParam<string>(async id => await RunDownloadComponentAsync(id), _ => !IsComponentsBusy);
+        ComponentsCancelDownloadCommand = new RelayCommand(() => _componentsDownloadCts?.Cancel(), () => IsComponentsBusy);
+        ComponentsOpenModulesCommand = new RelayCommand(() => Navigate(ScreenCatalog.ById(ScreenId.Modules)), () => true);
+        ComponentsPickFileCommand = new RelayCommandParam<string>(id => PickComponentFileRequested?.Invoke(id), _ => true);
+        LaunchWizardCommand = new RelayCommand(() => OpenWizardRequested?.Invoke(), () => true);
+
+        // --- команды экрана «Профили» (этап 4) ---
+        RefreshProfilesCommand = new RelayCommand(async () => await RefreshProfilesAsync(), () => _gateway.IsConnected && !IsBusy);
+        CreateProfileCommand = new RelayCommand(RunCreateProfile, () => _gateway.IsConnected && !IsBusy);
+        RenameProfileCommand = new RelayCommand(RunRenameProfile, () => SelectedProfile is not null && !IsBusy);
+        DuplicateProfileCommand = new RelayCommand(RunDuplicateProfile, () => SelectedProfile is not null && !IsBusy);
+        DeleteProfileCommand = new RelayCommand(RunDeleteProfile, () => SelectedProfile is not null && !IsBusy);
+        ActivateProfileCommand = new RelayCommand(RunActivateProfile, () => SelectedProfile is not null && !IsBusy);
+        AddRuleCommand = new RelayCommand(RunAddRule, () => SelectedProfile is not null && !IsBusy);
+        EditRuleAtCommand = new RelayCommandParam<int>(i => LoadRuleEditorFromDraft(i), _ => SelectedProfile is not null);
+        RemoveRuleAtCommand = new RelayCommandParam<int>(RunRemoveRuleAt, _ => SelectedProfile is not null);
+        UpdateRuleCommand = new RelayCommand(RunUpdateRule, () => SelectedProfile is not null && SelectedRuleIndex >= 0 && !IsBusy);
+        RemoveRuleCommand = new RelayCommand(RunRemoveRule, () => SelectedProfile is not null && SelectedRuleIndex >= 0 && !IsBusy);
+        WriteProfilesCommand = new RelayCommand(async () => await RunWriteProfilesAsync(), () => _gateway.IsConnected && !IsBusy);
+        ReapplyProfilesCommand = new RelayCommand(async () => await RunReapplyProfilesAsync(), () => _profiles.HasDraft && !IsBusy);
+        SaveAutomationCommand = new RelayCommand(async () => await RunSaveAutomationAsync(), () => _gateway.IsConnected && !IsBusy);
+        RespondAllowOnceCommand = new RelayCommand(async () => await RunRespondAsync("allow_once"), () => ActionCard is { } && !IsBusy);
+        RespondChangeProfileCommand = new RelayCommand(async () => await RunRespondChangeProfileAsync(), () => ActionCard is { } && !IsBusy);
+        RespondIgnoreCommand = new RelayCommand(async () => await RunRespondAsync("ignore"), () => ActionCard is { } && !IsBusy);
+        ImportCatalogCommand = new RelayCommandParam<string>(async path => await RunImportCatalogAsync(path), _ => _gateway.IsConnected && !IsBusy);
+        RollbackCatalogCommand = new RelayCommand(async () => await RunRollbackCatalogAsync(), () => _gateway.IsConnected && !IsBusy);
+        ExplainDecisionCommand = new RelayCommand(async () => await RunExplainDecisionAsync(), () => _gateway.IsConnected && !IsBusy);
+        RestartPendingCommand = new RelayCommand(async () => await RunRestartPendingAsync(), () => _gateway.IsConnected && !IsBusy);
+
+        // --- команды этапа 5: граф и маркеры ---
+        SetGraphViewModeCommand = new RelayCommandParam<GraphViewMode>(mode => GraphViewMode = mode);
+        ApplyGraphFilterCommand = new RelayCommand(ApplyGraphFilter);
+        ExplainGraphVertexCommand = new RelayCommand(async () => await RunExplainGraphVertexAsync(), () => SelectedGraphVertexId is not null && !IsBusy);
+        PauseViewCommand = new RelayCommand(TogglePauseView);
+        CompareViewCommand = new RelayCommand(async () => await RunCompareViewAsync(), () => _gateway.IsConnected && !IsBusy);
+        ExportSnapshotCommand = new RelayCommandParam<string>(async path => await RunExportSnapshotAsync(path), _ => _graphModel is not null);
+        RefreshMarkersCommand = new RelayCommand(async () => await RefreshMarkersAsync(), () => _gateway.IsConnected && !IsBusy);
+        PinMarkerCommand = new RelayCommand(PinSelectedMarker, () => MarkerRows.Count > 0);
+
+        // --- команды этапа 6: модули, tg-ws-proxy, zapret2, матрица ---
+        RefreshModulesCommand = new RelayCommand(async () => await RefreshModulesAsync(), () => _gateway.IsConnected && !IsBusy);
+        RunModuleCheckCommand = new RelayCommand(async () => await RunModuleCheckAsync(), () => SelectedModule is not null && !ModuleCheckRunning && !IsBusy);
+        CancelModuleCheckCommand = new RelayCommand(() => _moduleCheckCts?.Cancel(), () => ModuleCheckRunning);
+        EnableModuleCommand = new RelayCommand(async () => await RunEnableModuleAsync(), () => SelectedModule is not null && !SelectedModule.Enabled && !IsBusy);
+        DisableModuleCommand = new RelayCommand(async () => await RunDisableModuleAsync(), () => SelectedModule is not null && SelectedModule.Enabled && !IsBusy);
+        ModuleStartCommand = new RelayCommand(async () => await RunModuleRuntimeAsync("start"), () => SelectedModule is not null && !SelectedModule.IsRunning && !IsBusy);
+        ModuleStopCommand = new RelayCommand(async () => await RunModuleRuntimeAsync("stop"), () => SelectedModule is not null && SelectedModule.IsRunning && !IsBusy);
+        ModuleRestartCommand = new RelayCommand(async () => await RunModuleRuntimeAsync("restart"), () => SelectedModule is not null && !IsBusy);
+        SelectModuleProfileCommand = new RelayCommand(async () => await RunSelectModuleProfileAsync(), () => SelectedModule is not null && !IsBusy);
+        UpdateModuleSettingsCommand = new RelayCommand(async () => await RunUpdateModuleSettingsAsync(), () => SelectedModule is not null && !IsBusy);
+        ShowTgwsLinkCommand = new RelayCommand(async () => await RunShowTgwsLinkAsync(), () => Tgws is not null && !IsBusy);
+        ZapretCompareCommand = new RelayCommand(async () => await RunZapretCompareAsync(), () => Zapret is { IsActive: true } && !IsBusy);
+        MatrixProbeCommand = new RelayCommand(async () => await RunMatrixProbeAsync(), () => SelectedMatrixRow is not null && !IsBusy);
+        NetworkDiffBeforeCommand = new RelayCommand(async () => await CaptureNetworkBeforeAsync(), () => !IsBusy);
+        NetworkDiffAfterCommand = new RelayCommand(async () => await CaptureNetworkAfterAsync(), () => _networkBefore is not null && !IsBusy);
+        GameProbeCommand = new RelayCommand(async () => await RunGameProbeAsync(), () => !IsBusy);
+
+        // --- команды этапа 7: Проверки, Сеть, Перенос, Обновления, Контракт ---
+        RunChecksNowCommand = new RelayCommand(async () => await RunChecksNowAsync(), () => _gateway.IsConnected && !IsBusy);
+        CancelChecksJobCommand = new RelayCommand(async () => await CancelChecksJobAsync(), () => _gateway.IsConnected && !IsBusy && _checks.CurrentJobId is not null);
+        RefreshHealthCommand = new RelayCommand(async () => await RefreshHealthAsync(), () => _gateway.IsConnected && !IsBusy);
+        RunHealthCommand = new RelayCommand(async () => await RunHealthAsync(), () => _gateway.IsConnected && !IsBusy);
+        RefreshReachabilityCommand = new RelayCommand(async () => await RefreshReachabilityAsync(), () => _gateway.IsConnected && !IsBusy);
+        ExplainReachabilityCommand = new RelayCommand(async () => await RunExplainReachabilityAsync(), () => _gateway.IsConnected && !IsBusy);
+        ResetReachabilityCommand = new RelayCommand(async () => await RunResetReachabilityAsync(), () => _gateway.IsConnected && !IsBusy);
+
+        RefreshNetworkCommand = new RelayCommand(async () => await RefreshNetworkAsync(), () => _gateway.IsConnected && !IsBusy);
+        AuditRoutesCommand = new RelayCommand(async () => await RunAuditRoutesAsync(dryRun: true, full: false), () => _gateway.IsConnected && !IsBusy);
+        AuditRoutesFullCommand = new RelayCommand(async () => await RunAuditRoutesAsync(dryRun: true, full: true), () => _gateway.IsConnected && !IsBusy);
+        ApplyRoutesCommand = new RelayCommand(async () => await RunApplyRoutesAsync(), () => _gateway.IsConnected && !IsBusy);
+        RollbackRoutesCommand = new RelayCommand(async () => await RunRollbackRoutesAsync(), () => _gateway.IsConnected && !IsBusy);
+        ElevatedCommand = new RelayCommand(async () => await RunElevatedAsync(), () => _gateway.IsConnected && !IsBusy);
+        DrouteInstallCommand = new RelayCommand(async () => await RunDrouteAsync(install: true), () => _gateway.IsConnected && !IsBusy);
+        DrouteUninstallCommand = new RelayCommand(async () => await RunDrouteAsync(install: false), () => _gateway.IsConnected && !IsBusy);
+        GuardArmCommand = new RelayCommand(async () => await RunGuardArmAsync(), () => _gateway.IsConnected && !IsBusy);
+
+        PlanMigrationCommand = new RelayCommand(async () => await RunMigrationPlanAsync(), () => _gateway.IsConnected && !IsBusy);
+        ExportBackupCommand = new RelayCommandParam<string>(async path => await RunExportBackupAsync(path), _ => _gateway.IsConnected && !IsBusy);
+        ApplyMigrationCommand = new RelayCommand(async () => await RunApplyMigrationAsync(), () => _gateway.IsConnected && !IsBusy);
+        AnalyzeTransferCommand = new RelayCommandParam<string>(async path => await RunAnalyzeTransferAsync(path), _ => _gateway.IsConnected && !IsBusy);
+        ImportTransferCommand = new RelayCommandParam<string>(async path => await RunImportTransferAsync(path), _ => _gateway.IsConnected && !IsBusy);
+        RestoreTransferCommand = new RelayCommand(async () => await RunRestoreTransferAsync(), () => _gateway.IsConnected && !IsBusy && LastImportIdText is not null);
+
+        ConnectUpdaterCommand = new RelayCommand(async () => await RefreshUpdatesAsync(), () => !IsBusy);
+        LaunchUpdaterCommand = new RelayCommand(LaunchUpdater, () => !IsBusy && _updater.BuildLaunchProposal() is not null);
+        SavePolicyCommand = new RelayCommand(async () => await RunSavePolicyAsync(), () => !IsBusy);
+        CheckUpdatesCommand = new RelayCommand(async () => await RunCheckUpdatesAsync(), () => !IsBusy);
+        InstallUpdateCommand = new RelayCommand(async () => await RunInstallUpdateAsync(), () => !IsBusy);
+        RollbackUpdateCommand = new RelayCommand(async () => await RunRollbackUpdateAsync(), () => !IsBusy);
+        ModulesApplyCommand = new RelayCommand(async () => await RunModulesApplyAsync(), () => !IsBusy);
+        ModulesRollbackCommand = new RelayCommand(async () => await RunModulesRollbackAsync(), () => !IsBusy);
+        PrepareUpdateCommand = new RelayCommand(async () => await RunCoreTransactionAsync("prepare"), () => _gateway.IsConnected && !IsBusy);
+        CommitUpdateCommand = new RelayCommand(async () => await RunCoreTransactionAsync("commit"), () => _gateway.IsConnected && !IsBusy);
+        AbortUpdateCommand = new RelayCommand(async () => await RunCoreTransactionAsync("abort"), () => _gateway.IsConnected && !IsBusy);
+
+        RefreshContractCommand = new RelayCommand(RefreshContract, () => true);
+        OpenContractScreenCommand = new RelayCommand(OpenContractScreen);
+
+        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _pollTimer.Tick += (_, _) => _ = RefreshDataAsync();
+        _pollTimer.Start();
+        RaiseScreenSubtitle();
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public IReadOnlyList<Screen> Screens => ScreenCatalog.All;
+
+    public string CoreDirText
+    {
+        get => _coreDirText;
+        set => SetField(ref _coreDirText, value);
+    }
+
+    public string TestDirText
+    {
+        get => _testDirText;
+        set => SetField(ref _testDirText, value);
+    }
+
+    // --- этап 12: свойства экрана «Настройки» и модульной главной ---
+
+    /// <summary>Изменения настроек — App сохраняет файл (client-settings.json).</summary>
+    public event Action? SettingsChanged;
+
+    public string CoreExePathText
+    {
+        get => _coreExePathText;
+        set => SetField(ref _coreExePathText, value);
+    }
+
+    public string UpdaterExePathText
+    {
+        get => _updaterExePathText;
+        set => SetField(ref _updaterExePathText, value);
+    }
+
+    /// <summary>Тема через выбор пользователя: «Тёмная»/«Светлая» (применяется сразу).</summary>
+    public string ThemeChoiceText
+    {
+        get => _themeChoiceText;
+        set
+        {
+            if (SetField(ref _themeChoiceText, value))
+                SetTheme(value == "Светлая" ? "light" : "dark");
+        }
+    }
+
+    public bool MinimizeToTrayOnClose
+    {
+        get => _minimizeToTrayOnClose;
+        set => SetField(ref _minimizeToTrayOnClose, value);
+    }
+
+    public bool StartMinimizedToTray
+    {
+        get => _startMinimizedToTray;
+        set => SetField(ref _startMinimizedToTray, value);
+    }
+
+    public string SettingsErrorText
+    {
+        get => _settingsErrorText;
+        private set => SetField(ref _settingsErrorText, value);
+    }
+
+    /// <summary>Виджеты главной в итоговом порядке (видимость и порядок — из настроек).</summary>
+    public IReadOnlyList<DashboardWidget> DashboardWidgets
+    {
+        get => _dashboardWidgets;
+        private set => SetField(ref _dashboardWidgets, value);
+    }
+
+    /// <summary>Список виджетов для панели «Что показывать» (чекбоксы + порядок).</summary>
+    public IReadOnlyList<WidgetOption> WidgetOptions
+    {
+        get => _widgetOptions;
+        private set => SetField(ref _widgetOptions, value);
+    }
+
+    /// <summary>Список разделов рейла для панели «Показывать разделы».</summary>
+    public IReadOnlyList<SectionOption> SectionOptions
+    {
+        get => _sectionOptions;
+        private set => SetField(ref _sectionOptions, value);
+    }
+
+    public RelayCommand SaveSettingsCommand { get; }
+    public RelayCommand ResetSettingsCommand { get; }
+    public RelayCommandParam<string> MoveWidgetUpCommand { get; }
+    public RelayCommandParam<string> MoveWidgetDownCommand { get; }
+
+    /// <summary>next_action из core.health (виджет «Готовность»).</summary>
+    public string NextActionText
+    {
+        get => _nextActionText;
+        private set => SetField(ref _nextActionText, value);
+    }
+
+    /// <summary>Активный узел и качество (виджет «Узлы и качество»).</summary>
+    public string NodesSummaryText
+    {
+        get => _nodesSummaryText;
+        private set => SetField(ref _nodesSummaryText, value);
+    }
+
+    /// <summary>Последние события из журнала (виджет «Последние события» и экран «События»).</summary>
+    public string RecentEventsText
+    {
+        get => _recentEventsText;
+        private set => SetField(ref _recentEventsText, value);
+    }
+
+    /// <summary>Сценарии испытаний T01..T19 (экран «Испытания»).</summary>
+    public IReadOnlyList<TestScenarioRow> TestScenarioRows
+    {
+        get => _testScenarioRows;
+        private set => SetField(ref _testScenarioRows, value);
+    }
+
+    /// <summary>Экран «О программе»: клиент, каталоги, состояние ядра.</summary>
+    public string AboutText
+    {
+        get => _aboutText;
+        private set => SetField(ref _aboutText, value);
+    }
+
+    public string ClientVersion { get; } =
+        typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "нет данных";
+
+    /// <summary>Цели кнопок перехода между экранами.</summary>
+    public Screen ProfilesScreen => ScreenCatalog.ById(ScreenId.Profiles);
+    public Screen ModulesScreen => ScreenCatalog.ById(ScreenId.Modules);
+    public Screen VpnNodesScreen => ScreenCatalog.ById(ScreenId.VpnNodes);
+    public Screen SessionScreen => ScreenCatalog.ById(ScreenId.Session);
+    public Screen SettingsScreen => ScreenCatalog.ById(ScreenId.Settings);
+
+    public Screen CurrentScreen
+    {
+        get => _currentScreen;
+        private set => SetField(ref _currentScreen, value);
+    }
+
+    /// <summary>Выбор в левой навигации; синхронизируется с CurrentScreen.</summary>
+    public Screen? SelectedScreen
+    {
+        get => _selectedScreen;
+        set
+        {
+            if (SetField(ref _selectedScreen, value) && value is not null)
+                Navigate(value);
+        }
+    }
+
+    /// <summary>
+    /// Подзаголовок текущего экрана: динамический по состоянию подключения (не статичный
+    /// «появятся после подключения», когда ядро уже подключено и данные идут).
+    /// </summary>
+    public string ScreenSubtitle
+    {
+        get => _screenSubtitle;
+        private set => SetField(ref _screenSubtitle, value);
+    }
+
+    private string _screenSubtitle = string.Empty;
+
+    private void RaiseScreenSubtitle()
+    {
+        var connected = _gateway.IsConnected;
+        var screen = CurrentScreen;
+        // События: при подключённом ядре журнал живой — не обещаем «появятся после подключения».
+        string subtitle = screen.Id switch
+        {
+            // Главная: короткая подпись вместо служебного «Смотрите виджеты главной; настройте состав…».
+            ScreenId.Dashboard => connected
+                ? "Сводка: ядро, сеанс, трафик, события."
+                : "Подключитесь к ядру (F2) — виджеты покажут состояние.",
+            ScreenId.Events => connected
+                ? (_eventJournal.Count > 0
+                    ? $"Событий в журнале: {_eventJournal.Count} (последние — справа/ниже)."
+                    : "Ядро подключено: события появятся по мере поступления (events.subscribe).")
+                : screen.NextAction,
+            ScreenId.Checks => connected
+                ? "Ядро подключено: запустите проверку доступности."
+                : screen.NextAction,
+            ScreenId.Modules => connected
+                ? "Ядро подключено: установите и запустите модули."
+                : screen.NextAction,
+            ScreenId.Session => connected
+                ? "Ядро подключено: запустите сеанс (F2) и наблюдайте граф."
+                : screen.NextAction,
+            _ => screen.NextAction,
+        };
+        ScreenSubtitle = subtitle;
+    }
+
+    public IReadOnlyList<StatusView> Badges
+    {
+        get => _badges;
+        private set => SetField(ref _badges, value);
+    }
+
+    /// <summary>Раздельная диагностика готовности (каждое значение своим StatusView).</summary>
+    public IReadOnlyList<StatusView> ReadinessItems
+    {
+        get => _readinessItems;
+        private set => SetField(ref _readinessItems, value);
+    }
+
+    public string CaptureText
+    {
+        get => _captureText;
+        private set => SetField(ref _captureText, value);
+    }
+
+    public string? CaptureWarning
+    {
+        get => _captureWarning;
+        private set => SetField(ref _captureWarning, value);
+    }
+
+    public string? ProxyNote
+    {
+        get => _proxyNote;
+        private set => SetField(ref _proxyNote, value);
+    }
+
+    public string ExecutorDetail
+    {
+        get => _executorDetail;
+        private set => SetField(ref _executorDetail, value);
+    }
+
+    public string SessionDetail
+    {
+        get => _sessionDetail;
+        private set => SetField(ref _sessionDetail, value);
+    }
+
+    public string SessionStatusText
+    {
+        get => _sessionStatusText;
+        private set => SetField(ref _sessionStatusText, value);
+    }
+
+    public string PanicStatusText
+    {
+        get => _panicStatusText;
+        private set => SetField(ref _panicStatusText, value);
+    }
+
+    public IReadOnlyList<VpnNodeView> Nodes
+    {
+        get => _nodes;
+        private set => SetField(ref _nodes, value);
+    }
+
+    public VpnNodeView? SelectedNode
+    {
+        get => _selectedNode;
+        set
+        {
+            if (SetField(ref _selectedNode, value))
+                SelectNodeCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string QualitySummaryText
+    {
+        get => _qualitySummaryText;
+        private set => SetField(ref _qualitySummaryText, value);
+    }
+
+    public string QualityTargetsText
+    {
+        get => _qualityTargetsText;
+        private set => SetField(ref _qualityTargetsText, value);
+    }
+
+    public string QualityMode
+    {
+        get => _qualityMode;
+        set
+        {
+            if (SetField(ref _qualityMode, value))
+                RunQualityTestCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string QualityHistoryText
+    {
+        get => _qualityHistoryText;
+        private set => SetField(ref _qualityHistoryText, value);
+    }
+
+    /// <summary>Последний результат команды управления сеансом.</summary>
+    public string? StatusMessage
+    {
+        get => _statusMessage;
+        private set => SetField(ref _statusMessage, value);
+    }
+
+    public ScreenId? StatusMessageScreen
+    {
+        get => _statusMessageScreen;
+        private set => SetField(ref _statusMessageScreen, value);
+    }
+
+    /// <summary>Есть черновик после STALE_REVISION — доступна кнопка «Повторить».</summary>
+    public bool HasStaleDraft
+    {
+        get => _hasStaleDraft;
+        private set
+        {
+            if (SetField(ref _hasStaleDraft, value))
+                RetryStaleCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    /// <summary>Подсказка диагностики bypass-ctl при зависшем IPC.</summary>
+    public string DiagnosticsHint
+    {
+        get => _diagnosticsHint;
+        private set => SetField(ref _diagnosticsHint, value);
+    }
+
+    public string? LastError
+    {
+        get => _lastError;
+        private set => SetField(ref _lastError, value);
+    }
+
+    public ScreenId? LastErrorScreen
+    {
+        get => _lastErrorScreen;
+        private set => SetField(ref _lastErrorScreen, value);
+    }
+
+    public string LastUpdatedText
+    {
+        get => _lastUpdatedText;
+        private set => SetField(ref _lastUpdatedText, value);
+    }
+
+    public string ConnectButtonText
+    {
+        get => _connectButtonText;
+        private set => SetField(ref _connectButtonText, value);
+    }
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set
+        {
+            if (SetField(ref _isBusy, value))
+            {
+                UpdateConnectButtonText();
+                RaiseSessionCanExecute();
+            }
+        }
+    }
+
+    public bool IsCardExpanded
+    {
+        get => _isCardExpanded;
+        set => SetField(ref _isCardExpanded, value);
+    }
+
+    /// <summary>Окно видимо; при скрытии в трей опрос графа останавливается (этап 5).</summary>
+    public bool IsWindowVisible
+    {
+        get => _isWindowVisible;
+        set
+        {
+            if (SetField(ref _isWindowVisible, value))
+                UpdateGraphVisibility();
+        }
+    }
+
+    public bool IsGraphVisible
+    {
+        get => _isGraphVisible;
+        private set => SetField(ref _isGraphVisible, value);
+    }
+
+    public string SystemInfoText
+    {
+        get => _systemInfoText;
+        private set => SetField(ref _systemInfoText, value);
+    }
+
+    // --- свойства экрана «Профили» (этап 4) ---
+
+    public IReadOnlyList<RoutingProfileView> Profiles
+    {
+        get => _profilesList;
+        private set => SetField(ref _profilesList, value);
+    }
+
+    public RoutingProfileView? SelectedProfile
+    {
+        get => _selectedProfile;
+        set
+        {
+            if (SetField(ref _selectedProfile, value))
+                LoadRuleDraft(value?.Id);
+        }
+    }
+
+    public IReadOnlyList<string> RuleTexts
+    {
+        get => _ruleTexts;
+        private set => SetField(ref _ruleTexts, value);
+    }
+
+    private IReadOnlyList<RuleRow> _ruleRows = [];
+
+    /// <summary>Строки таблицы правил: «Что» (сервис/домены), «Куда» (путь по-русски), «Условия».</summary>
+    public IReadOnlyList<RuleRow> RuleRows
+    {
+        get => _ruleRows;
+        private set => SetField(ref _ruleRows, value);
+    }
+
+    /// <summary>Строка таблицы правил профиля (индекс — для выбора/удаления).</summary>
+    public sealed record RuleRow(int Index, string What, string Where, string Conditions);
+
+    private void RefreshRuleTexts()
+    {
+        RuleTexts = [.. _ruleDraft.Select(r => r.Describe())];
+        RuleRows =
+        [
+            .. _ruleDraft.Select((r, i) =>
+            {
+                var what = new List<string>();
+                if (!string.IsNullOrEmpty(r.Service))
+                    what.Add(r.Service);
+                what.AddRange(r.Domains);
+                var conditions = new List<string>();
+                if (!string.IsNullOrEmpty(r.Process))
+                    conditions.Add("процесс: " + r.Process);
+                if (r.GamePort is { } port)
+                    conditions.Add("порт: " + port);
+                if (!string.IsNullOrEmpty(r.Server))
+                    conditions.Add("узел: " + r.Server);
+                return new RuleRow(
+                    i,
+                    what.Count == 0 ? "—" : string.Join(", ", what),
+                    PathLabel(r.Path),
+                    conditions.Count == 0 ? "—" : string.Join(" · ", conditions));
+            }),
+        ];
+    }
+
+    private static string PathLabel(string path) => path switch
+    {
+        "vpn" => "VPN",
+        "direct" => "Напрямую",
+        "block" => "Блокировка",
+        "zapret" => "Zapret",
+        "tgws" => "TGWS",
+        "auto" => "Авто",
+        _ => path,
+    };
+
+    public int SelectedRuleIndex
+    {
+        get => _selectedRuleIndex;
+        set
+        {
+            if (SetField(ref _selectedRuleIndex, value))
+                LoadRuleEditorFromDraft(value);
+        }
+    }
+
+    public IReadOnlyList<string> ServiceOptions
+    {
+        get => _serviceOptions;
+        private set
+        {
+            if (SetField(ref _serviceOptions, value))
+                SetField(ref _serviceOptionsForCombo, ["(нет)", .. value]);
+        }
+    }
+
+    public IReadOnlyList<string> ServiceOptionsForCombo => _serviceOptionsForCombo;
+
+    /// <summary>Видимость карточки подтверждения routing.action_required.</summary>
+    public bool ActionCardVisible => ActionCard is not null;
+
+    public string? SelectedService { get; set; }
+    public string DomainsText { get; set; } = string.Empty;
+    public string SelectedPath { get; set; } = "vpn";
+    public string ProcessText { get; set; } = string.Empty;
+    public string GamePortText { get; set; } = string.Empty;
+    public string ServerText { get; set; } = string.Empty;
+
+    public string RuleIssuesText
+    {
+        get => _ruleIssuesText;
+        private set => SetField(ref _ruleIssuesText, value);
+    }
+
+    public string PreviewText
+    {
+        get => _previewText;
+        private set => SetField(ref _previewText, value);
+    }
+
+    public string NewProfileId { get; set; } = string.Empty;
+    public string NewProfileName { get; set; } = string.Empty;
+    public string RenameNameText { get; set; } = string.Empty;
+    public string DuplicateIdText { get; set; } = string.Empty;
+    public string DeleteReplacementText { get; set; } = string.Empty;
+
+    public string ProfilesStatusText
+    {
+        get => _profilesStatusText;
+        private set => SetField(ref _profilesStatusText, value);
+    }
+
+    public string CatalogText
+    {
+        get => _catalogText;
+        private set => SetField(ref _catalogText, value);
+    }
+
+    public string CatalogMetaText
+    {
+        get => _catalogMetaText;
+        private set => SetField(ref _catalogMetaText, value);
+    }
+
+    public string ScenarioText => ServiceCatalogModel.ScenarioText;
+
+    public string AutomationText
+    {
+        get => _automationText;
+        private set => SetField(ref _automationText, value);
+    }
+
+    public string AutoPreset { get; set; } = "manual";
+    public string AutoDefaultPath { get; set; } = "direct";
+    public string AutoBudget { get; set; } = "balanced";
+    public string AutoCapture { get; set; } = "existing";
+    public string AutoMaxReadyText { get; set; } = string.Empty;
+    public string AutoPoolAllowText { get; set; } = string.Empty;
+
+    public ActionRequiredCard? ActionCard
+    {
+        get => _actionCard;
+        private set
+        {
+            if (SetField(ref _actionCard, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActionCardVisible)));
+        }
+    }
+
+    public string ExplainHostText { get; set; } = string.Empty;
+    public string ExplainPortText { get; set; } = "443";
+    public string ExplainTransport { get; set; } = "tcp";
+
+    public string ExplainText
+    {
+        get => _explainText;
+        private set => SetField(ref _explainText, value);
+    }
+
+    public bool HasPendingRestart
+    {
+        get => _hasPendingRestart;
+        private set
+        {
+            if (SetField(ref _hasPendingRestart, value))
+                RestartPendingCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string PendingRestartText
+    {
+        get => _pendingRestartText;
+        private set => SetField(ref _pendingRestartText, value);
+    }
+
+    public ICommand NavigateCommand { get; }
+    public RelayCommand ToggleConnectCommand { get; }
+    public RelayCommand StopCommand { get; }
+    public RelayCommand StartSessionCommand { get; }
+    public RelayCommand StopSessionCommand { get; }
+    public RelayCommand RestartSessionCommand { get; }
+    public RelayCommand PanicDisableCommand { get; }
+    public RelayCommand PanicResumeCommand { get; }
+    public RelayCommand RetryStaleCommand { get; }
+    public RelayCommand RefreshDataCommand { get; }
+    public RelayCommand SelectNodeCommand { get; }
+    public RelayCommand RunQualityTestCommand { get; }
+    public RelayCommand CancelQualityTestCommand { get; }
+    public RelayCommand ShowQualityHistoryCommand { get; }
+    public ICommand CopyErrorCommand { get; }
+    public ICommand OpenErrorObjectCommand { get; }
+    public ICommand ToggleCardCommand { get; }
+    public ICommand DeselectCommand { get; }
+
+    // --- команды экрана «Профили» (этап 4) ---
+    public RelayCommand RefreshProfilesCommand { get; }
+    public RelayCommand CreateProfileCommand { get; }
+    public RelayCommand RenameProfileCommand { get; }
+    public RelayCommand DuplicateProfileCommand { get; }
+    public RelayCommand DeleteProfileCommand { get; }
+    public RelayCommand ActivateProfileCommand { get; }
+    public RelayCommand AddRuleCommand { get; }
+    public RelayCommand UpdateRuleCommand { get; }
+    public RelayCommand RemoveRuleCommand { get; }
+
+    /// <summary>Выбрать правило в редакторе по индексу строки таблицы.</summary>
+    public RelayCommandParam<int> EditRuleAtCommand { get; }
+
+    /// <summary>Удалить правило по индексу строки таблицы.</summary>
+    public RelayCommandParam<int> RemoveRuleAtCommand { get; }
+    public RelayCommand WriteProfilesCommand { get; }
+    public RelayCommand ReapplyProfilesCommand { get; }
+    public RelayCommand SaveAutomationCommand { get; }
+    public RelayCommand RespondAllowOnceCommand { get; }
+    public RelayCommand RespondChangeProfileCommand { get; }
+    public RelayCommand RespondIgnoreCommand { get; }
+    public RelayCommandParam<string> ImportCatalogCommand { get; }
+    public RelayCommand RollbackCatalogCommand { get; }
+    public RelayCommand ExplainDecisionCommand { get; }
+    public RelayCommand RestartPendingCommand { get; }
+
+    // --- команды этапа 5: граф и маркеры ---
+    public RelayCommandParam<GraphViewMode> SetGraphViewModeCommand { get; }
+    public RelayCommand ApplyGraphFilterCommand { get; }
+    public RelayCommand ExplainGraphVertexCommand { get; }
+    public RelayCommand PauseViewCommand { get; }
+    public RelayCommand CompareViewCommand { get; }
+    public RelayCommandParam<string> ExportSnapshotCommand { get; }
+    public RelayCommand RefreshMarkersCommand { get; }
+    public RelayCommand PinMarkerCommand { get; }
+
+    // --- команды этапа 6: модули, tg-ws-proxy, zapret2, матрица ---
+    public RelayCommand RefreshModulesCommand { get; }
+    public RelayCommand RunModuleCheckCommand { get; }
+    public RelayCommand CancelModuleCheckCommand { get; }
+    public RelayCommand EnableModuleCommand { get; }
+    public RelayCommand DisableModuleCommand { get; }
+    public RelayCommand ModuleStartCommand { get; }
+    public RelayCommand ModuleStopCommand { get; }
+    public RelayCommand ModuleRestartCommand { get; }
+    public RelayCommand SelectModuleProfileCommand { get; }
+    public RelayCommand UpdateModuleSettingsCommand { get; }
+    public RelayCommand ShowTgwsLinkCommand { get; }
+    public RelayCommand ZapretCompareCommand { get; }
+    public RelayCommand MatrixProbeCommand { get; }
+    public RelayCommand NetworkDiffBeforeCommand { get; }
+    public RelayCommand NetworkDiffAfterCommand { get; }
+    public RelayCommand GameProbeCommand { get; }
+
+    public void Navigate(Screen screen)
+    {
+        CurrentScreen = screen;
+        SelectedScreen = screen;
+        RaiseNavSelectionChanged();
+        RaiseScreenSubtitle();
+        // «Главная»: карточка объекта по умолчанию свёрнута; опрос графа — по видимости виджета.
+        if (screen.Id == ScreenId.Dashboard)
+            IsCardExpanded = false;
+        UpdateGraphVisibility();
+        // Экран «Модули» — перечитать карточки; «Проверки» — построить матрицу.
+        if (screen.Id == ScreenId.Modules)
+            FireAndForget(RefreshModulesAsync);
+        if (screen.Id == ScreenId.Checks)
+            FireAndForget(BuildMatrixAsync);
+        // Экран «Маркеры» — включить обновление маркеров (как вкладка этапа 5).
+        MarkersTabActive = screen.Id == ScreenId.Markers;
+        if (screen.Id == ScreenId.Markers)
+            FireAndForget(RefreshMarkersAsync);
+        // Этап 7: открытие экрана — только чтение (без мутаций data-dir).
+        if (screen.Id == ScreenId.Network)
+            FireAndForget(RefreshNetworkAsync);
+        if (screen.Id == ScreenId.Transfer)
+            FireAndForget(RunMigrationPlanAsync);
+        if (screen.Id == ScreenId.Updates)
+            FireAndForget(RefreshUpdatesAsync);
+        if (screen.Id == ScreenId.Contract)
+            RefreshContract();
+    }
+
+    /// <summary>
+    /// Фоновое обновление экрана без «висящего» таска: без ядра сценарий бросает
+    /// CoreNotConnectedException — экран показывает пустое состояние, ошибка в футер не уходит.
+    /// Запуск в UI-потоке: continuation'ы возвращаются туда же (IsBusy и команды — UI-состояние).
+    /// </summary>
+    private async void FireAndForget(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (CoreNotConnectedException)
+        {
+            // нет ядра — пустое состояние экрана, не ошибка
+        }
+        catch (Exception ex)
+        {
+            ReportUnhandledError("Обновление экрана не удалось: " + ex.Message);
+        }
+    }
+
+    /// <summary>Матрица VPN: строки = сценарии (движок × режим × транспорт × семейство IP).</summary>
+    private async Task BuildMatrixAsync()
+    {
+        bool tunAvailable = false;
+        try
+        {
+            var routing = await _gateway.InvokeAsync("routing.state", null, CancellationToken.None);
+            var tun = routing?["tun"] as JsonObject;
+            tunAvailable = JsonNodeHelpers.GetString(tun?["observed"]) is "up" or "running" or "ok";
+        }
+        catch (CoreCallException)
+        {
+            tunAvailable = false; // TUN-наблюдение недоступно — TUN-строки «Не поддерживается»
+        }
+
+        // IPv6 на узле: каталог узлов пуст на этой машине (nodes.json не подготовлен) —
+        // IPv6-строки «Не поддерживается» с причиной (не выдумываем узлы).
+        var context = new VpnMatrixContext(
+            TunAvailable: tunAvailable,
+            Ipv6OnNode: false,
+            SessionRunning: _gateway.CurrentSnapshot.SessionState is "running" or "degraded",
+            Engines: ["sing-box", "xray"],
+            ActiveNode: null, // активный узел — в connection.nodes/state.get; для матрицы не требуется
+            ControlTarget: null);
+        MatrixRows = VpnMatrixModel.Build(context);
+        MatrixText = MatrixRows.All(r => r.Cells.All(c => c.State == MatrixCellState.NotTested))
+            ? "Не проверено: пробы не выполнялись. Выберите строку и нажмите «Проба строки»."
+            : $"Строк: {MatrixRows.Count}.";
+    }
+
+    /// <summary>Esc: снять выбор (карточка объекта и навигация).</summary>
+    public void Deselect()
+    {
+        SelectedScreen = null;
+    }
+
+    /// <summary>F2: подключиться, если не подключены; иначе запуск/остановка сеанса по состоянию.</summary>
+    private async void ToggleConnectAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            if (!_gateway.IsConnected)
+            {
+                await ConnectWithLaunchProposalAsync();
+                if (_gateway.IsConnected)
+                {
+                    ShowToast("Ядро подключено", ToastKind.Success);
+                    // Пилюли и виджеты обновляем сразу по снимку core.health,
+                    // не дожидаясь следующего тика опроса (3 с).
+                    await RefreshDataAsync();
+                }
+            }
+            else
+            {
+                var state = _gateway.CurrentSnapshot.SessionState;
+                switch (state)
+                {
+                    case "running" or "degraded":
+                        if (ConfirmIfNotReady("остановить сеанс", state))
+                            await RunSessionActionAsync(_session.StopAsync, "Остановить сеанс");
+                        break;
+                    case "stopped" or "recovery":
+                        if (ConfirmIfNotReady("запустить сеанс", state))
+                            await RunSessionActionAsync(_session.StartAsync, "Запустить сеанс");
+                        break;
+                    default:
+                        StatusMessage = $"Сеанс в переходном состоянии ({state ?? "нет данных"}); дождитесь завершения.";
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private bool ConfirmIfNotReady(string action, string? state)
+    {
+        var readiness = _monitor.Current.Readiness;
+        var configReady = readiness?.Config.Value == "готов";
+        if (configReady && state is "running" or "stopped")
+            return true;
+        var answer = MessageBox.Show(
+            $"Что-то не готово (состояние сеанса: {state ?? "нет данных"}; конфигурация: {(configReady ? "готова" : "не готова")}).\n"
+            + $"{action} всё равно?",
+            "Bypass Tray — подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        return answer == MessageBoxResult.Yes;
+    }
+
+    /// <summary>Connect; если демон не запущен — предложение запустить EXE ядра.</summary>
+    private async Task ConnectWithLaunchProposalAsync()
+    {
+        try
+        {
+            await _gateway.ConnectAsync(CoreDirText, TestDirText, CancellationToken.None);
+        }
+        catch (CoreDaemonNotRunningException ex)
+        {
+            var proposal = ex.Proposal;
+            if (proposal is null)
+            {
+                SetLastError(ex.Message, ScreenId.About);
+                return;
+            }
+            var answer = MessageBox.Show(
+                $"Демон ядра не запущен.\n\nЗапустить: {proposal.ExePath}\n{proposal.DisplayArguments}?",
+                "Bypass Tray — запуск ядра", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes)
+            {
+                SetLastError("Подключение отменено: демон ядра не запущен.", ScreenId.About);
+                return;
+            }
+            try
+            {
+                await _gateway.RelaunchDaemonAsync(CancellationToken.None);
+            }
+            catch (Exception relaunchError)
+            {
+                SetLastError("Не удалось запустить демон: " + relaunchError.Message, ScreenId.About);
+            }
+        }
+        catch (CoreCallException ex)
+        {
+            // Соединение установлено, но протокол/hello не прошёл — статусная ошибка, не падение.
+            SetLastError("Подключение не удалось: " + ex.Error.Message, ScreenId.About);
+        }
+    }
+
+    /// <summary>Глобальный обработчик ошибок UI: маскированное сообщение в «Последняя ошибка».</summary>
+    public void ReportUnhandledError(string message)
+    {
+        SetLastError(message, ScreenId.About);
+    }
+
+    private void SetLastError(string message, ScreenId screen, bool notify = true)
+    {
+        LastError = message;
+        LastErrorScreen = screen;
+        // Опрос каждые 3 с не должен спамить тостами — только явные действия.
+        if (notify)
+            ShowToast(message, ToastKind.Error);
+    }
+
+    private async void StopAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            await _gateway.StopAsync(CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    // --- команды управления сеансом ---
+
+    private bool CanRunSession => _gateway.IsConnected && !IsBusy && !_session.IsOperationInFlight;
+
+    private async void RunStartSessionAsync() => await RunSessionActionAsync(_session.StartAsync, "Запуск сеанса");
+    private async void RunStopSessionAsync() => await RunSessionActionAsync(_session.StopAsync, "Остановка сеанса");
+    private async void RunRestartSessionAsync() => await RunSessionActionAsync(_session.RestartAsync, "Перезапуск сеанса");
+
+    private async Task RunSessionActionAsync(
+        Func<CancellationToken, Task<SessionCommandResult>> action, string title)
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await action(CancellationToken.None);
+            ApplySessionResult(result, title);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void ApplySessionResult(SessionCommandResult result, string title)
+    {
+        StatusMessage = result.Message;
+        StatusMessageScreen = result.SuggestedScreen;
+        HasStaleDraft = result.Outcome == SessionCommandOutcome.StaleRevision;
+        if (result.Outcome == SessionCommandOutcome.Completed)
+        {
+            LastError = null;
+            LastErrorScreen = null;
+        }
+        else
+        {
+            // Отказ команды виден и в тосте, и в строке последней ошибки (с переходом к объекту).
+            LastError = result.Message;
+            LastErrorScreen = result.SuggestedScreen ?? CurrentScreen.Id;
+        }
+        ShowToast(result.Message, result.Outcome switch
+        {
+            SessionCommandOutcome.Completed => ToastKind.Success,
+            SessionCommandOutcome.StaleRevision or SessionCommandOutcome.NotConfirmed => ToastKind.Info,
+            _ => ToastKind.Error,
+        });
+    }
+
+    private async void RunRetryStaleAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _session.RetryStaleAsync(CancellationToken.None);
+            ApplySessionResult(result, "Повтор после устаревшей ревизии");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async void RunPanicDisableAsync()
+    {
+        if (IsBusy)
+            return;
+        var answer = MessageBox.Show(
+            "Аварийно отключить всё (panic.disable_all)?\n\n"
+            + "Останавливаются только собственные объекты ядра: сеанс, надзор worker (без автоперезапуска), "
+            + "активные задания очереди, TUN/системный прокси. Чужие поля состояния не меняются.\n"
+            + "panic_disabled=true переживает перезапуск демона; до panic.resume "
+            + "connection.start/restart отвечают BUSY (PANIC_DISABLED).",
+            "Bypass Tray — аварийная остановка", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _session.DisableAllAsync(CancellationToken.None);
+            ApplySessionResult(result, "Аварийная остановка");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async void RunPanicResumeAsync()
+    {
+        if (IsBusy)
+            return;
+        var answer = MessageBox.Show(
+            "Возобновить после аварийной остановки (panic.resume)?\n\n"
+            + "panic_disabled будет снят, надзор worker возобновится.\n"
+            + "Сеанс после паники не запущен — потребуется явный connection.start.",
+            "Bypass Tray — возобновление", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _session.ResumeAsync(CancellationToken.None);
+            ApplySessionResult(result, "Возобновление");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    // --- узлы и тест скорости ---
+
+    private async void RunSelectNodeAsync()
+    {
+        if (IsBusy || SelectedNode is not { } node)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _monitor.SelectNodeAsync(node.Id, CancellationToken.None);
+            StatusMessage = result.Message;
+            StatusMessageScreen = result.SuggestedScreen;
+            await _monitor.RefreshAsync(CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async void RunQualityTestAsync()
+    {
+        if (IsBusy)
+            return;
+        var estimate = QualityTestController.EstimateText(QualityMode, null);
+        var answer = MessageBox.Show(
+            estimate + "\n\nЗапустить тест скорости?",
+            "Bypass Tray — тест скорости", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var start = await _quality.StartAsync(null, QualityMode, null, CancellationToken.None);
+            QualitySummaryText = start.Message;
+            if (start.Outcome == QualityTestOutcome.NotConfigured)
+            {
+                StatusMessage = start.Message;
+                StatusMessageScreen = ScreenId.VpnNodes;
+                return;
+            }
+            if (start.Outcome == QualityTestOutcome.Running)
+            {
+                var finish = await _quality.WaitForTerminalAsync(CancellationToken.None);
+                QualitySummaryText = finish.Message;
+                if (finish.Outcome == QualityTestOutcome.Cancelled)
+                    StatusMessage = "Тест отменён.";
+            }
+            await _monitor.RefreshAsync(CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async void RunCancelQualityTestAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _quality.CancelAsync(CancellationToken.None);
+            QualitySummaryText = result.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async void RunQualityHistoryAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var history = await _quality.HistoryAsync(null, 20, CancellationToken.None);
+            var samples = history?["samples"] as System.Text.Json.Nodes.JsonArray;
+            QualityHistoryText = samples is null || samples.Count == 0
+                ? "Нет данных: история пассивных наблюдений пуста."
+                : $"Последние оценки (newest first): {samples.Count} записей; единицы: "
+                    + (BypassTray.Ipc.Transport.JsonNodeHelpers.GetString(history?["units"]) ?? "нет данных") + ".";
+        }
+        catch (CoreCallException ex)
+        {
+            QualityHistoryText = "Ошибка: " + ex.Error.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RefreshDataAsync()
+    {
+        try
+        {
+            await _monitor.RefreshAsync(CancellationToken.None);
+            await RefreshProfilesAsync();
+            // Маркеры обновляются, когда вкладка «Маркеры» открыта (экран «Система»).
+            if (_markersTabActive)
+                await RefreshMarkersAsync();
+        }
+        catch (Exception ex)
+        {
+            SetLastError("Опрос состояния не удался: " + ex.Message, ScreenId.Session, notify: false);
+        }
+    }
+
+    private void ApplyMonitor(CoreStatusView view)
+    {
+        ReadinessItems = view.Readiness?.Items ?? [];
+        NextActionText = string.IsNullOrWhiteSpace(view.Readiness?.NextAction)
+            ? "нет данных"
+            : view.Readiness!.NextAction!;
+        CaptureText = view.Capture is { } capture
+            ? capture.ModeText + "\n" + capture.TrafficText
+            : "нет данных";
+        CaptureWarning = view.Capture?.Warning;
+        ProxyNote = view.Capture?.ProxyNote;
+        ExecutorDetail = view.Readiness?.ExecutorDetail ?? "нет данных";
+        SessionDetail = view.Readiness?.SessionDetail ?? "нет данных";
+        Nodes = view.Nodes;
+        NodesSummaryText = BuildNodesSummary(view);
+        var activeNode = view.Nodes.FirstOrDefault(n => n.IsActive);
+        DashboardNodeText = activeNode is null
+            ? "узел: не выбран"
+            : "узел: " + activeNode.Name;
+        QualityTargetsText = view.QualityTargets.Count > 0
+            ? string.Join(", ", view.QualityTargets)
+            : "не настроены (quality_test_targets пуст) — тест скорости не запустится";
+        // Ошибка опроса показывается, пока ядро не подключено/не отвечает; после восстановления
+        // сводка качества возвращается к нейтральной (иначе «Ядро не подключено.» залипало бы).
+        // Свою сводку действия (тест скорости/история) не перетираем.
+        if (view.Error is not null)
+        {
+            QualitySummaryText = view.Error;
+            _lastMonitorError = view.Error;
+        }
+        else if (_lastMonitorError is not null)
+        {
+            if (QualitySummaryText == _lastMonitorError)
+                QualitySummaryText = "нет данных";
+            _lastMonitorError = null;
+        }
+        SessionStatusText = view.SessionState is null
+            ? "нет данных"
+            : $"сеанс: {view.SessionState}; generation: {view.Generation?.ToString() ?? "—"}; observation: {view.Observation ?? "—"}";
+        PanicStatusText = view.PanicDisabled switch
+        {
+            true => "panic_disabled=true — аварийный режим активен; нужен panic.resume.",
+            false => "panic_disabled=false.",
+            _ => "panic_disabled: нет данных.",
+        };
+        Badges = BuildBadges(_lastSnapshot, view);
+        UpdateDiagnosticsHint();
+        UpdateConnectButtonText();
+        RaiseScreenSubtitle();
+        RaiseSessionCanExecute();
+    }
+
+    /// <summary>
+    /// Пилюли из снимка state.get могут нести «нет данных»/«—» (пустой профиль fresh):
+    /// при подключённом ядре дополняем их данными monitor (core.health session.state,
+    /// settings capture_mode/automation.preset). «Нет данных» остаётся, только если ядро
+    /// действительно ничего не сообщает.
+    /// </summary>
+    private IReadOnlyList<StatusView> BuildBadges(AppSnapshot? snapshot, CoreStatusView view)
+    {
+        if (snapshot is null)
+            return Badges;
+        var session = snapshot.SessionState is null && view.SessionState is not null
+            ? StatusBadges.Session(view.SessionState)
+            : snapshot.Session;
+        var capture = _gateway.IsConnected && snapshot.Capture.Value is "нет данных" or "—"
+            ? StatusBadges.Capture(view.Capture?.SelectedMode)
+            : snapshot.Capture;
+        var mode = _gateway.IsConnected && snapshot.Mode.Value == "—"
+            ? StatusBadges.Mode(null, view.AutomationPreset)
+            : snapshot.Mode;
+        return [snapshot.Core, session, capture, snapshot.Profile, mode];
+    }
+
+    /// <summary>Виджет «Узлы и качество»: активный узел, доступность, скорость; иначе «Нет данных».</summary>
+    private static string BuildNodesSummary(CoreStatusView view)
+    {
+        var active = view.Nodes.FirstOrDefault(n => n.IsActive);
+        if (active is not null)
+            return $"активный узел: {active.Name} ({active.Id}); движок: {active.EngineText}; "
+                + $"доступность: {active.AvailabilityText}; скорость: {active.SpeedText}; покрытие: {active.CoverageText}.";
+        if (view.Nodes.Count == 0)
+            return "Нет данных: каталог узлов пуст (nodes.json не подготовлен).";
+        return "Активный узел не выбран — выберите узел на экране «Узлы VPN».";
+    }
+
+    /// <summary>Журнал событий: последние записи (виджет «Последние события», экран «События»).</summary>
+    private void UpdateRecentEvents()
+    {
+        RecentEventsText = _eventJournal.Count == 0
+            ? "Нет данных: события ещё не приходили (подписка events.subscribe)."
+            : string.Join("\n", _eventJournal.TakeLast(10).Reverse()
+                .Select(e => $"seq {e.Seq} — {e.Topic}"));
+        RaiseScreenSubtitle();
+    }
+
+    private void UpdateDiagnosticsHint() => SetField(ref _diagnosticsHint,
+        _gateway.State is CoreConnectionState.Stale or CoreConnectionState.Error
+            ? $"IPC не отвечает. Штатная диагностика (клиент bypass-ctl не вызывает): {BypassCtlPath} "
+                + $"status -data-dir \"{CoreDirText}\" и doctor -data-dir \"{CoreDirText}\"."
+            : string.Empty);
+
+    private void UpdateConnectButtonText() =>
+        ConnectButtonText = ConnectButtonLabel(_gateway.IsConnected, IsBusy, _gateway.CurrentSnapshot.SessionState);
+
+    /// <summary>
+    /// Текст кнопки подключения: пока команда выполняется — «Отключение…/Выполняется…» (спиннер);
+    /// иначе следующее действие по состоянию. «Занят…» не показывается никогда:
+    /// состояние сеанса «нет данных»/переходное — кнопка предлагает «Запустить сеанс»,
+    /// а Transition-состояние обработает ToggleConnectAsync (сообщение в статусную строку).
+    /// </summary>
+    public static string ConnectButtonLabel(bool isConnected, bool isBusy, string? sessionState)
+    {
+        if (!isConnected)
+            return isBusy ? "Подключение…" : "Подключить";
+        if (isBusy)
+            return sessionState switch
+            {
+                "running" or "degraded" => "Остановка…",
+                "stopped" or "recovery" or null => "Запуск…",
+                _ => "Выполняется…",
+            };
+        return sessionState switch
+        {
+            "running" or "degraded" => "Остановить сеанс",
+            _ => "Запустить сеанс", // stopped/recovery/нет данных/переходное
+        };
+    }
+
+    /// <summary>
+    /// Полный репейзер CanExecute при смене общих гейтов (IsBusy/IsConnected):
+    /// девять команд сеанса — синхронно, остальные команды с гейтами IsConnected/IsBusy —
+    /// через CommandManager.RequerySuggested (все команды подписаны на него в RelayCommand).
+    /// </summary>
+    private void RaiseSessionCanExecute()
+    {
+        StartSessionCommand.RaiseCanExecuteChanged();
+        StopSessionCommand.RaiseCanExecuteChanged();
+        RestartSessionCommand.RaiseCanExecuteChanged();
+        PanicDisableCommand.RaiseCanExecuteChanged();
+        PanicResumeCommand.RaiseCanExecuteChanged();
+        RefreshDataCommand.RaiseCanExecuteChanged();
+        RunQualityTestCommand.RaiseCanExecuteChanged();
+        CancelQualityTestCommand.RaiseCanExecuteChanged();
+        ShowQualityHistoryCommand.RaiseCanExecuteChanged();
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void CopyError()
+    {
+        if (LastError is null)
+            return;
+        System.Windows.Clipboard.SetText(ErrorMasker.Mask(LastError));
+    }
+
+    private void OpenErrorObject()
+    {
+        if (LastErrorScreen is { } screenId)
+            Navigate(ScreenCatalog.ById(screenId));
+    }
+
+    private void OnSnapshotChanged(AppSnapshot snapshot)
+    {
+        // Снимки применяются в UI-потоке; UI получает только неизменяемые снимки.
+        System.Windows.Application.Current?.Dispatcher.Invoke(() => ApplySnapshot(snapshot));
+    }
+
+    public void ApplySnapshot(AppSnapshot snapshot)
+    {
+        _lastSnapshot = snapshot;
+        // Смена IsConnected (подключение/обрыв) — общий гейт большинства команд: полный репейзер,
+        // иначе кнопки с гейтом IsConnected остаются в состоянии, вычисленном при загрузке (этап 16).
+        var connectedNow = _gateway.IsConnected;
+        if (connectedNow != _lastObservedConnected)
+        {
+            _lastObservedConnected = connectedNow;
+            RaiseSessionCanExecute();
+        }
+        var badges = BuildBadges(snapshot, _monitor.Current);
+        Badges = badges;
+        LastError = snapshot.LastError;
+        LastErrorScreen = snapshot.LastErrorScreen;
+        LastUpdatedText = snapshot.UpdatedAt.ToLocalTime().ToString("HH:mm:ss");
+        SystemInfoText = BuildSystemInfo(snapshot);
+        // Виджет «Статус и подключение»: профиль и режим из пилюль (после дополнения данными monitor).
+        DashboardProfileText = "профиль: " + badges[3].Value;
+        DashboardModeText = "режим: " + badges[4].Value;
+        // Живой граф: без ядра потоков нет — честное пустое состояние с действием.
+        if (!_gateway.IsConnected)
+        {
+            DashboardFlows = [];
+            DashboardGraphEmptyText = "Подключитесь, чтобы видеть трафик.";
+            DashboardGraphUpdatedText = string.Empty;
+        }
+        UpdateConnectButtonText();
+        UpdateDiagnosticsHint();
+        UpdateGraphVisibility();
+        RaiseScreenSubtitle();
+    }
+
+    /// <summary>Данные для экрана «Система»: instance_id, event_seq, revision, capabilities, endpoint, версия.</summary>
+    public string BuildSystemInfo(AppSnapshot snapshot)
+    {
+        var caps = snapshot.Capabilities.Count > 0
+            ? string.Join(", ", snapshot.Capabilities.Take(8)) + (snapshot.Capabilities.Count > 8 ? " …" : string.Empty)
+            : "нет данных";
+        var version = _monitor.Current.Readiness?.Version ?? _gateway.CoreVersion ?? "нет данных";
+        return $"instance_id: {snapshot.InstanceId ?? "—"}\n"
+            + $"event_seq: {snapshot.EventSeq?.ToString() ?? "—"}\n"
+            + $"revision: {snapshot.Revision?.ToString() ?? "—"}\n"
+            + $"capabilities: {caps}\n"
+            + $"endpoint: {_gateway.EndpointText ?? "нет данных"} (без токена)\n"
+            + $"версия ядра: {version}\n"
+            + $"источник: {_gateway.Source}";
+    }
+
+    private void UpdateGraphVisibility()
+    {
+        // Опрос графа ≥2 с — только когда окно видно и граф реально показывается
+        // (виджет главной включён или открыт экран «Сеанс»); трей — остановить.
+        var wanted = IsWindowVisible
+            && (CurrentScreen.Id == ScreenId.Session || DashboardLayout.IsWidgetEnabled(_clientSettings.Dashboard, "graph"));
+        IsGraphVisible = wanted;
+        _graph.SetVisible(wanted);
+    }
+
+    // ================= Этап 5: граф и инспектор маркеров =================
+
+    public GraphViewMode GraphViewMode
+    {
+        get => _graphViewMode;
+        set => SetField(ref _graphViewMode, value);
+    }
+
+    public BypassTray.Application.Graph.GraphModel? GraphModel
+    {
+        get => _graphModel;
+        private set => SetField(ref _graphModel, value);
+    }
+
+    public IReadOnlyList<BypassTray.Application.Graph.TrafficPoint> TrafficPoints
+    {
+        get => _trafficPoints;
+        private set => SetField(ref _trafficPoints, value);
+    }
+
+    public string? SelectedGraphVertexId
+    {
+        get => _selectedGraphVertexId;
+        private set => SetField(ref _selectedGraphVertexId, value);
+    }
+
+    public string GraphDetailText
+    {
+        get => _graphDetailText;
+        private set => SetField(ref _graphDetailText, value);
+    }
+
+    public string GraphDiffText
+    {
+        get => _graphDiffText;
+        private set => SetField(ref _graphDiffText, value);
+    }
+
+    public bool IsViewPaused
+    {
+        get => _isViewPaused;
+        private set
+        {
+            if (SetField(ref _isViewPaused, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PauseViewText)));
+        }
+    }
+
+    public string PauseViewText => IsViewPaused ? "Возобновить вид" : "Пауза вида";
+
+    /// <summary>Фильтр протокола (TCP/UDP). Пусто — все.</summary>
+    public string? FilterProtocol
+    {
+        get => _filterProtocol;
+        set { if (SetField(ref _filterProtocol, value)) ApplyGraphFilter(); }
+    }
+
+    /// <summary>Фильтр пути (direct/vpn/proxy/block). Пусто — все.</summary>
+    public string? FilterPath
+    {
+        get => _filterPath;
+        set { if (SetField(ref _filterPath, value)) ApplyGraphFilter(); }
+    }
+
+    /// <summary>Фильтр времени: последние N минут (пусто — все).</summary>
+    public string FilterTimeMinutesText
+    {
+        get => _filterTimeMinutesText;
+        set { if (SetField(ref _filterTimeMinutesText, value)) ApplyGraphFilter(); }
+    }
+
+    /// <summary>Фильтр «только ошибки».</summary>
+    public bool FilterErrorsOnly
+    {
+        get => _filterErrorsOnly;
+        set { if (SetField(ref _filterErrorsOnly, value)) ApplyGraphFilter(); }
+    }
+
+    public IReadOnlyList<MarkerRow> MarkerRows
+    {
+        get => _markerRows;
+        private set => SetField(ref _markerRows, value);
+    }
+
+    public int SelectedMarkerIndex { get; set; } = -1;
+
+    public string MarkersSearchText
+    {
+        get => _markersSearchText;
+        set
+        {
+            if (SetField(ref _markersSearchText, value))
+            {
+                _markers.Search = value;
+                RefreshMarkerRows();
+            }
+        }
+    }
+
+    public bool MarkersChangedSinceAction
+    {
+        get => _markersChangedSinceAction;
+        set
+        {
+            if (SetField(ref _markersChangedSinceAction, value))
+            {
+                if (value)
+                    _markers.MarkAction(DateTimeOffset.UtcNow);
+                RefreshMarkerRows();
+            }
+        }
+    }
+
+    public string MarkersStatusText
+    {
+        get => _markersStatusText;
+        private set => SetField(ref _markersStatusText, value);
+    }
+
+    public bool MarkersTabActive
+    {
+        get => _markersTabActive;
+        set => SetField(ref _markersTabActive, value);
+    }
+
+    public string PinnedMarkerText
+    {
+        get => _pinnedMarkerText;
+        private set => SetField(ref _pinnedMarkerText, value);
+    }
+
+    // --- этап 11: навигационный рейл, тема, тосты ---
+
+    /// <summary>Пункт рейла: экран + признак выбора (уведомление при смене экрана).</summary>
+    public sealed class NavEntry : INotifyPropertyChanged
+    {
+        private readonly MainViewModel _vm;
+
+        public NavEntry(MainViewModel vm, Screen screen)
+        {
+            _vm = vm;
+            Screen = screen;
+        }
+
+        public Screen Screen { get; }
+
+        public bool IsSelected => _vm.CurrentScreen.Id == Screen.Id;
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void RaiseSelectionChanged() =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+    }
+
+    public sealed record NavGroup(string Header, List<NavEntry> Items);
+
+    /// <summary>Чекбокс виджета главной («Что показывать»): переключение живое, сохранение — кнопкой.</summary>
+    public sealed class WidgetOption : INotifyPropertyChanged
+    {
+        private readonly MainViewModel _vm;
+        private bool _isEnabled;
+
+        public WidgetOption(MainViewModel vm, string id, string title, bool isEnabled)
+        {
+            _vm = vm;
+            Id = id;
+            Title = title;
+            _isEnabled = isEnabled;
+        }
+
+        public string Id { get; }
+        public string Title { get; }
+
+        public bool IsEnabled
+        {
+            get => _isEnabled;
+            set
+            {
+                if (_isEnabled == value)
+                    return;
+                _isEnabled = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsEnabled)));
+                _vm.SetWidgetEnabled(Id, value);
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    /// <summary>Чекбокс раздела рейла («Показывать разделы»).</summary>
+    public sealed class SectionOption : INotifyPropertyChanged
+    {
+        private readonly MainViewModel _vm;
+        private bool _isVisible;
+
+        public SectionOption(MainViewModel vm, string id, string title, bool isVisible)
+        {
+            _vm = vm;
+            Id = id;
+            Title = title;
+            _isVisible = isVisible;
+        }
+
+        public string Id { get; }
+        public string Title { get; }
+
+        public bool IsVisible
+        {
+            get => _isVisible;
+            set
+            {
+                if (_isVisible == value)
+                    return;
+                _isVisible = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsVisible)));
+                _vm.SetSectionVisible(Id, value);
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    /// <summary>Группы рейла навигации (смысловые разделы; скрытые — не показываются).</summary>
+    public IReadOnlyList<NavGroup> NavGroups { get; private set; }
+
+    private readonly List<NavEntry> _navEntries = [];
+
+    private IReadOnlyList<NavGroup> BuildNavGroups()
+    {
+        _navEntries.Clear();
+        var groups = new List<NavGroup>();
+        foreach (var (header, screens) in ScreenCatalog.Grouped)
+        {
+            var visible = screens.Where(s => NavigationVisibility.IsVisible(s.Id, _clientSettings.Navigation)).ToList();
+            if (visible.Count == 0)
+                continue;
+            var group = new NavGroup(header, []);
+            foreach (var screen in visible)
+            {
+                var entry = new NavEntry(this, screen);
+                _navEntries.Add(entry);
+                group.Items.Add(entry);
+            }
+            groups.Add(group);
+        }
+        return groups;
+    }
+
+    /// <summary>Видимые экраны рейла в порядке каталога (для переключения клавишами).</summary>
+    public IReadOnlyList<Screen> VisibleNavScreens =>
+        [.. ScreenCatalog.All.Where(s => NavigationVisibility.IsVisible(s.Id, _clientSettings.Navigation))];
+
+    /// <summary>Переключение экранов по порядку (Alt/Ctrl+стрелки).</summary>
+    public void CycleScreens(bool forward) =>
+        Navigate(ScreenCatalog.Cycle(VisibleNavScreens, CurrentScreen, forward));
+
+    // --- этап 12: виджеты главной, видимость разделов, сохранение настроек ---
+
+    private void RebuildDashboard()
+    {
+        DashboardWidgets = DashboardLayout.Resolve(_clientSettings.Dashboard);
+        var ordered = DashboardLayout.ResolveIds(_clientSettings.Dashboard);
+        WidgetOptions =
+        [
+            .. DashboardLayout.Catalog
+                .OrderBy(w => ordered.IndexOf(w.Id) < 0 ? int.MaxValue : ordered.IndexOf(w.Id))
+                .ThenBy(w => DashboardLayout.Catalog.ToList().IndexOf(w))
+                .Select(w => new WidgetOption(this, w.Id, w.Title,
+                    DashboardLayout.IsWidgetEnabled(_clientSettings.Dashboard, w.Id))),
+        ];
+        SectionOptions =
+        [
+            .. ScreenCatalog.All
+                .Where(s => !ScreenCatalog.AlwaysVisible.Contains(s.Id))
+                .Select(s => new SectionOption(this, s.Id.ToString(), s.Title,
+                    NavigationVisibility.IsVisible(s.Id, _clientSettings.Navigation))),
+        ];
+        UpdateGraphVisibility();
+    }
+
+    /// <summary>Чекбокс виджета: показать/скрыть (сохраняется в Dashboard.Enabled).</summary>
+    public void SetWidgetEnabled(string id, bool enabled)
+    {
+        if (enabled)
+        {
+            if (!_clientSettings.Dashboard.Enabled.Contains(id))
+                _clientSettings.Dashboard.Enabled.Add(id);
+        }
+        else
+        {
+            _clientSettings.Dashboard.Enabled.Remove(id);
+        }
+        RebuildDashboard();
+    }
+
+    /// <summary>Порядок виджета ↑↓ (сохраняется в Dashboard.Order).</summary>
+    public void MoveWidget(string id, int delta)
+    {
+        var options = WidgetOptions.ToList();
+        var index = options.FindIndex(o => o.Id == id);
+        var target = index + delta;
+        if (index < 0 || target < 0 || target >= options.Count)
+            return;
+        (options[index], options[target]) = (options[target], options[index]);
+        _clientSettings.Dashboard.Order = [.. options.Select(o => o.Id)];
+        RebuildDashboard();
+    }
+
+    /// <summary>Чекбокс раздела рейла: показать/скрыть (сохраняется в Navigation.Hidden).</summary>
+    public void SetSectionVisible(string screenIdName, bool visible)
+    {
+        if (!Enum.TryParse<ScreenId>(screenIdName, out var id))
+            return;
+        if (visible)
+            _clientSettings.Navigation.Hidden.Remove(screenIdName);
+        else if (!_clientSettings.Navigation.Hidden.Contains(screenIdName))
+            _clientSettings.Navigation.Hidden.Add(screenIdName);
+        NavGroups = BuildNavGroups();
+    }
+
+    // ================= Этап 13: экран «Компоненты», живой граф главной, мастер =================
+
+    /// <summary>Открыть мастер первого запуска (кнопка «Настройки» и первый запуск).</summary>
+    public event Action? OpenWizardRequested;
+
+    public RelayCommand LaunchWizardCommand { get; }
+
+    /// <summary>Диалог выбора файла компонента (code-behind показывает OpenFileDialog).</summary>
+    public event Action<string>? PickComponentFileRequested;
+
+    public IReadOnlyList<ComponentCardView> ComponentCards
+    {
+        get => _componentCards;
+        private set => SetField(ref _componentCards, value);
+    }
+
+    public string ComponentsSummaryText
+    {
+        get => _componentsSummaryText;
+        private set => SetField(ref _componentsSummaryText, value);
+    }
+
+    public string ComponentsStatusText
+    {
+        get => _componentsStatusText;
+        private set => SetField(ref _componentsStatusText, value);
+    }
+
+    public bool IsComponentsSearching
+    {
+        get => _isComponentsSearching;
+        private set => SetField(ref _isComponentsSearching, value);
+    }
+
+    public bool IsComponentsBusy
+    {
+        get => _isComponentsBusy;
+        private set => SetField(ref _isComponentsBusy, value);
+    }
+
+    public RelayCommand ComponentsSearchCommand { get; }
+    public RelayCommandParam<string> ComponentsAdoptCommand { get; }
+    public RelayCommandParam<string> ComponentsRemoveCommand { get; }
+    public RelayCommandParam<string> ComponentsDownloadCommand { get; }
+    public RelayCommand ComponentsCancelDownloadCommand { get; }
+    public RelayCommand ComponentsOpenModulesCommand { get; }
+    public RelayCommandParam<string> ComponentsPickFileCommand { get; }
+
+    /// <summary>Живой виджет «Граф сети» на главной.</summary>
+    public IReadOnlyList<DashboardFlowRow> DashboardFlows
+    {
+        get => _dashboardFlows;
+        private set => SetField(ref _dashboardFlows, value);
+    }
+
+    public string DashboardGraphUpdatedText
+    {
+        get => _dashboardGraphUpdatedText;
+        private set => SetField(ref _dashboardGraphUpdatedText, value);
+    }
+
+    public string DashboardGraphEmptyText
+    {
+        get => _dashboardGraphEmptyText;
+        private set => SetField(ref _dashboardGraphEmptyText, value);
+    }
+
+    /// <summary>Виджет «Статус и подключение»: профиль, режим, узел.</summary>
+    public string DashboardProfileText
+    {
+        get => _dashboardProfileText;
+        private set => SetField(ref _dashboardProfileText, value);
+    }
+
+    public string DashboardModeText
+    {
+        get => _dashboardModeText;
+        private set => SetField(ref _dashboardModeText, value);
+    }
+
+    public string DashboardNodeText
+    {
+        get => _dashboardNodeText;
+        private set => SetField(ref _dashboardNodeText, value);
+    }
+
+    /// <summary>Поиск компонентов в фоне (Task.Run), с прогрессом и отменой.</summary>
+    private async Task RunComponentsSearchAsync()
+    {
+        _componentsSearchCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _componentsSearchCts = cts;
+        IsComponentsSearching = true;
+        ComponentsStatusText = "Поиск компонентов…";
+        try
+        {
+            var options = new ComponentSearchOptions
+            {
+                AppDirectories = [AppContext.BaseDirectory],
+                ComponentsDirectory = _installer.ComponentsDirectory,
+                CoreExePath = string.IsNullOrWhiteSpace(_clientSettings.CoreExePath) ? CoreExePathText : _clientSettings.CoreExePath,
+                PathDirectories = ComponentSearchRoots.PathDirectories(),
+                TypicalDirectories = ComponentSearchRoots.TypicalDirectories(),
+                MaxDepth = 2,
+                ProbeVersions = true,
+            };
+            var progress = new Progress<ComponentSearchProgress>(p => ComponentsStatusText = $"Поиск: {p.ComponentId} — {p.Stage}");
+            var hits = await Task.Run(() => _locator.SearchAsync(options, progress, cts.Token));
+            _componentHits = hits;
+            RebuildComponentCards();
+            ComponentsStatusText = "Поиск завершён.";
+        }
+        catch (OperationCanceledException)
+        {
+            ComponentsStatusText = "Поиск отменён.";
+        }
+        catch (Exception ex)
+        {
+            ComponentsStatusText = "Поиск не удался: " + ex.Message;
+        }
+        finally
+        {
+            IsComponentsSearching = false;
+            _componentsSearchCts = null;
+        }
+    }
+
+    private void RebuildComponentCards()
+    {
+        var rows = new List<WizardComponentRow>();
+        foreach (var spec in ComponentCatalog.Primary.Concat(ComponentCatalog.Auxiliary))
+        {
+            var hit = _componentHits.FirstOrDefault(h => h.ComponentId == spec.Id)
+                ?? ComponentHit.NotFound(spec.Id);
+            rows.Add(WizardComponentRows.FromHit(spec, hit, _clientSettings));
+        }
+        ComponentCards = [.. rows.Select(r => ComponentCardView.FromRow(r))];
+        ComponentsSummaryText = WizardComponentRows.BuildSummaryText(rows);
+    }
+
+    private async Task RunAdoptComponentAsync(string componentId)
+    {
+        if (IsComponentsBusy)
+            return;
+        var hit = _componentHits.FirstOrDefault(h => h.ComponentId == componentId);
+        if (hit is null || !hit.Found)
+        {
+            ShowToast("Компонент не найден — укажите файл вручную.", ToastKind.Info);
+            return;
+        }
+        await RunComponentActionAsync(componentId, async ct =>
+            await _installer.AdoptAsync(hit, _clientSettings, null, ct));
+    }
+
+    private async Task RunDownloadComponentAsync(string componentId)
+    {
+        if (IsComponentsBusy)
+            return;
+        _componentsDownloadCts = new CancellationTokenSource();
+        await RunComponentActionAsync(componentId, async ct =>
+            await _installer.DownloadAsync(componentId, _clientSettings,
+                new Progress<ComponentInstallProgress>(p => ComponentsStatusText = p.Message),
+                _componentsDownloadCts.Token));
+        _componentsDownloadCts = null;
+    }
+
+    private async Task RunComponentActionAsync(string componentId, Func<CancellationToken, Task<ComponentRecord>> action)
+    {
+        IsComponentsBusy = true;
+        ComponentsStatusText = $"Действие с компонентом {componentId}…";
+        try
+        {
+            await action(CancellationToken.None);
+            SettingsChanged?.Invoke();
+            ShowToast("Компонент " + componentId + ": готово.", ToastKind.Success);
+            ComponentsStatusText = string.Empty;
+            _ = RunComponentsSearchAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            ComponentsStatusText = "Действие отменено.";
+        }
+        catch (ComponentInstallException ex)
+        {
+            ComponentsStatusText = ex.Message;
+            ShowToast(ex.Message, ToastKind.Error);
+        }
+        catch (Exception ex)
+        {
+            ComponentsStatusText = "Не удалось выполнить: " + ex.Message;
+            ShowToast(ComponentsStatusText, ToastKind.Error);
+        }
+        finally
+        {
+            IsComponentsBusy = false;
+        }
+    }
+
+    private void RunRemoveComponent(string componentId)
+    {
+        try
+        {
+            _installer.Remove(componentId, _clientSettings);
+            SettingsChanged?.Invoke();
+            ShowToast("Компонент " + componentId + " убран из каталога компонентов.", ToastKind.Info);
+            _ = RunComponentsSearchAsync();
+        }
+        catch (ComponentInstallException ex)
+        {
+            ShowToast(ex.Message, ToastKind.Error);
+        }
+    }
+
+    /// <summary>Файл, выбранный вручную (code-behind): adopt из выбранного пути.</summary>
+    public async Task ComponentFilePickedAsync(string componentId, string path)
+    {
+        var spec = ComponentCatalog.ById(componentId);
+        if (spec is null)
+            return;
+        var hit = new ComponentHit(componentId, true, path, ComponentSource.Manual, null,
+            File.Exists(path) ? new FileInfo(path).Length : null,
+            File.Exists(path) ? new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero) : null);
+        _componentHits = [.. _componentHits.Where(h => h.ComponentId != componentId), hit];
+        await RunAdoptComponentAsync(componentId);
+    }
+
+    /// <summary>Карточка компонента для экрана «Компоненты».</summary>
+    public sealed record ComponentCardView(
+        string Id,
+        string Title,
+        string StateText,
+        string StateKind,
+        string DetailText,
+        bool IsServiceModule,
+        bool HasDownloadSource,
+        bool IsInstalled,
+        bool Found)
+    {
+        public static ComponentCardView FromRow(WizardComponentRow row) => new(
+            row.ComponentId,
+            row.Title,
+            row.StateText,
+            row.Found ? (row.IsInstalled ? "Ok" : "Warn") : "Error",
+            row.DetailText,
+            row.IsServiceModule,
+            row.HasDownloadSource,
+            row.IsInstalled,
+            row.Found);
+    }
+
+    /// <summary>Строка потока живого виджета «Граф сети».</summary>
+    public sealed record DashboardFlowRow(string Target, string Via, string Rate, string Volume, string Age);
+
+    /// <summary>Выбор каталога ядра (диалог в code-behind).</summary>
+    public void SetCoreDir(string path) => CoreDirText = path;
+
+    public void SetTestDir(string path) => TestDirText = path;
+
+    public void SetCoreExePath(string path) => CoreExePathText = path;
+
+    public void SetUpdaterExePath(string path) => UpdaterExePathText = path;
+
+    private void SaveSettings()
+    {
+        if (string.IsNullOrWhiteSpace(CoreDirText) || string.IsNullOrWhiteSpace(TestDirText))
+        {
+            SettingsErrorText = "Каталог ядра и тестовый каталог не могут быть пустыми — заполните поля.";
+            return;
+        }
+        SettingsErrorText = string.Empty;
+        _clientSettings.CoreDir = CoreDirText.Trim();
+        _clientSettings.TestDir = TestDirText.Trim();
+        _clientSettings.CoreExePath = string.IsNullOrWhiteSpace(CoreExePathText) ? null : CoreExePathText.Trim();
+        _clientSettings.UpdaterExePath = string.IsNullOrWhiteSpace(UpdaterExePathText) ? null : UpdaterExePathText.Trim();
+        _clientSettings.Theme = Theme;
+        _clientSettings.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
+        _clientSettings.StartMinimizedToTray = StartMinimizedToTray;
+        _clientSettings.Dashboard.Enabled = [.. WidgetOptions.Where(o => o.IsEnabled).Select(o => o.Id)];
+        _clientSettings.Dashboard.Order = [.. WidgetOptions.Select(o => o.Id)];
+        _clientSettings.Navigation.Hidden = [.. SectionOptions.Where(o => !o.IsVisible).Select(o => o.Id)];
+        _aboutText = $"клиент: Bypass Tray {ClientVersion}\nкаталог ядра: {CoreDirText}\nтестовый каталог: {TestDirText}";
+        AboutText = _aboutText;
+        SettingsChanged?.Invoke();
+        ShowToast("Настройки сохранены", ToastKind.Success);
+    }
+
+    /// <summary>Сброс к стандартным: тема, виджеты, разделы, поведение. Пути не сбрасываются (привязаны к машине).</summary>
+    private void ResetSettings()
+    {
+        _clientSettings.Dashboard.Enabled.Clear();
+        _clientSettings.Dashboard.Order.Clear();
+        _clientSettings.Navigation.Hidden.Clear();
+        _clientSettings.MinimizeToTrayOnClose = true;
+        _clientSettings.StartMinimizedToTray = false;
+        MinimizeToTrayOnClose = true;
+        StartMinimizedToTray = false;
+        SetTheme("dark");
+        ThemeChoiceText = "Тёмная";
+        NavGroups = BuildNavGroups();
+        RebuildDashboard();
+        SettingsErrorText = string.Empty;
+        ShowToast("Настройки сброшены к стандартным (пути сохранены)", ToastKind.Info);
+    }
+
+    /// <summary>Выбор рейла обновляется при смене экрана и темы.</summary>
+    private void RaiseNavSelectionChanged()
+    {
+        foreach (var entry in _navEntries)
+            entry.RaiseSelectionChanged();
+    }
+
+    private string _theme = "dark";
+
+    /// <summary>Смена темы: App подменяет словарь палитры и сохраняет настройку.</summary>
+    public event Action<string>? ThemeChanged;
+
+    public string Theme
+    {
+        get => _theme;
+        set => SetTheme(value);
+    }
+
+    private void SetTheme(string theme)
+    {
+        if (theme is not ("dark" or "light"))
+            return;
+        if (SetField(ref _theme, theme))
+        {
+            ThemeChanged?.Invoke(theme);
+            RaiseNavSelectionChanged(); // перекрасить выбор рейла под новую палитру
+        }
+    }
+
+    public RelayCommand ToggleThemeCommand { get; }
+
+    private readonly List<Toast> _toastList = [];
+    private IReadOnlyList<Toast> _toasts = [];
+    private int _toastSeq;
+
+    /// <summary>Уведомления правого нижнего угла (исчезают через ~4 с).</summary>
+    public IReadOnlyList<Toast> Toasts
+    {
+        get => _toasts;
+        private set => SetField(ref _toasts, value);
+    }
+
+    public RelayCommandParam<int> DismissToastCommand { get; }
+
+    public void ShowToast(string message, ToastKind kind)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return;
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            AddToast(message, kind);
+        else
+            dispatcher.BeginInvoke(() => AddToast(message, kind));
+    }
+
+    private void AddToast(string message, ToastKind kind)
+    {
+        var toast = new Toast(++_toastSeq, message, kind);
+        _toastList.Add(toast);
+        while (_toastList.Count > 4)
+            _toastList.RemoveAt(0);
+        Toasts = _toastList.ToList();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            DismissToast(toast.Id);
+        };
+        timer.Start();
+    }
+
+    private void DismissToast(int id)
+    {
+        if (_toastList.RemoveAll(t => t.Id == id) == 0)
+            return;
+        Toasts = _toastList.ToList();
+    }
+
+    private void ApplyGraphModel(BypassTray.Application.Graph.GraphModel model)
+    {
+        GraphModel = model;
+        TrafficPoints = _graph.Traffic;
+        if (SelectedGraphVertexId is { } id && model.Vertices.All(v => v.Id != id))
+            SelectedGraphVertexId = null;
+        UpdateDashboardGraph(model);
+    }
+
+    /// <summary>Живой виджет «Граф сети» на главной: потоки, подписи «куда» и «через что», скорость, объём.</summary>
+    private void UpdateDashboardGraph(BypassTray.Application.Graph.GraphModel model)
+    {
+        var flows = _graph.CurrentFlows;
+        DashboardFlows =
+        [
+            .. flows.Take(12).Select(f => new DashboardFlowRow(
+                $"{f.Target}:{f.Port}",
+                ViaLabel(f.Upstream),
+                FormatRate(f.RxRate, f.TxRate),
+                FormatBytes(f.RxBytes + f.TxBytes),
+                f.AgeMs > 0 ? $"{f.AgeMs / 1000.0:F0} с" : "—")),
+        ];
+        DashboardGraphUpdatedText = "обновлено " + model.BuiltAt.ToLocalTime().ToString("HH:mm:ss");
+        DashboardGraphEmptyText = !_gateway.IsConnected
+            ? "Подключитесь, чтобы видеть трафик."
+            : flows.Count == 0
+                ? "Нет активных потоков через ядро. Напрямую (вне ядра) трафик не отображается — ядро видит только потоки через себя."
+                : string.Empty;
+    }
+
+    /// <summary>«Через что»: только подтверждаемые теги relay ядра; неизвестный — «неизвестно».</summary>
+    private static string ViaLabel(string upstream) => upstream switch
+    {
+        "direct" => "напрямую (через ядро)",
+        "vpn" or "proxy" => "VPN/узел",
+        "block" => "блокировка",
+        "tgws" => "локальный прокси",
+        "zapret" => "zapret2",
+        "" => "неизвестно",
+        _ => "неизвестно (тег: " + upstream + ")",
+    };
+
+    private static string FormatRate(long rx, long tx) =>
+        $"↓ {FormatBytes(rx)}/с ↑ {FormatBytes(tx)}/с";
+
+    private static string FormatBytes(long bytes) => bytes switch
+    {
+        < 1024 => bytes + " Б",
+        < 1024 * 1024 => $"{bytes / 1024.0:F1} КиБ",
+        _ => $"{bytes / 1024.0 / 1024.0:F1} МиБ",
+    };
+
+    /// <summary>Клик по вершине/связи на канвасе (вызывается из GraphCanvas).</summary>
+    public void OnGraphVertexClicked(string vertexId)
+    {
+        SelectedGraphVertexId = vertexId;
+        var vertex = GraphModel?.Vertices.FirstOrDefault(v => v.Id == vertexId);
+        if (vertex is null)
+        {
+            GraphDetailText = "Вершина не найдена в текущей модели.";
+            return;
+        }
+
+        var lines = new List<string>
+        {
+            $"{vertex.Title} ({vertex.Kind})",
+            $"подпись: {vertex.Subtitle}",
+            $"наблюдаемо: {(vertex.Observed ? "да" : "нет")}",
+            vertex.HasError ? $"ОШИБКА: {vertex.ErrorCode} — место отказа: {vertex.Title}" : "ошибок нет",
+            $"источник: {vertex.Source}",
+        };
+        if (vertex.AgeMs is { } ageMs)
+            lines.Add($"давность: {ageMs} мс (age_ms из connections.list)");
+        if (vertex.Protocol is not null)
+            lines.Add($"протокол: {vertex.Protocol}");
+
+        // Правило и причина: routing.state / reachability (методы уже опрашиваются провайдером).
+        lines.Add("Правило: routing.state (routing_active, profile_routes, game_routes, effective).");
+        lines.Add("Причина/резерв: reachability.status (reason, proof, budget_bytes, reserve) — кнопка «Объяснить» вызывает reachability.explain/status.");
+
+        // Связанные события из журнала.
+        var related = _eventJournal.Where(e =>
+            (vertex.Kind is BypassTray.Application.Graph.VertexKind.CoreDecision && e.Topic == "routing.action_required")
+            || (vertex.Kind is BypassTray.Application.Graph.VertexKind.VpnNode && e.Topic == "node.changed"))
+            .TakeLast(5).ToList();
+        if (related.Count > 0)
+            lines.Add("Связанные события: " + string.Join("; ", related.Select(e => $"{e.Topic} (seq {e.Seq})")));
+
+        GraphDetailText = string.Join("\n", lines);
+    }
+
+    public void OnGraphEdgeClicked(BypassTray.Application.Graph.GraphEdge edge)
+    {
+        SelectedGraphVertexId = null;
+        GraphDetailText = $"Связь {edge.From} → {edge.To}: стиль {edge.Style}, наблюдаемо: {(edge.Observed ? "да" : "нет")}.\n"
+            + "Пунктир — правило (routing.state), тонкая — решение ядра (reachability/routing effective), сплошная — наблюдаемый поток (connections.list).";
+    }
+
+    private void ApplyGraphFilter()
+    {
+        int? minutes = null;
+        if (!string.IsNullOrWhiteSpace(FilterTimeMinutesText) && int.TryParse(FilterTimeMinutesText.Trim(), out var parsed) && parsed > 0)
+            minutes = parsed;
+        _graph.Filter = new BypassTray.Application.Graph.GraphFilter(
+            string.IsNullOrWhiteSpace(FilterProtocol) ? null : FilterProtocol.Trim().ToLowerInvariant(),
+            string.IsNullOrWhiteSpace(FilterPath) ? null : FilterPath.Trim().ToLowerInvariant(),
+            null, // сервис: ядро не привязывает потоки к сервисам routing_catalog — фильтр не показываем как рабочий
+            minutes,
+            FilterErrorsOnly);
+    }
+
+    private void TogglePauseView()
+    {
+        IsViewPaused = !IsViewPaused;
+        _graph.SetPaused(IsViewPaused);
+        GraphDiffText = IsViewPaused
+            ? "Вид на паузе: визуализация остановлена, подписка на события работает; при возврате — свежий снимок."
+            : string.Empty;
+    }
+
+    private async Task RunCompareViewAsync()
+    {
+        if (IsBusy)
+            return;
+        _compareBefore = _graph.CaptureForCompare();
+        // Ждём один цикл опроса графа, затем сравниваем.
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        var diff = _graph.BuildDiff(_compareBefore);
+        _compareBefore = null;
+        GraphDiffText = $"Сравнение до/после: вершин +{diff.AddedVertices.Count} / −{diff.RemovedVertices.Count}, "
+            + $"изменено {diff.ChangedVertices.Count}, рёбер +{diff.AddedEdges.Count} / −{diff.RemovedEdges.Count}, "
+            + $"наблюдений изменено {diff.ChangedObservations.Count}."
+            + (diff.AddedVertices.Count > 0 ? " Добавлены: " + string.Join(", ", diff.AddedVertices.Take(5).Select(v => v.Title)) : string.Empty)
+            + (diff.RemovedVertices.Count > 0 ? " Удалены: " + string.Join(", ", diff.RemovedVertices.Take(5).Select(v => v.Title)) : string.Empty);
+    }
+
+    private async Task RunExportSnapshotAsync(string filePath)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(filePath) || GraphModel is not { } model)
+            return;
+        IsBusy = true;
+        try
+        {
+            var masker = new BypassTray.Diagnostics.Masking.SecretMasker.Document();
+            var content = filePath.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                ? BypassTray.Application.Graph.SnapshotExporter.ToMarkdown(model, TrafficPoints, masker)
+                : BypassTray.Application.Graph.SnapshotExporter.ToJson(model, TrafficPoints, masker);
+            await File.WriteAllTextAsync(filePath, content);
+            GraphDiffText = $"Снимок экспортирован (обезличен): {filePath}";
+        }
+        catch (Exception ex)
+        {
+            GraphDiffText = "Экспорт не удался: " + ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunExplainGraphVertexAsync()
+    {
+        if (IsBusy || SelectedGraphVertexId is not { } id || GraphModel is null)
+            return;
+        var vertex = GraphModel.Vertices.FirstOrDefault(v => v.Id == id);
+        if (vertex is null)
+            return;
+        IsBusy = true;
+        try
+        {
+            if (vertex.Kind is BypassTray.Application.Graph.VertexKind.CoreDecision)
+            {
+                var status = await _gateway.InvokeAsync("reachability.status", null, CancellationToken.None);
+                GraphDetailText += "\nreachability.status: effective_mode="
+                    + (JsonNodeHelpers.GetString(status?["effective_mode"]) ?? "нет данных")
+                    + ", reason=" + (JsonNodeHelpers.GetString(status?["reason"]) ?? "нет данных")
+                    + ", budget_bytes=" + (status?["budget_bytes"]?.ToString() ?? "нет данных") + ".";
+            }
+            else
+            {
+                // Попытка explain по цели потока: target маскирован ядром — передаём как есть,
+                // отказ ядра показываем честно (не выдумываем решение).
+                var parts = vertex.Title.Split(':', 2);
+                if (parts.Length == 2 && int.TryParse(parts[1].TrimEnd(')'), out var port))
+                {
+                    var parameters = new JsonObject
+                    {
+                        ["host"] = parts[0].Trim(),
+                        ["port"] = port,
+                        ["transport"] = vertex.Protocol ?? "tcp",
+                    };
+                    var result = await _gateway.InvokeAsync("reachability.explain", parameters, CancellationToken.None);
+                    GraphDetailText += "\nreachability.explain: путь="
+                        + (JsonNodeHelpers.GetString(result?["route"]) ?? "unknown")
+                        + ", причина=" + (JsonNodeHelpers.GetString(result?["reason"]) ?? "нет данных") + ".";
+                }
+                else
+                    GraphDetailText += "\nreachability.explain: цель потока маскирована ядром — explain по ней недоступен; см. reachability.status.";
+            }
+        }
+        catch (CoreCallException ex)
+        {
+            GraphDetailText += "\nОшибка объяснения: " + ex.Error.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>Обновить маркеры из реальных ответов ядра (только при открытом графе/экране).</summary>
+    public async Task RefreshMarkersAsync()
+    {
+        if (!_gateway.IsConnected || IsBusy)
+            return;
+        try
+        {
+            var health = await _gateway.InvokeAsync("core.health", null, CancellationToken.None);
+            _markers.Update("core.health", health);
+            var state = await _gateway.InvokeAsync("state.get", null, CancellationToken.None);
+            _markers.Update("state.get", state?["data"] as JsonNode);
+            _markers.Update("state.get.instance_id", JsonNodeHelpers.GetString(state?["instance_id"]) is { } iid
+                ? JsonValue.Create(iid) : null);
+            var routing = await _gateway.InvokeAsync("routing.state", null, CancellationToken.None);
+            _markers.Update("routing.state", routing);
+            var reach = await _gateway.InvokeAsync("reachability.status", null, CancellationToken.None);
+            _markers.Update("reachability.status", reach);
+            var quality = await _gateway.InvokeAsync("quality.nodes", null, CancellationToken.None);
+            _markers.Update("quality.nodes", quality);
+            var modules = await _gateway.InvokeAsync("modules.list", null, CancellationToken.None);
+            _markers.Update("modules.list", modules);
+            var jobs = await _gateway.InvokeAsync("jobs.list", null, CancellationToken.None);
+            _markers.Update("jobs.list", jobs);
+            _markers.IsStale = _gateway.State is CoreConnectionState.Stale or CoreConnectionState.Error;
+            RefreshMarkerRows();
+            MarkersStatusText = $"маркеров: {MarkerRows.Count}; обновлено: {DateTimeOffset.Now:HH:mm:ss}";
+        }
+        catch (CoreCallException ex)
+        {
+            _markers.ObserveErrorCode(ex.Error.Kind);
+            MarkersStatusText = "Ошибка чтения маркеров: " + ex.Error.Message;
+        }
+    }
+
+    private void RefreshMarkerRows()
+    {
+        MarkerRows = [.. _markers.Entries().Select(e => new MarkerRow(
+            e.Def.Group.ToString(),
+            e.Def.Path,
+            e.Def.DescriptionRu,
+            e.DisplayValue,
+            e.Previous.Display,
+            e.ChangedAt?.ToLocalTime().ToString("HH:mm:ss") ?? "—",
+            e.Source,
+            e.Stale ? "устарело" : "свежо",
+            e.Computed ? "вычислено" : string.Empty))];
+        PinMarkerCommand.RaiseCanExecuteChanged();
+    }
+
+    private void PinSelectedMarker()
+    {
+        if (SelectedMarkerIndex < 0 || SelectedMarkerIndex >= MarkerRows.Count)
+            return;
+        var row = MarkerRows[SelectedMarkerIndex];
+        PinnedMarkerText = $"📌 {row.Path} ({row.Group}): {row.Current} — {row.Description} (источник: {row.Source})";
+    }
+
+
+    // ================= Экран «Профили» (этап 4) =================
+
+    /// <summary>Перечитать данные профилей: settings.get, routing.state, reachability.status, connection.nodes.</summary>
+    private async Task RefreshProfilesAsync()
+    {
+        if (!_gateway.IsConnected || IsBusy)
+            return;
+        try
+        {
+            var settings = await _gateway.InvokeAsync("settings.get", null, CancellationToken.None);
+            var data = RoutingProfilesData.FromSettings(settings);
+            var routing = await _gateway.InvokeAsync("routing.state", null, CancellationToken.None);
+            var reach = await _gateway.InvokeAsync("reachability.status", null, CancellationToken.None);
+            var nodesResult = await _gateway.InvokeAsync("connection.nodes", null, CancellationToken.None);
+
+            _profilesData = data;
+            _coreNodes = (nodesResult?["nodes"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+            var reachMode = JsonNodeHelpers.GetString(reach?["mode"]);
+            _reachabilityActive = reachMode is not null and not "off";
+
+            var signature = string.Join("|", data.Profiles.Keys.Order())
+                + "#" + data.Active + "#" + data.ConfigRev
+                + "#" + string.Join(",", data.Catalog.Keys.Order());
+            if (signature != _profilesSignature)
+            {
+                _profilesSignature = signature;
+                var previousId = SelectedProfile?.Id;
+                Profiles = [.. data.Profiles.Values
+                    .Select(p => new RoutingProfileView(
+                        p.Id,
+                        p.Name,
+                        p.Rules.Count,
+                        p.Id == data.Active,
+                        p.Id == data.Active ? "активный" : string.Empty))
+                    .OrderBy(p => p.Id)];
+                ServiceOptions = [.. data.Catalog.Keys.Concat(RoutingRuleValidator.BuiltinServices).Distinct().Order()];
+                SelectedProfile = Profiles.FirstOrDefault(p => p.Id == previousId) ?? Profiles.FirstOrDefault();
+                var catalogView = ServiceCatalogModel.Build(settings);
+                CatalogText = catalogView.CatalogText;
+                CatalogMetaText = catalogView.MetaText;
+            }
+
+            var automationView = AutomationModel.Build(settings, routing, reach);
+            AutomationText = automationView.SummaryText;
+            if (settings?["settings"]?["automation"] is JsonObject savedAuto)
+            {
+                AutoPreset = JsonNodeHelpers.GetString(savedAuto["preset"]) ?? AutoPreset;
+                AutoDefaultPath = JsonNodeHelpers.GetString(savedAuto["default_path"]) ?? AutoDefaultPath;
+                AutoBudget = JsonNodeHelpers.GetString(savedAuto["budget"]) ?? AutoBudget;
+                AutoCapture = JsonNodeHelpers.GetString(savedAuto["capture"]) ?? AutoCapture;
+                if (savedAuto["pool"]?["max_ready"] is JsonValue mv && mv.TryGetValue(out int mr))
+                    AutoMaxReadyText = mr.ToString();
+            }
+
+            var pending = routing?["profile_pending"] is JsonValue pv && pv.TryGetValue(out bool isPending) && isPending;
+            HasPendingRestart = pending;
+            PendingRestartText = pending
+                ? "Изменения применятся после перезапуска сеанса/нового подключения; активные соединения не прерываются. "
+                    + "Кнопка «Перезапустить» — только по явному нажатию."
+                : string.Empty;
+
+            ProfilesStatusText = $"Активный профиль: {(data.Active.Length > 0 ? data.Active : "не выбран (стандартная политика)")}; "
+                + $"config_rev: {data.ConfigRev}; routing_active: {JsonNodeHelpers.GetString(routing?["routing_active"]) ?? "нет данных"}.";
+            RebuildPreview();
+            RevalidateRules();
+            CheckActionExpiry();
+        }
+        catch (CoreCallException ex)
+        {
+            ProfilesStatusText = "Ошибка чтения профилей: " + ex.Error.Message;
+        }
+    }
+
+    /// <summary>Проверить истечение карточки action_required (таймер до expires_at_ms).</summary>
+    private void CheckActionExpiry()
+    {
+        if (_actionRequired.IsExpired())
+            _ = ExpireActionCardAsync();
+    }
+
+    private async Task ExpireActionCardAsync()
+    {
+        var message = await _actionRequired.ExpireAsync(CancellationToken.None);
+        if (message.Length > 0)
+            ProfilesStatusText = message;
+    }
+
+    private void ApplyActionCard(ActionRequiredCard? card)
+    {
+        ActionCard = card;
+        RespondAllowOnceCommand.RaiseCanExecuteChanged();
+        RespondChangeProfileCommand.RaiseCanExecuteChanged();
+        RespondIgnoreCommand.RaiseCanExecuteChanged();
+    }
+
+    private void LoadRuleDraft(string? profileId)
+    {
+        if (profileId is not null && _profilesData.Profiles.TryGetValue(profileId, out var profile))
+            _ruleDraft = [.. profile.Rules];
+        else
+            _ruleDraft = [];
+        SelectedRuleIndex = _ruleDraft.Count > 0 ? 0 : -1;
+        RefreshRuleTexts();
+        RevalidateRules();
+        RebuildPreview();
+    }
+
+    private void LoadRuleEditorFromDraft(int index)
+    {
+        if (index >= 0 && index < _ruleDraft.Count && _ruleDraft[index] is { } rule)
+        {
+            SelectedService = rule.Service ?? "(нет)";
+            DomainsText = string.Join(", ", rule.Domains);
+            SelectedPath = rule.Path;
+            ProcessText = rule.Process ?? string.Empty;
+            GamePortText = rule.GamePort?.ToString() ?? string.Empty;
+            ServerText = rule.Server ?? string.Empty;
+        }
+        else
+        {
+            SelectedService = "(нет)";
+            DomainsText = string.Empty;
+            SelectedPath = "vpn";
+            ProcessText = string.Empty;
+            GamePortText = string.Empty;
+            ServerText = string.Empty;
+        }
+        UpdateRuleCommand.RaiseCanExecuteChanged();
+        RemoveRuleCommand.RaiseCanExecuteChanged();
+    }
+
+    private RoutingRule BuildRuleFromEditor()
+    {
+        var domains = DomainsText
+            .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        int? gamePort = null;
+        if (!string.IsNullOrWhiteSpace(GamePortText))
+            gamePort = int.TryParse(GamePortText.Trim(), out var gp) ? gp : 0; // 0 — невалидное значение покажет валидатор
+        var service = SelectedService is null or "(нет)" ? null : SelectedService.Trim();
+        return new RoutingRule(
+            string.IsNullOrEmpty(service) ? null : service,
+            domains,
+            SelectedPath,
+            string.IsNullOrWhiteSpace(ProcessText) ? null : ProcessText.Trim(),
+            gamePort,
+            string.IsNullOrWhiteSpace(ServerText) ? null : ServerText.Trim());
+    }
+
+    private void RevalidateRules()
+    {
+        var issues = new List<RoutingRuleIssue>();
+        foreach (var rule in _ruleDraft)
+            issues.AddRange(RoutingRuleValidator.ValidateRule(rule, _profilesData, _coreNodes, _reachabilityActive));
+        if (SelectedProfile is { } profile && _profilesData.Profiles.TryGetValue(profile.Id, out var entry))
+            issues.AddRange(RoutingRuleValidator.ValidateProfileConflicts(entry with { Rules = _ruleDraft }));
+        RuleIssuesText = issues.Count == 0
+            ? "Ошибок валидации нет."
+            : string.Join("\n", issues.Select(i => (i.Severity == RoutingIssueSeverity.Error ? "Ошибка: " : "Предупреждение: ") + i.Text));
+        WriteProfilesCommand.RaiseCanExecuteChanged();
+    }
+
+    private bool HasRuleErrors() =>
+        _ruleDraft.Any(r => RoutingRuleValidator.ValidateRule(r, _profilesData, _coreNodes, _reachabilityActive)
+            .Any(i => i.Severity == RoutingIssueSeverity.Error));
+
+    private void RebuildPreview()
+    {
+        if (SelectedProfile is not { } profile || _profilesData.Profiles.Count == 0)
+        {
+            PreviewText = "Изменений нет: предпросмотр появится после правки.";
+            return;
+        }
+        var patch = RoutingProfilesEditor.SetRulesPatch(profile.Id, _ruleDraft)(_profilesData);
+        PreviewText = RoutingProfilesEditor.BuildPreview(_profilesData, patch);
+    }
+
+    private async Task RunWriteProfilesAsync()
+    {
+        if (IsBusy)
+            return;
+        // Отложенный CRUD-патч (создать/переименовать/дублировать/удалить/переключить)
+        // имеет приоритет над правкой правил.
+        Func<RoutingProfilesData, JsonObject>? builder = _pendingPatchBuilder;
+        string description = _pendingPatchDescription ?? "Изменение профилей";
+        if (builder is null)
+        {
+            if (SelectedProfile is not { } profile)
+                return;
+            if (HasRuleErrors())
+            {
+                ProfilesStatusText = "Запись заблокирована: есть ошибки валидации правил (см. список ниже).";
+                return;
+            }
+            builder = RoutingProfilesEditor.SetRulesPatch(profile.Id, _ruleDraft);
+            description = $"Правила профиля {profile.Id}";
+        }
+        IsBusy = true;
+        try
+        {
+            var outcome = await _profiles.WriteAsync(builder, description, CancellationToken.None);
+            ApplyWriteOutcome(outcome);
+            _pendingPatchBuilder = null;
+            _pendingPatchDescription = null;
+            await RefreshProfilesAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunReapplyProfilesAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var outcome = await _profiles.ReapplyDraftAsync(CancellationToken.None);
+            ApplyWriteOutcome(outcome);
+            if (outcome.Success)
+            {
+                _pendingPatchBuilder = null;
+                _pendingPatchDescription = null;
+            }
+            await RefreshProfilesAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void ApplyWriteOutcome(RoutingWriteOutcome outcome)
+    {
+        ProfilesStatusText = outcome.Message
+            + (outcome.VerifyText is null ? string.Empty : "\n" + outcome.VerifyText);
+        HasPendingRestart = outcome.Pending;
+        if (outcome.Pending)
+            PendingRestartText = "Изменения применятся после перезапуска сеанса/нового подключения; "
+                + "активные соединения не прерываются. Кнопка «Перезапустить» — только по явному нажатию.";
+    }
+
+    private void RunCreateProfile()
+    {
+        if (SelectedProfile is null && Profiles.Count == 0 && _profilesData.Profiles.Count == 0)
+        {
+            // первый профиль: данные ещё не перечитаны — используем введённые значения
+        }
+        var id = NewProfileId.Trim();
+        var name = string.IsNullOrWhiteSpace(NewProfileName) ? id : NewProfileName.Trim();
+        if (!RoutingRuleValidator.IsValidProfileId(id))
+        {
+            ProfilesStatusText = "Недопустимый id профиля: латиница/цифры, первая буква — латинская/цифра, "
+                + "допустимы . _ -, длина ≤ 64.";
+            return;
+        }
+        if (_profilesData.Profiles.ContainsKey(id))
+        {
+            ProfilesStatusText = $"Профиль с id «{id}» уже существует.";
+            return;
+        }
+        ApplyProfileChange(RoutingProfilesEditor.CreateProfilePatch(id, name), $"Создан профиль {id}");
+        NewProfileId = string.Empty;
+        NewProfileName = string.Empty;
+    }
+
+    private void RunRenameProfile()
+    {
+        if (SelectedProfile is not { } profile)
+            return;
+        var newName = RenameNameText.Trim();
+        if (newName.Length == 0 || newName.Length > 128)
+        {
+            ProfilesStatusText = "Имя профиля: непустая строка до 128 символов.";
+            return;
+        }
+        ApplyProfileChange(RoutingProfilesEditor.RenameProfilePatch(profile.Id, newName),
+            $"Переименован профиль {profile.Id}");
+        RenameNameText = string.Empty;
+    }
+
+    private void RunDuplicateProfile()
+    {
+        if (SelectedProfile is not { } profile)
+            return;
+        var newId = DuplicateIdText.Trim();
+        if (!RoutingRuleValidator.IsValidProfileId(newId))
+        {
+            ProfilesStatusText = "Недопустимый id для копии: латиница/цифры, ≤ 64 символов.";
+            return;
+        }
+        if (_profilesData.Profiles.ContainsKey(newId))
+        {
+            ProfilesStatusText = $"Профиль с id «{newId}» уже существует.";
+            return;
+        }
+        ApplyProfileChange(RoutingProfilesEditor.DuplicateProfilePatch(profile.Id, newId),
+            $"Профиль {profile.Id} продублирован в {newId}");
+        DuplicateIdText = string.Empty;
+    }
+
+    private void RunDeleteProfile()
+    {
+        if (SelectedProfile is not { } profile)
+            return;
+        string? replacement = null;
+        if (_profilesData.Active == profile.Id)
+        {
+            // удаление активного: предложить замену из списка или "" (стандартная политика)
+            replacement = DeleteReplacementText.Trim();
+            if (replacement.Length > 0 && !_profilesData.Profiles.ContainsKey(replacement))
+            {
+                ProfilesStatusText = $"Замена «{replacement}» — неизвестный профиль: выберите другой id из списка "
+                    + "или оставьте пустым (стандартная политика).";
+                return;
+            }
+        }
+        ApplyProfileChange(RoutingProfilesEditor.DeleteProfilePatch(profile.Id, replacement),
+            $"Удалён профиль {profile.Id}");
+        DeleteReplacementText = string.Empty;
+    }
+
+    private void RunActivateProfile()
+    {
+        if (SelectedProfile is not { } profile)
+            return;
+        // переключение шлёт ТОЛЬКО routing_active
+        ApplyProfileChange(RoutingProfilesEditor.SwitchActivePatch(profile.Id),
+            $"Активный профиль: {profile.Id}");
+    }
+
+    private void ApplyProfileChange(Func<RoutingProfilesData, JsonObject> buildPatch, string description)
+    {
+        try
+        {
+            var patch = buildPatch(_profilesData);
+            PreviewText = RoutingProfilesEditor.BuildPreview(_profilesData, patch);
+            ProfilesStatusText = $"Черновик: {description}. Нажмите «Записать изменения», чтобы сохранить в настройки.";
+            _pendingPatchDescription = description;
+            _pendingPatchBuilder = buildPatch;
+        }
+        catch (InvalidOperationException ex)
+        {
+            ProfilesStatusText = ex.Message;
+        }
+    }
+
+    private string? _pendingPatchDescription;
+    private Func<RoutingProfilesData, JsonObject>? _pendingPatchBuilder;
+
+    private void RunAddRule()
+    {
+        if (SelectedProfile is null)
+            return;
+        _ruleDraft.Add(BuildRuleFromEditor());
+        SelectedRuleIndex = _ruleDraft.Count - 1;
+        RefreshRuleTexts();
+        RevalidateRules();
+        RebuildPreview();
+    }
+
+    private void RunUpdateRule()
+    {
+        if (SelectedProfile is null || SelectedRuleIndex < 0 || SelectedRuleIndex >= _ruleDraft.Count)
+            return;
+        _ruleDraft[SelectedRuleIndex] = BuildRuleFromEditor();
+        RefreshRuleTexts();
+        RevalidateRules();
+        RebuildPreview();
+    }
+
+    private void RunRemoveRuleAt(int index)
+    {
+        SelectedRuleIndex = index;
+        RunRemoveRule();
+    }
+
+    private void RunRemoveRule()
+    {
+        if (SelectedProfile is null || SelectedRuleIndex < 0 || SelectedRuleIndex >= _ruleDraft.Count)
+            return;
+        _ruleDraft.RemoveAt(SelectedRuleIndex);
+        SelectedRuleIndex = _ruleDraft.Count > 0 ? Math.Min(SelectedRuleIndex, _ruleDraft.Count - 1) : -1;
+        RefreshRuleTexts();
+        if (SelectedRuleIndex >= 0)
+            LoadRuleEditorFromDraft(SelectedRuleIndex);
+        RevalidateRules();
+        RebuildPreview();
+    }
+
+    private async Task RunSaveAutomationAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            int? maxReady = int.TryParse(AutoMaxReadyText.Trim(), out var mr) ? mr : null;
+            var poolAllow = string.IsNullOrWhiteSpace(AutoPoolAllowText)
+                ? null
+                : AutoPoolAllowText.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var outcome = await _automation.PatchAsync(
+                AutoPreset, AutoDefaultPath, AutoBudget, maxReady, poolAllow, AutoCapture, null, false,
+                CancellationToken.None);
+            ProfilesStatusText = outcome.Message;
+            await RefreshProfilesAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunRespondAsync(string action)
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var outcome = await _actionRequired.RespondAsync(action, null, null, CancellationToken.None);
+            ProfilesStatusText = outcome.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunRespondChangeProfileAsync()
+    {
+        if (IsBusy)
+            return;
+        var profileId = SelectedProfile?.Id;
+        if (profileId is null)
+        {
+            ProfilesStatusText = "Для «Сменить профиль» выберите профиль в списке (патч routing_active).";
+            return;
+        }
+        IsBusy = true;
+        try
+        {
+            var patch = new JsonObject { ["routing_active"] = profileId };
+            var outcome = await _actionRequired.RespondAsync(
+                "change_profile", patch, _profilesData.ConfigRev, CancellationToken.None);
+            ProfilesStatusText = outcome.Message;
+            await RefreshProfilesAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunImportCatalogAsync(string filePath)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(filePath))
+            return;
+        IsBusy = true;
+        try
+        {
+            var outcome = await _catalog.ImportAsync(filePath, _profilesData.ConfigRev, CancellationToken.None);
+            ProfilesStatusText = outcome.Message;
+            await RefreshProfilesAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunRollbackCatalogAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var outcome = await _catalog.RollbackAsync(CancellationToken.None);
+            ProfilesStatusText = outcome.Message;
+            await RefreshProfilesAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunExplainDecisionAsync()
+    {
+        if (IsBusy)
+            return;
+        var host = ExplainHostText.Trim();
+        if (host.Length == 0 || !int.TryParse(ExplainPortText.Trim(), out var port) || port is < 1 or > 65535)
+        {
+            ExplainText = "Для проверки решения нужны host и порт (1..65535), transport tcp/udp.";
+            return;
+        }
+        IsBusy = true;
+        try
+        {
+            var parameters = new JsonObject
+            {
+                ["host"] = host,
+                ["port"] = port,
+                ["transport"] = ExplainTransport,
+            };
+            var result = await _gateway.InvokeAsync("reachability.explain", parameters, CancellationToken.None);
+            var route = JsonNodeHelpers.GetString(result?["route"]);
+            var reason = JsonNodeHelpers.GetString(result?["reason"]);
+            var confidence = JsonNodeHelpers.GetString(result?["confidence"]);
+            if (!string.IsNullOrEmpty(route))
+            {
+                ExplainText = $"reachability.explain: путь «{route}», причина: {reason ?? "нет данных"}, "
+                    + $"достоверность: {confidence ?? "нет данных"}. Это решение ядра для цели.";
+            }
+            else
+            {
+                // explain не покрыл цель — честно показать итоговое решение ядра
+                var routing = await _gateway.InvokeAsync("routing.state", null, CancellationToken.None);
+                ExplainText = "reachability.explain не покрыл цель (unknown). Итоговое решение ядра: "
+                    + RoutingProfilesEditorFormat.Effective(routing) + " "
+                    + RoutingProfilesEditorFormat.ProfileRoutes(routing);
+            }
+        }
+        catch (CoreCallException ex)
+        {
+            ExplainText = "Ошибка проверки решения: " + ex.Error.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunRestartPendingAsync()
+    {
+        if (IsBusy)
+            return;
+        var answer = MessageBox.Show(
+            "Перезапустить сеанс, чтобы применить изменения профиля?\n"
+            + "Активные соединения не прерываются до момента перезапуска; изменения профиля "
+            + "применятся новым поколением сеанса.",
+            "Bypass Tray — перезапуск", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _session.RestartAsync(CancellationToken.None);
+            ProfilesStatusText = result.Message;
+            HasStaleDraft = result.Outcome == SessionCommandOutcome.StaleRevision;
+            await RefreshProfilesAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    // ================= Этап 6: экран «Модули», tg-ws-proxy, zapret2, матрица =================
+
+    public IReadOnlyList<ModuleCard> ModuleCards
+    {
+        get => _moduleCards;
+        private set => SetField(ref _moduleCards, value);
+    }
+
+    public ModuleCard? SelectedModule
+    {
+        get => _selectedModule;
+        set
+        {
+            if (SetField(ref _selectedModule, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasSelectedModule)));
+                RunModuleCheckCommand.RaiseCanExecuteChanged();
+                EnableModuleCommand.RaiseCanExecuteChanged();
+                DisableModuleCommand.RaiseCanExecuteChanged();
+                ModuleStartCommand.RaiseCanExecuteChanged();
+                ModuleStopCommand.RaiseCanExecuteChanged();
+                ModuleRestartCommand.RaiseCanExecuteChanged();
+                SelectModuleProfileCommand.RaiseCanExecuteChanged();
+                UpdateModuleSettingsCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>Выбран ли модуль (видимость панели настроек).</summary>
+    public bool HasSelectedModule => SelectedModule is not null;
+
+    public IReadOnlyList<ModuleCheckStep> ModuleCheckSteps
+    {
+        get => _moduleCheckSteps;
+        private set
+        {
+            if (SetField(ref _moduleCheckSteps, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasModuleCheckSteps)));
+        }
+    }
+
+    /// <summary>Есть ли шаги проверки модуля (иначе список шагов на экране скрыт).</summary>
+    public bool HasModuleCheckSteps => ModuleCheckSteps.Count > 0;
+
+    public bool ModuleCheckRunning
+    {
+        get => _moduleCheckRunning;
+        private set
+        {
+            if (SetField(ref _moduleCheckRunning, value))
+            {
+                CancelModuleCheckCommand.RaiseCanExecuteChanged();
+                RunModuleCheckCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string ModuleStatusText
+    {
+        get => _moduleStatusText;
+        private set => SetField(ref _moduleStatusText, value);
+    }
+
+    public string ModuleCheckSummary
+    {
+        get => _moduleCheckSummary;
+        private set => SetField(ref _moduleCheckSummary, value);
+    }
+
+    /// <summary>Пустое состояние: модули не установлены.</summary>
+    public bool ModulesEmpty
+    {
+        get => _modulesEmpty;
+        private set => SetField(ref _modulesEmpty, value);
+    }
+
+    public string ModuleProfileText { get; set; } = string.Empty;
+    public string ModuleSettingsHostText { get; set; } = "127.0.0.1";
+    public string ModuleSettingsPortText { get; set; } = string.Empty;
+    public string ModuleSettingsPolicyText { get; set; } = "off";
+
+    public IReadOnlyList<string> TgwsCandidates
+    {
+        get => _tgwsCandidates;
+        private set => SetField(ref _tgwsCandidates, value);
+    }
+
+    public TgwsCard? Tgws
+    {
+        get => _tgws;
+        private set
+        {
+            if (SetField(ref _tgws, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasTgws)));
+        }
+    }
+
+    /// <summary>Есть ли кандидат tg-ws-proxy (видимость карточки).</summary>
+    public bool HasTgws => Tgws is not null;
+
+    /// <summary>Отображение tg:// ссылки: показывается один раз; в журнал/настройки/ошибки не попадает.</summary>
+    public string TgwsLinkText
+    {
+        get => _tgwsLinkText;
+        private set => SetField(ref _tgwsLinkText, value);
+    }
+
+    /// <summary>Галочка «Telegram ответил»: без неё статус — «Telegram не проверен».</summary>
+    public bool TgwsUserConfirmed
+    {
+        get => _tgwsVerification == TgwsVerification.UserConfirmed;
+        set
+        {
+            _tgwsVerification = value ? TgwsVerification.UserConfirmed : TgwsVerification.NotChecked;
+            if (Tgws is not null)
+                Tgws = Tgws with { Verification = _tgwsVerification };
+            TgwsStatusText = Tgws?.TelegramStatus ?? string.Empty;
+        }
+    }
+
+    public string TgwsStatusText
+    {
+        get => _tgwsStatusText;
+        private set => SetField(ref _tgwsStatusText, value);
+    }
+
+    public ZapretSectionState? Zapret
+    {
+        get => _zapret;
+        private set
+        {
+            if (SetField(ref _zapret, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasZapret)));
+                ZapretCompareCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>Есть ли секция zapret2 (видимость).</summary>
+    public bool HasZapret => Zapret is not null;
+
+    public string ZapretText
+    {
+        get => _zapretText;
+        private set => SetField(ref _zapretText, value);
+    }
+
+    public string ZapretCompareText
+    {
+        get => _zapretCompareText;
+        private set => SetField(ref _zapretCompareText, value);
+    }
+
+    public IReadOnlyList<MatrixRow> MatrixRows
+    {
+        get => _matrixRows;
+        private set => SetField(ref _matrixRows, value);
+    }
+
+    public MatrixRow? SelectedMatrixRow
+    {
+        get => _selectedMatrixRow;
+        set
+        {
+            if (SetField(ref _selectedMatrixRow, value))
+                MatrixProbeCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string MatrixText
+    {
+        get => _matrixText;
+        private set => SetField(ref _matrixText, value);
+    }
+
+    /// <summary>Контрольная цель для проб матрицы (host из quality_test_targets или введённая).</summary>
+    public string MatrixTargetText { get; set; } = string.Empty;
+
+    public string NetworkDiffText
+    {
+        get => _networkDiffText;
+        private set => SetField(ref _networkDiffText, value);
+    }
+
+    public string GameProbeText
+    {
+        get => _gameProbeText;
+        private set => SetField(ref _gameProbeText, value);
+    }
+
+    private async Task RefreshModulesAsync()
+    {
+        if (!_gateway.IsConnected || IsBusy)
+            return;
+        try
+        {
+            var list = await _gateway.InvokeAsync("modules.list", null, CancellationToken.None);
+            _modulesEmpty = ModuleCardModel.IsEmpty(list);
+            var runtime = await _gateway.InvokeAsync("modules.runtime.status", null, CancellationToken.None);
+
+            // Настройки по каждому модулю: FEATURE_UNAVAILABLE — у сервисов без адаптера;
+            // карточка честно показывает «нет данных».
+            var settingsByModule = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var module in (list?["modules"] as JsonArray)?.OfType<JsonObject>() ?? [])
+            {
+                var id = JsonNodeHelpers.GetString(module["id"]);
+                if (id is null)
+                    continue;
+                try
+                {
+                    settingsByModule[id] = await _gateway.InvokeAsync("modules.settings.get",
+                        new JsonObject { ["module_id"] = id }, CancellationToken.None);
+                }
+                catch (CoreCallException)
+                {
+                    settingsByModule[id] = null;
+                }
+            }
+
+            ModuleCards = ModuleCardModel.Build(list, runtime, settingsByModule, DateTimeOffset.Now);
+            if (SelectedModule is not null && ModuleCards.All(c => c.Id != SelectedModule.Id))
+                SelectedModule = null;
+
+            var candidates = TgwsModel.FindCandidates(list);
+            TgwsCandidates = [.. candidates.Select(c => JsonNodeHelpers.GetString(c["id"]) ?? "?")];
+            await RefreshTgwsCardAsync(candidates.Count > 0 ? candidates[0] : null, runtime);
+            await RefreshZapretAsync();
+
+            ModuleStatusText = _modulesEmpty
+                ? "Модули не установлены: проверьте комплект/модули (modules.list пуст). Нажмите «Обновить»."
+                : $"Модулей: {ModuleCards.Count}; обновлено: {DateTimeOffset.Now:HH:mm:ss}.";
+        }
+        catch (CoreCallException ex)
+        {
+            ModuleStatusText = "Ошибка чтения модулей: " + ex.Error.Message;
+        }
+    }
+
+    private async Task RefreshTgwsCardAsync(JsonObject? candidate, JsonNode? runtime)
+    {
+        if (candidate is null)
+        {
+            Tgws = null;
+            _tgwsVerification = TgwsVerification.NotChecked;
+            _tgwsLink.Reset();
+            TgwsLinkText = string.Empty;
+            TgwsStatusText = string.Empty;
+            return;
+        }
+
+        var id = JsonNodeHelpers.GetString(candidate["id"]) ?? "?";
+        JsonNode? settings = null;
+        try
+        {
+            settings = await _gateway.InvokeAsync("modules.settings.get",
+                new JsonObject { ["module_id"] = id }, CancellationToken.None);
+        }
+        catch (CoreCallException)
+        {
+            // Настройки недоступны — карточка покажет значения по умолчанию ядра.
+        }
+
+        var host = JsonNodeHelpers.GetString(settings?["settings"]?["host"]) ?? "127.0.0.1";
+        var port = JsonNodeHelpers.GetString(settings?["settings"]?["port"]) ?? "?";
+        var policy = JsonNodeHelpers.GetString(settings?["settings"]?["launch_policy"]) ?? "off";
+
+        string observed = "нет данных";
+        string readiness = "нет данных";
+        foreach (var item in (runtime?["modules"] as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            if (string.Equals(JsonNodeHelpers.GetString(item["module_id"]), id, StringComparison.OrdinalIgnoreCase))
+            {
+                observed = JsonNodeHelpers.GetString(item["observed"]) ?? observed;
+                readiness = JsonNodeHelpers.GetString(item["readiness"]) ?? readiness;
+            }
+        }
+
+        var portOpen = false;
+        if (int.TryParse(port, out var portNumber))
+        {
+            try
+            {
+                using var connectCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                using var client = new System.Net.Sockets.TcpClient();
+                await client.ConnectAsync(host, portNumber, connectCts.Token);
+                portOpen = true;
+            }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or OperationCanceledException or ArgumentException)
+            {
+                portOpen = false;
+            }
+        }
+
+        Tgws = new TgwsCard(
+            id, host, port, policy, portOpen,
+            "адаптер: tg-ws-proxy (регистрируется ядром; профиль не поддерживается — локальный сервис)",
+            $"runtime: {observed}; готовность: {readiness}",
+            _tgwsVerification);
+        TgwsStatusText = Tgws.TelegramStatus;
+    }
+
+    private async Task RefreshZapretAsync()
+    {
+        JsonNode? getModule = null;
+        try
+        {
+            getModule = await _gateway.InvokeAsync("modules.get",
+                new JsonObject { ["module_id"] = ZapretModel.PackageId }, CancellationToken.None);
+        }
+        catch (CoreCallException)
+        {
+            getModule = null; // модуль не установлен — секция неактивна с причиной
+        }
+
+        JsonNode? runtime = null;
+        JsonNode? settings = null;
+        JsonNode? profiles = null;
+        if (getModule is not null)
+        {
+            try { runtime = await _gateway.InvokeAsync("modules.runtime.status", null, CancellationToken.None); }
+            catch (CoreCallException) { }
+            try
+            {
+                settings = await _gateway.InvokeAsync("modules.settings.get",
+                    new JsonObject { ["module_id"] = ZapretModel.PackageId }, CancellationToken.None);
+            }
+            catch (CoreCallException) { }
+            try
+            {
+                profiles = await _gateway.InvokeAsync("modules.profiles.list",
+                    new JsonObject { ["module_id"] = ZapretModel.PackageId }, CancellationToken.None);
+            }
+            catch (CoreCallException) { }
+        }
+
+        Zapret = ZapretModel.Build(getModule, runtime, settings, profiles);
+        ZapretText = Zapret.Display + "\n" + ZapretModel.PackageVersusPathNote(Zapret);
+    }
+
+    private async Task RunModuleCheckAsync()
+    {
+        if (SelectedModule is not { } module || ModuleCheckRunning)
+            return;
+        ModuleCheckRunning = true;
+        ModuleCheckSteps = [];
+        ModuleCheckSummary = string.Empty;
+        _moduleCheckCts = new CancellationTokenSource();
+        try
+        {
+            var options = new ModuleCheckOptions(
+                ProfileId: string.IsNullOrWhiteSpace(ModuleProfileText) ? null : ModuleProfileText.Trim(),
+                KitDir: null, // updater.modules.apply — только с явным kit_dir (действие пользователя), в цикле проверки не выполняется
+                ConfirmEnable: async (id, _) => MessageBox.Show(
+                    $"Модуль {id} не разрешён. Включить его (modules.enable)?",
+                    "Bypass Tray — проверка модуля", MessageBoxButton.YesNo, MessageBoxImage.Question)
+                    == MessageBoxResult.Yes,
+                AppProbe: (id, ct) => ModuleAppProbe.ProbeAsync(_gateway, id, ct));
+            var progress = new Progress<ModuleCheckStep>(_ => ModuleCheckSteps = [.. _moduleCheck.Steps]);
+            var outcome = await _moduleCheck.RunAsync(module.Id, options, progress, _moduleCheckCts.Token);
+            ModuleCheckSummary = outcome.Message;
+            await RefreshModulesAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            ModuleCheckSummary = "Цикл отменён пользователем.";
+        }
+        catch (CoreCallException ex)
+        {
+            ModuleCheckSummary = "Ошибка: " + ModuleErrorFormatter.Describe(module.Id, ex.Error);
+        }
+        finally
+        {
+            ModuleCheckRunning = false;
+            _moduleCheckCts = null;
+        }
+    }
+
+    private async Task RunEnableModuleAsync()
+    {
+        if (SelectedModule is not { } module)
+            return;
+        // Зависимости из modules.plan — показать до включения.
+        string dependencies = string.Empty;
+        try
+        {
+            var plan = await _gateway.InvokeAsync("modules.plan",
+                new JsonObject { ["module_id"] = module.Id }, CancellationToken.None);
+            var entry = (plan?["plan"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault();
+            if (entry is not null)
+                dependencies = $"зависимости: {string.Join(", ", (entry["requires"] as JsonArray)?.OfType<JsonValue>()
+                    .Select(r => r.GetValue<string>()) ?? [])}; конфликты: {string.Join(", ", (entry["conflicts"] as JsonArray)?.OfType<JsonValue>()
+                        .Select(c => c.GetValue<string>()) ?? [])}";
+        }
+        catch (CoreCallException ex)
+        {
+            dependencies = "план недоступен: " + ex.Error.Message;
+        }
+
+        var answer = MessageBox.Show(
+            $"Включить модуль {module.Id}? (modules.enable)\n{dependencies}",
+            "Bypass Tray — включение модуля", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        await RunModuleMutationAsync("modules.enable", module.Id);
+    }
+
+    private async Task RunDisableModuleAsync()
+    {
+        if (SelectedModule is not { } module)
+            return;
+        // Зависимые сеансы/модули: активный сеанс с этим движком + конфликты из плана.
+        var sessionState = _gateway.CurrentSnapshot.SessionState;
+        var note = sessionState is "running" or "degraded"
+            ? $"Внимание: сеанс активен ({sessionState}). Ядро откажет с BUSY, пока движок сеанса не остановлен."
+            : "Активного сеанса нет.";
+        var answer = MessageBox.Show(
+            $"Отключить модуль {module.Id}? (modules.disable)\n{note}",
+            "Bypass Tray — отключение модуля", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        await RunModuleMutationAsync("modules.disable", module.Id);
+    }
+
+    private async Task RunModuleMutationAsync(string method, string moduleId)
+    {
+        IsBusy = true;
+        try
+        {
+            await _gateway.InvokeAsync(method, new JsonObject { ["module_id"] = moduleId }, CancellationToken.None);
+            ModuleStatusText = $"{method}: выполнено.";
+            await RefreshModulesAsync();
+        }
+        catch (CoreCallException ex)
+        {
+            ModuleStatusText = "Ошибка: " + ModuleErrorFormatter.Describe(moduleId, ex.Error);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunModuleRuntimeAsync(string action)
+    {
+        if (SelectedModule is not { } module)
+            return;
+        IsBusy = true;
+        try
+        {
+            var parameters = new JsonObject { ["module_id"] = module.Id };
+            if (action is "start" or "restart" && !string.IsNullOrWhiteSpace(ModuleProfileText))
+                parameters["profile_id"] = ModuleProfileText.Trim();
+            await _gateway.InvokeAsync("modules.runtime." + action, parameters, CancellationToken.None);
+
+            // После restart — проверка состояния; после stop — освобождение ресурса.
+            var status = await _gateway.InvokeAsync("modules.runtime.status",
+                new JsonObject { ["module_id"] = module.Id }, CancellationToken.None);
+            var entry = (status?["modules"] as JsonArray)?.OfType<JsonObject>()
+                .FirstOrDefault(m => string.Equals(JsonNodeHelpers.GetString(m["module_id"]), module.Id, StringComparison.OrdinalIgnoreCase));
+            var observed = JsonNodeHelpers.GetString(entry?["observed"]) ?? "нет данных";
+            var readiness = JsonNodeHelpers.GetString(entry?["readiness"]);
+            ModuleStatusText = $"modules.runtime.{action}: состояние — {observed}"
+                + (readiness is null ? string.Empty : $"; готовность — {readiness}")
+                + (action == "stop" ? "; ресурс (lease) освобождён после Wait." : string.Empty);
+            await RefreshModulesAsync();
+        }
+        catch (CoreCallException ex)
+        {
+            ModuleStatusText = "Ошибка: " + ModuleErrorFormatter.Describe(module.Id, ex.Error);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunSelectModuleProfileAsync()
+    {
+        if (SelectedModule is not { } module)
+            return;
+        IsBusy = true;
+        try
+        {
+            var profiles = await _gateway.InvokeAsync("modules.profiles.list",
+                new JsonObject { ["module_id"] = module.Id }, CancellationToken.None);
+            var items = (profiles?["profiles"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+            if (items.Count == 0)
+            {
+                ModuleStatusText = "У сервиса нет движковых профилей (локальный сервис): profiles.list пуст.";
+                return;
+            }
+            var profileId = string.IsNullOrWhiteSpace(ModuleProfileText)
+                ? JsonNodeHelpers.GetString(items[0]["id"])
+                : ModuleProfileText.Trim();
+            if (profileId is null)
+            {
+                ModuleStatusText = "Профиль не выбран.";
+                return;
+            }
+
+            var validate = await _gateway.InvokeAsync("modules.profiles.validate", new JsonObject
+            {
+                ["module_id"] = module.Id,
+                ["profile_id"] = profileId,
+            }, CancellationToken.None);
+            var valid = validate?["valid"] is JsonValue vv && vv.TryGetValue(out bool vb) && vb;
+            if (!valid)
+            {
+                ModuleStatusText = "Профиль не прошёл проверку: "
+                    + (JsonNodeHelpers.GetString(validate?["error"]) ?? "без причины");
+                return;
+            }
+
+            await _gateway.InvokeAsync("modules.profiles.select", new JsonObject
+            {
+                ["module_id"] = module.Id,
+                ["profile_id"] = profileId,
+            }, CancellationToken.None);
+            ModuleStatusText = $"Профиль {profileId} выбран (modules.profiles.select).";
+            await RefreshModulesAsync();
+        }
+        catch (CoreCallException ex)
+        {
+            ModuleStatusText = "Ошибка: " + ModuleErrorFormatter.Describe(module.Id, ex.Error);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunUpdateModuleSettingsAsync()
+    {
+        if (SelectedModule is not { } module)
+            return;
+        var patch = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(ModuleSettingsHostText))
+            patch["host"] = ModuleSettingsHostText.Trim();
+        if (int.TryParse(ModuleSettingsPortText.Trim(), out var port) && port is > 0 and <= 65535)
+            patch["port"] = port;
+        if (!string.IsNullOrWhiteSpace(ModuleSettingsPolicyText))
+            patch["launch_policy"] = ModuleSettingsPolicyText.Trim();
+        if (patch.Count == 0)
+        {
+            ModuleStatusText = "Нет изменений для записи (поля формы пусты).";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            await _gateway.InvokeAsync("modules.settings.update", new JsonObject
+            {
+                ["module_id"] = module.Id,
+                ["patch"] = patch,
+            }, CancellationToken.None);
+
+            // После обновления — перечитать modules.get и capabilities.
+            var get = await _gateway.InvokeAsync("modules.get",
+                new JsonObject { ["module_id"] = module.Id }, CancellationToken.None);
+            var capabilities = _gateway.CurrentSnapshot.Capabilities;
+            ModuleStatusText = $"Настройки обновлены (ревизия модуля: {JsonNodeHelpers.GetString(get?["revision"]) ?? "?"}); "
+                + $"capabilities: {string.Join(", ", capabilities.Take(6))}{(capabilities.Count > 6 ? " …" : string.Empty)}.";
+            await RefreshModulesAsync();
+        }
+        catch (CoreCallException ex)
+        {
+            ModuleStatusText = "Ошибка: " + ModuleErrorFormatter.Describe(module.Id, ex.Error);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunShowTgwsLinkAsync()
+    {
+        if (Tgws is not { } tgws)
+            return;
+        var answer = MessageBox.Show(
+            TgwsModel.TrustedClientWarning + "\n\nПоказать ссылку?",
+            "Bypass Tray — tg-ws-proxy", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _gateway.InvokeAsync("modules.credentials.get",
+                new JsonObject { ["module_id"] = tgws.ModuleId }, CancellationToken.None);
+            var link = JsonNodeHelpers.GetString(result?["connection"]?["link"]);
+            var displayed = _tgwsLink.RevealOnce(link);
+            TgwsLinkText = displayed is null
+                ? "Ссылка уже была показана один раз; повторная выдача не выполняется (modules.credentials.get — только по явному действию)."
+                : "Ссылка (показана один раз; не сохраняется в историю/журнал/настройки): " + displayed;
+        }
+        catch (CoreCallException ex)
+        {
+            TgwsLinkText = "Ошибка выдачи параметров: " + ex.Error.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunZapretCompareAsync()
+    {
+        if (Zapret is not { IsActive: true } zapret)
+            return;
+        var answer = MessageBox.Show(
+            "Запустить сравнение стратегий zapret2?\n\n"
+            + "Одинаковый HTTPS-запрос с выключенной и включённой обработкой; замер DNS/TCP/TLS/HTTP. "
+            + "Стратегия будет возвращена после пробы. VPN-сеанс должен быть остановлен (иначе сравнение неоднозначно).",
+            "Bypass Tray — сравнение стратегий", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var targets = await _quality.GetTargetsAsync(CancellationToken.None);
+            if (targets.Count == 0 && !string.IsNullOrWhiteSpace(MatrixTargetText))
+                targets = [MatrixTargetText.Trim()];
+            var vpnActive = _gateway.CurrentSnapshot.SessionState is "running" or "degraded";
+            var (outcome, text) = await _zapretCompare.CompareAsync(targets, vpnActive, zapret.ModuleId, CancellationToken.None);
+            ZapretCompareText = text + "\n" + ZapretCompare.Describe(outcome)
+                + "\nГолос/Discord и видео проверяются отдельно: страница — не то же самое, что голосовой канал.";
+        }
+        catch (CoreCallException ex)
+        {
+            ZapretCompareText = "Ошибка сравнения: " + ex.Error.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunMatrixProbeAsync()
+    {
+        if (SelectedMatrixRow is not { } row)
+            return;
+        IsBusy = true;
+        try
+        {
+            var targets = await _quality.GetTargetsAsync(CancellationToken.None);
+            var target = string.IsNullOrWhiteSpace(MatrixTargetText)
+                ? targets.FirstOrDefault()
+                : MatrixTargetText.Trim();
+            if (string.IsNullOrEmpty(target))
+            {
+                MatrixText = "Не проверено: нет контрольной цели (quality_test_targets пуст или поле цели пусто).";
+                return;
+            }
+
+            var exe = LocateProbeExe();
+            if (exe is null)
+            {
+                MatrixText = "Ошибка: bypass-probe.exe не найден (соберите tools/probe).";
+                return;
+            }
+
+            // Проба по процессу: отдельный тестовый EXE с предсказуемым именем (bypass-probe.exe).
+            var (ok, detail) = await RunProbeExeAsync(exe, $"http {target}");
+            var cells = row.Cells.Select(c => c.Probe == VpnMatrixProbes.ControlServer
+                ? c with { State = ok ? MatrixCellState.Ok : MatrixCellState.Failed, Detail = detail }
+                : c);
+            var updated = row with { Cells = [.. cells] };
+            MatrixRows = [.. MatrixRows.Select(r => r.Id == row.Id ? updated : r)];
+            MatrixText = $"{row.Scenario}: {detail}";
+        }
+        catch (Exception ex)
+        {
+            MatrixText = "Ошибка пробы: " + ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task CaptureNetworkBeforeAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            _networkBefore = await NetworkSnapshotReader.CaptureAsync(CancellationToken.None);
+            NetworkDiffText = _networkBefore.Error is null
+                ? $"Снимок снят (до TUN-сеанса): адаптеров {_networkBefore.Adapters.Count}, DNS-записей {_networkBefore.DnsServers.Count}, "
+                    + $"маршрутов по умолчанию {_networkBefore.DefaultRoutes.Count}. Запустите TUN-сеанс и нажмите «Снимок после»."
+                : _networkBefore.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task CaptureNetworkAfterAsync()
+    {
+        if (_networkBefore is not { } before)
+            return;
+        IsBusy = true;
+        try
+        {
+            var after = await NetworkSnapshotReader.CaptureAsync(CancellationToken.None);
+            NetworkDiffText = NetworkSnapshotReader.Diff(before, after);
+            _networkBefore = null;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunGameProbeAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var exe = LocateProbeExe();
+            if (exe is null)
+            {
+                GameProbeText = "Ошибка: bypass-probe.exe не найден (соберите tools/probe).";
+                return;
+            }
+
+            // UDP-эхо с одноразовой меткой: свой мини-эхо-сервер (tools/probe echo-server).
+            var port = Random.Shared.Next(20000, 60000);
+            var label = Guid.NewGuid().ToString("N");
+            var serverPsi = new System.Diagnostics.ProcessStartInfo(exe)
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+            };
+            serverPsi.ArgumentList.Add("echo-server");
+            serverPsi.ArgumentList.Add(port.ToString());
+            using var server = System.Diagnostics.Process.Start(serverPsi);
+            if (server is null)
+            {
+                GameProbeText = "Ошибка: не удалось запустить эхо-сервер.";
+                return;
+            }
+            var ready = await server.StandardOutput.ReadLineAsync(); // {"ok":true,"listening":port}
+            var (ok, detail) = await RunProbeExeAsync(exe, $"udp-echo 127.0.0.1 {port} {label}");
+            GameProbeText = ok
+                ? $"UDP-эхо с одноразовой меткой: эхо получено ({detail}). Локальная проверка пути; "
+                    + "реальная игра — ручной шаг (правило game_port), клиент игру не запускает."
+                : $"UDP-эхо не подтверждено: {detail}. Реальная игра — ручной шаг (правило game_port).";
+        }
+        catch (Exception ex)
+        {
+            GameProbeText = "Ошибка игровой пробы: " + ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>Поиск bypass-probe.exe: tools/probe под корнем решения (от каталога приложения).</summary>
+    private static string? LocateProbeExe()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "tools", "probe", "bin", "Release", "net10.0", "bypass-probe.exe");
+            if (File.Exists(candidate))
+                return candidate;
+            dir = dir.Parent;
+        }
+        return null;
+    }
+
+    private static async Task<(bool Ok, string Detail)> RunProbeExeAsync(string exe, string arguments)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(exe)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var arg in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            psi.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(psi);
+        if (process is null)
+            return (false, "процесс не запущен");
+        var output = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0)
+            return (false, $"код {process.ExitCode}: {output.Trim()}");
+        return (true, output.Trim());
+    }
+
+    // ================= Этап 7: Проверки, Сеть, Перенос, Обновления, Контракт =================
+
+    private readonly CallJournal _journal;
+    private readonly ChecksModel _checks;
+    private readonly NetworkModel _network;
+    private readonly MigrationModel _migration;
+    private readonly UpdaterClient _updater;
+    private readonly UpdateModel _updates;
+    private readonly ContractTable _contract;
+
+    // --- экран «Проверки» ---
+    private string _checksTargetsText = string.Empty;
+    private string _checksStatusText = "Нет данных.";
+    private IReadOnlyList<HealthItemView> _healthItems = [];
+    private string _healthText = "Нет данных.";
+    private string _reachabilityText = "Нет данных.";
+    private string _reachExplainHostText = string.Empty;
+    private string _reachExplainPortText = "443";
+    private string _reachExplainTransport = "tcp";
+    private string _reachExplainProcessText = string.Empty;
+    private string _reachExplainGamePortText = string.Empty;
+    private string _reachExplainText = "Нет данных.";
+
+    // --- экран «Сеть» ---
+    private string _networksText = "Нет данных.";
+    private string _routesText = "Нет данных.";
+    private IReadOnlyList<RouteDiffRow> _auditRows = [];
+    private string _auditText = "Нет данных.";
+    private string _networkStatusText = "Нет данных.";
+    private string _elevatedOperationText = "tun_create";
+    private string _elevatedNameText = string.Empty;
+    private string _guardInstanceIdText = string.Empty;
+    private string _guardScopeText = string.Empty;
+
+    // --- экран «Перенос» ---
+    private string _migrationPlanText = "Нет данных.";
+    private string _migrationStatusText = "Нет данных.";
+    private string _transferAnalyzeText = "Нет данных.";
+    private string? _lastImportIdText;
+    private bool _migrationWithSecrets;
+
+    // --- экран «Обновления» ---
+    private string _updaterStatusText = "Апдейтер ещё не проверялся.";
+    private string _updaterPolicyText = "Нет данных.";
+    private string _updaterCheckText = "Нет данных.";
+    private string _updaterInstallText = "Нет данных.";
+    private string _policyModeText = "manual";
+    private string _policyIntervalText = "24";
+    private string _policySessionOnlyText = "нет";
+    private string _releaseIdText = string.Empty;
+    private string _expectedVersionText = string.Empty;
+    private string _kitDirText = string.Empty;
+    private string _candidateDirText = string.Empty;
+    private string _transactionIdText = string.Empty;
+    private string _moduleIdText = string.Empty;
+
+    // --- экран «Контракт» ---
+    private IReadOnlyList<ContractRow> _contractRows = [];
+    private ContractRow? _selectedContractRow;
+
+    public RelayCommand RunChecksNowCommand { get; }
+    public RelayCommand CancelChecksJobCommand { get; }
+    public RelayCommand RefreshHealthCommand { get; }
+    public RelayCommand RunHealthCommand { get; }
+    public RelayCommand RefreshReachabilityCommand { get; }
+    public RelayCommand ExplainReachabilityCommand { get; }
+    public RelayCommand ResetReachabilityCommand { get; }
+
+    public RelayCommand RefreshNetworkCommand { get; }
+    public RelayCommand AuditRoutesCommand { get; }
+    public RelayCommand AuditRoutesFullCommand { get; }
+    public RelayCommand ApplyRoutesCommand { get; }
+    public RelayCommand RollbackRoutesCommand { get; }
+    public RelayCommand ElevatedCommand { get; }
+    public RelayCommand DrouteInstallCommand { get; }
+    public RelayCommand DrouteUninstallCommand { get; }
+    public RelayCommand GuardArmCommand { get; }
+
+    public RelayCommand PlanMigrationCommand { get; }
+    public RelayCommandParam<string> ExportBackupCommand { get; }
+    public RelayCommand ApplyMigrationCommand { get; }
+    public RelayCommandParam<string> AnalyzeTransferCommand { get; }
+    public RelayCommandParam<string> ImportTransferCommand { get; }
+    public RelayCommand RestoreTransferCommand { get; }
+
+    public RelayCommand ConnectUpdaterCommand { get; }
+    public RelayCommand LaunchUpdaterCommand { get; }
+    public RelayCommand SavePolicyCommand { get; }
+    public RelayCommand CheckUpdatesCommand { get; }
+    public RelayCommand InstallUpdateCommand { get; }
+    public RelayCommand RollbackUpdateCommand { get; }
+    public RelayCommand ModulesApplyCommand { get; }
+    public RelayCommand ModulesRollbackCommand { get; }
+    public RelayCommand PrepareUpdateCommand { get; }
+    public RelayCommand CommitUpdateCommand { get; }
+    public RelayCommand AbortUpdateCommand { get; }
+
+    public RelayCommand RefreshContractCommand { get; }
+    public RelayCommand OpenContractScreenCommand { get; }
+
+    public string ChecksTargetsText
+    {
+        get => _checksTargetsText;
+        set => SetField(ref _checksTargetsText, value);
+    }
+
+    public string ChecksStatusText
+    {
+        get => _checksStatusText;
+        private set => SetField(ref _checksStatusText, value);
+    }
+
+    public IReadOnlyList<HealthItemView> HealthItems
+    {
+        get => _healthItems;
+        private set => SetField(ref _healthItems, value);
+    }
+
+    public string HealthText
+    {
+        get => _healthText;
+        private set => SetField(ref _healthText, value);
+    }
+
+    public string ReachabilityText
+    {
+        get => _reachabilityText;
+        private set => SetField(ref _reachabilityText, value);
+    }
+
+    public string ReachExplainHostText
+    {
+        get => _reachExplainHostText;
+        set => SetField(ref _reachExplainHostText, value);
+    }
+
+    public string ReachExplainPortText
+    {
+        get => _reachExplainPortText;
+        set => SetField(ref _reachExplainPortText, value);
+    }
+
+    public string ReachExplainTransport
+    {
+        get => _reachExplainTransport;
+        set => SetField(ref _reachExplainTransport, value);
+    }
+
+    public string ReachExplainProcessText
+    {
+        get => _reachExplainProcessText;
+        set => SetField(ref _reachExplainProcessText, value);
+    }
+
+    public string ReachExplainGamePortText
+    {
+        get => _reachExplainGamePortText;
+        set => SetField(ref _reachExplainGamePortText, value);
+    }
+
+    public string ReachExplainText
+    {
+        get => _reachExplainText;
+        private set => SetField(ref _reachExplainText, value);
+    }
+
+    public string NetworksText
+    {
+        get => _networksText;
+        private set => SetField(ref _networksText, value);
+    }
+
+    public string RoutesText
+    {
+        get => _routesText;
+        private set => SetField(ref _routesText, value);
+    }
+
+    public IReadOnlyList<RouteDiffRow> AuditRows
+    {
+        get => _auditRows;
+        private set => SetField(ref _auditRows, value);
+    }
+
+    public string AuditText
+    {
+        get => _auditText;
+        private set => SetField(ref _auditText, value);
+    }
+
+    public string NetworkStatusText
+    {
+        get => _networkStatusText;
+        private set => SetField(ref _networkStatusText, value);
+    }
+
+    public string ElevatedOperationText
+    {
+        get => _elevatedOperationText;
+        set => SetField(ref _elevatedOperationText, value);
+    }
+
+    public string ElevatedNameText
+    {
+        get => _elevatedNameText;
+        set => SetField(ref _elevatedNameText, value);
+    }
+
+    public string GuardInstanceIdText
+    {
+        get => _guardInstanceIdText;
+        set => SetField(ref _guardInstanceIdText, value);
+    }
+
+    public string GuardScopeText
+    {
+        get => _guardScopeText;
+        set => SetField(ref _guardScopeText, value);
+    }
+
+    public string MigrationPlanText
+    {
+        get => _migrationPlanText;
+        private set => SetField(ref _migrationPlanText, value);
+    }
+
+    public string MigrationStatusText
+    {
+        get => _migrationStatusText;
+        private set => SetField(ref _migrationStatusText, value);
+    }
+
+    public string TransferAnalyzeText
+    {
+        get => _transferAnalyzeText;
+        private set => SetField(ref _transferAnalyzeText, value);
+    }
+
+    public string? LastImportIdText
+    {
+        get => _lastImportIdText;
+        private set
+        {
+            if (SetField(ref _lastImportIdText, value))
+                RestoreTransferCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public bool MigrationWithSecrets
+    {
+        get => _migrationWithSecrets;
+        set => SetField(ref _migrationWithSecrets, value);
+    }
+
+    public string UpdaterStatusText
+    {
+        get => _updaterStatusText;
+        private set => SetField(ref _updaterStatusText, value);
+    }
+
+    public string UpdaterPolicyText
+    {
+        get => _updaterPolicyText;
+        private set => SetField(ref _updaterPolicyText, value);
+    }
+
+    public string UpdaterCheckText
+    {
+        get => _updaterCheckText;
+        private set => SetField(ref _updaterCheckText, value);
+    }
+
+    public string UpdaterInstallText
+    {
+        get => _updaterInstallText;
+        private set => SetField(ref _updaterInstallText, value);
+    }
+
+    public string PolicyModeText
+    {
+        get => _policyModeText;
+        set => SetField(ref _policyModeText, value);
+    }
+
+    public string PolicyIntervalText
+    {
+        get => _policyIntervalText;
+        set => SetField(ref _policyIntervalText, value);
+    }
+
+    public string PolicySessionOnlyText
+    {
+        get => _policySessionOnlyText;
+        set => SetField(ref _policySessionOnlyText, value);
+    }
+
+    public string ReleaseIdText
+    {
+        get => _releaseIdText;
+        set => SetField(ref _releaseIdText, value);
+    }
+
+    public string ExpectedVersionText
+    {
+        get => _expectedVersionText;
+        set => SetField(ref _expectedVersionText, value);
+    }
+
+    public string KitDirText
+    {
+        get => _kitDirText;
+        set => SetField(ref _kitDirText, value);
+    }
+
+    public string CandidateDirText
+    {
+        get => _candidateDirText;
+        set => SetField(ref _candidateDirText, value);
+    }
+
+    public string TransactionIdText
+    {
+        get => _transactionIdText;
+        set => SetField(ref _transactionIdText, value);
+    }
+
+    public string ModuleIdText
+    {
+        get => _moduleIdText;
+        set => SetField(ref _moduleIdText, value);
+    }
+
+    public IReadOnlyList<ContractRow> ContractRows
+    {
+        get => _contractRows;
+        private set => SetField(ref _contractRows, value);
+    }
+
+    public ContractRow? SelectedContractRow
+    {
+        get => _selectedContractRow;
+        set => SetField(ref _selectedContractRow, value);
+    }
+
+    /// <summary>Выбор каталогов kit_dir/candidate_dir (диалог в MainWindow; путь в VM).</summary>
+    public void SetKitDirs(string kitDir, string candidateDir)
+    {
+        KitDirText = kitDir;
+        CandidateDirText = candidateDir;
+    }
+
+    private async Task RunChecksNowAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var targets = ChecksTargetsText
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            ChecksStatusText = "checks.run: отправляю…";
+            var result = await _checks.RunChecksAsync(targets, CancellationToken.None);
+            ChecksStatusText = result.Success
+                ? $"Задание {result.JobId}: {result.State}. {result.Summary}"
+                : $"checks.run: {result.Error ?? result.Summary}";
+            CancelChecksJobCommand.RaiseCanExecuteChanged();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task CancelChecksJobAsync()
+    {
+        if (_checks.CurrentJobId is not { } jobId)
+            return;
+        IsBusy = true;
+        try
+        {
+            ChecksStatusText = await _checks.CancelJobAsync(jobId, CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false;
+            CancelChecksJobCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private async Task RefreshHealthAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var items = await _checks.GetHealthAsync(CancellationToken.None);
+            HealthItems = items;
+            HealthText = items.Count > 0
+                ? $"health.get: {items.Count} проверок."
+                : "health.get: отчёт пуст (проверок нет).";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunHealthAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _checks.RunHealthAsync(null, CancellationToken.None);
+            ChecksStatusText = result.Success
+                ? $"health.run: задание {result.JobId} завершено ({result.State})."
+                : $"health.run: {result.Error ?? result.Summary}";
+            await RefreshHealthAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+            CancelChecksJobCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private async Task RefreshReachabilityAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var status = await _checks.GetReachabilityStatusAsync(CancellationToken.None);
+            ReachabilityText = status.Display;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunExplainReachabilityAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _checks.ExplainAsync(
+                ReachExplainHostText, ReachExplainPortText, ReachExplainTransport,
+                ReachExplainProcessText, ReachExplainGamePortText, CancellationToken.None);
+            ReachExplainText = result.Display;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunResetReachabilityAsync()
+    {
+        var answer = MessageBox.Show(
+            "Сброс reachability (reachability.reset).\n\n" +
+            "Ядро сбрасывает кеш достижимости. Состав теряемых данных (цели/записи) ядро не описывает — " +
+            "после сброса решения будут пересобраны пробами.\n\n" +
+            "Сбросить?",
+            "Bypass Tray — подтверждение сброса", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var (message, status) = await _checks.ResetAsync(null, _gateway.CurrentSnapshot.Revision, CancellationToken.None);
+            ReachabilityText = status.Display;
+            ChecksStatusText = message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RefreshNetworkAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var (networks, routes) = await _network.RefreshAsync(CancellationToken.None);
+            NetworksText = networks;
+            RoutesText = routes;
+            NetworkStatusText = "Сети и маршруты перечитаны (только чтение).";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunAuditRoutesAsync(bool dryRun, bool full)
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _network.AuditAsync(dryRun, full, CancellationToken.None);
+            AuditRows = result.Rows;
+            AuditText = result.Success
+                ? $"routes.audit(dry_run={dryRun}, full={full}): {result.Summary}"
+                : $"routes.audit: {result.Error}";
+            NetworkStatusText = result.Success
+                ? "Предпросмотр готов (изменения не применены)."
+                : "Предпросмотр не выполнен.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunApplyRoutesAsync()
+    {
+        var answer = MessageBox.Show(
+            "Применить изменения маршрутов? (routes.apply)\n\n" +
+            $"Последний audit: {AuditText}\n\n" +
+            "Применение меняет слои маршрутизации ядра. Продолжить?",
+            "Bypass Tray — подтверждение применения маршрутов", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _network.ApplyAsync(_gateway.CurrentSnapshot.Revision ?? 0, CancellationToken.None);
+            NetworkStatusText = result.Success ? result.Message : "routes.apply: " + result.Error;
+            if (result.Success)
+                await RefreshNetworkAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunRollbackRoutesAsync()
+    {
+        var answer = MessageBox.Show(
+            "Откатить маршруты? (routes.rollback)\n\n" +
+            "Будет восстановлено последнее зафиксированное состояние маршрутов. Продолжить?",
+            "Bypass Tray — подтверждение отката", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _network.RollbackAsync(CancellationToken.None);
+            NetworkStatusText = result.Success ? result.Message : "routes.rollback: " + result.Error;
+            if (result.Success)
+                await RefreshNetworkAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunElevatedAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _network.ElevatedAsync(ElevatedOperationText, ElevatedNameText, CancellationToken.None);
+            NetworkStatusText = result.Success ? result.Message : "system.elevated: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunDrouteAsync(bool install)
+    {
+        IsBusy = true;
+        try
+        {
+            var result = install
+                ? await _network.DrouteInstallAsync(CancellationToken.None)
+                : await _network.DrouteUninstallAsync(CancellationToken.None);
+            NetworkStatusText = result.Success ? result.Message : (install ? "droute.install: " : "droute.uninstall: ") + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunGuardArmAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _network.GuardArmAsync(GuardInstanceIdText, GuardScopeText, CancellationToken.None);
+            NetworkStatusText = result.Success ? result.Message : "guard.arm: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunMigrationPlanAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _migration.PlanAsync(CancellationToken.None);
+            MigrationPlanText = result.Success ? result.Message : "migration.tray.plan: " + result.Error;
+            MigrationStatusText = result.Success
+                ? "План перечитан (только чтение)."
+                : "План недоступен.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunExportBackupAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        var warning = MigrationWithSecrets
+            ? "\n\nВНИМАНИЕ: экспорт с секретами (include_secrets=true) — конфиденциальный файл."
+            : string.Empty;
+        var answer = MessageBox.Show(
+            $"Записать резервную копию в\n{path}{warning}\n\nПродолжить?",
+            "Bypass Tray — резервная копия", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _migration.ExportBackupAsync(
+                path, MigrationWithSecrets, _gateway.CurrentSnapshot.Revision ?? 0, CancellationToken.None);
+            MigrationStatusText = result.Success ? result.Message : "transfer.export: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunApplyMigrationAsync()
+    {
+        var answer = MessageBox.Show(
+            "Применить перенос старого трея? (migration.tray.apply)\n\n" +
+            $"План: {MigrationPlanText}\n\n" +
+            "Рекомендация: сначала протестировать на копии каталога данных. Резервная копия — отдельной кнопкой " +
+            "(transfer.export до применения). Продолжить?",
+            "Bypass Tray — подтверждение переноса", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _migration.ApplyAsync(_gateway.CurrentSnapshot.Revision ?? 0, CancellationToken.None);
+            MigrationStatusText = result.Success ? result.Message : "migration.tray.apply: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunAnalyzeTransferAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _migration.AnalyzeAsync(path, CancellationToken.None);
+            TransferAnalyzeText = result.Display;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunImportTransferAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        var answer = MessageBox.Show(
+            $"Импортировать файл переноса?\n{path}\n\n" +
+            $"Анализ: {TransferAnalyzeText}\n\n" +
+            "Импорт меняет настройки ядра. Продолжить?",
+            "Bypass Tray — подтверждение импорта", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            // sha256 из анализа — привязка импорта к проанализированному файлу.
+            var sha256 = TransferAnalyzeText.Contains("sha256: ")
+                ? TransferAnalyzeText.Split("sha256: ")[1].Split(' ')[0]
+                : null;
+            var result = await _migration.ImportAsync(path, sha256, _gateway.CurrentSnapshot.Revision ?? 0, CancellationToken.None);
+            MigrationStatusText = result.Success ? result.Message : "transfer.import: " + result.Error;
+            if (result.Success)
+                LastImportIdText = result.Message.Contains("import_id для restore: ")
+                    ? result.Message.Split("import_id для restore: ")[1].TrimEnd('.')
+                    : null;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunRestoreTransferAsync()
+    {
+        if (LastImportIdText is not { } importId)
+            return;
+        var answer = MessageBox.Show(
+            $"Откатить импорт {importId}? (transfer.restore)\n\nПродолжить?",
+            "Bypass Tray — подтверждение отката", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _migration.RestoreAsync(importId, _gateway.CurrentSnapshot.Revision ?? 0, CancellationToken.None);
+            MigrationStatusText = result.Success ? result.Message : "transfer.restore: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RefreshUpdatesAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var state = await _updates.ConnectAsync(CancellationToken.None);
+            UpdaterStatusText = state.Connected
+                ? $"Апдейтер подключён: {state.EndpointText} (API {state.ApiVersion ?? "?"}, ядро {state.CoreVersion ?? "?"})."
+                : state.Error ?? "Апдейтер не запущен.";
+            if (state.Connected)
+            {
+                UpdaterPolicyText = await _updates.GetPolicyTextAsync(CancellationToken.None);
+                UpdaterInstallText = await _updates.GetStatusTextAsync(CancellationToken.None);
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void LaunchUpdater()
+    {
+        try
+        {
+            _updater.LaunchUpdater();
+            UpdaterStatusText = "Апдейтер запускается… Нажмите «Подключиться» через несколько секунд.";
+        }
+        catch (Exception ex)
+        {
+            UpdaterStatusText = "Не удалось запустить апдейтер: " + ex.Message;
+        }
+    }
+
+    private async Task RunSavePolicyAsync()
+    {
+        var answer = MessageBox.Show(
+            $"Сохранить политику обновлений?\nmode={PolicyModeText}; interval_hours={PolicyIntervalText}; " +
+            $"active_session_only={PolicySessionOnlyText}.\n\nПродолжить?",
+            "Bypass Tray — подтверждение политики", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            int? hours = int.TryParse(PolicyIntervalText, out var h) ? h : null;
+            bool? sessionOnly = PolicySessionOnlyText is "да" or "нет" ? PolicySessionOnlyText == "да" : null;
+            var result = await _updates.SetPolicyAsync(PolicyModeText, hours, sessionOnly, CancellationToken.None);
+            UpdaterPolicyText = result.Success ? result.Message : "updater.policy.set: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunCheckUpdatesAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _updates.CheckAsync(CancellationToken.None);
+            UpdaterCheckText = result.Success ? result.Message : "updater.check: " + result.Error;
+            if (result.Success && result.Message.Contains("release_id: "))
+                ReleaseIdText = result.Message.Split("release_id: ")[1].Split(')')[0].Trim();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunInstallUpdateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ReleaseIdText))
+        {
+            UpdaterInstallText = "Обновление пропущено: нет подписанного кандидата (запустите проверку).";
+            return;
+        }
+        var answer = MessageBox.Show(
+            "Установить комплект ядра? (updater.install)\n\n" +
+            $"release_id: {ReleaseIdText}\nexpected_active_version: {ExpectedVersionText}\n" +
+            $"kit_dir: {KitDirText}\ncandidate_dir: {CandidateDirText}\n\n" +
+            "Требуется остановленный демон (блокировка профиля). Состояние сеанса будет прервано, " +
+            "профиль блокируется на время установки. Продолжить?",
+            "Bypass Tray — подтверждение установки", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _updates.InstallAsync(
+                ReleaseIdText, ExpectedVersionText, KitDirText, CandidateDirText, null, CancellationToken.None);
+            UpdaterInstallText = result.Success ? result.Message : "updater.install: " + result.Error;
+            if (result.Success)
+                await RefreshUpdatesAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunRollbackUpdateAsync()
+    {
+        var answer = MessageBox.Show(
+            $"Откатить комплект? (updater.rollback)\nkit_dir: {KitDirText}\ntransaction_id: {(string.IsNullOrWhiteSpace(TransactionIdText) ? "нет" : TransactionIdText)}\n\nПродолжить?",
+            "Bypass Tray — подтверждение отката", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await _updates.RollbackAsync(KitDirText, TransactionIdText, CancellationToken.None);
+            UpdaterInstallText = result.Success ? result.Message : "updater.rollback: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunModulesApplyAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _updates.ModulesApplyAsync(ModuleIdText, KitDirText, CancellationToken.None);
+            UpdaterInstallText = result.Success ? result.Message : "updater.modules.apply: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunModulesRollbackAsync()
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _updates.ModulesRollbackAsync(ModuleIdText, KitDirText, TransactionIdText, CancellationToken.None);
+            UpdaterInstallText = result.Success ? result.Message : "updater.modules.rollback: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RunCoreTransactionAsync(string action)
+    {
+        if (string.IsNullOrWhiteSpace(TransactionIdText))
+        {
+            UpdaterInstallText = "Нужен transaction_id (core.prepare/commit/abort_update).";
+            return;
+        }
+        if (action == "commit" || action == "abort")
+        {
+            var answer = MessageBox.Show(
+                $"{(action == "commit" ? "Зафиксировать" : "Отменить")} транзакцию {TransactionIdText}? " +
+                "(core.commit_update / core.abort_update)\n\nПродолжить?",
+                "Bypass Tray — подтверждение транзакции", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes)
+                return;
+        }
+        IsBusy = true;
+        try
+        {
+            var result = action switch
+            {
+                "prepare" => await _updates.PrepareUpdateAsync(TransactionIdText, null, CancellationToken.None),
+                "commit" => await _updates.CommitUpdateAsync(TransactionIdText, CancellationToken.None),
+                _ => await _updates.AbortUpdateAsync(TransactionIdText, CancellationToken.None),
+            };
+            UpdaterInstallText = result.Success ? result.Message : "core-транзакция: " + result.Error;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void RefreshContract()
+    {
+        ContractRows = _contract.Build(_gateway);
+    }
+
+    private void OpenContractScreen()
+    {
+        if (SelectedContractRow?.Screen is { } screen)
+            Navigate(ScreenCatalog.ById(screen));
+    }
+
+    private bool SetField<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return false;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
+    }
+}
+
+/// <summary>Строка списка профилей на экране «Профили».</summary>
+public sealed record RoutingProfileView(string Id, string Name, int RuleCount, bool IsActive, string Note);
+
+/// <summary>Режим вида на Обзоре: схема путей или график трафика.</summary>
+public enum GraphViewMode
+{
+    Paths,
+    Traffic,
+}
+
+/// <summary>Строка экрана «Испытания»: сценарий T01..T19 (каталог Application.Testing).</summary>
+public sealed record TestScenarioRow(string Id, string Title, string Mode, string NotVerifiedReason);
+
+/// <summary>Строка инспектора маркеров.</summary>
+public sealed record MarkerRow(
+    string Group,
+    string Path,
+    string Description,
+    string Current,
+    string Previous,
+    string ChangedAt,
+    string Source,
+    string Stale,
+    string Computed);
+
+/// <summary>Форматирование итогов routing.state для текста «Проверить решение».</summary>
+internal static class RoutingProfilesEditorFormat
+{
+    public static string Effective(JsonNode? routing)
+    {
+        if (routing?["effective"] is not JsonObject effective || effective.Count == 0)
+            return "effective: нет данных;";
+        return "effective: " + string.Join(", ", effective.Select(kv =>
+            $"{kv.Key}={kv.Value?.GetValue<string>() ?? "?"}")) + ";";
+    }
+
+    public static string ProfileRoutes(JsonNode? routing)
+    {
+        if (routing?["profile_routes"] is not JsonObject routes || routes.Count == 0)
+            return "profile_routes: пусто.";
+        return "profile_routes: " + string.Join(", ", routes.Take(12).Select(kv =>
+            $"{kv.Key}→{kv.Value?.GetValue<string>() ?? "?"}")) + (routes.Count > 12 ? " …" : string.Empty) + ".";
+    }
+}

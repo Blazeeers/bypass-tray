@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>BypassTray.Diagnostics</RootNamespace>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,53 @@
+{
+  "checks": [
+    {
+      "detail": "core.health получен; health.status=ok",
+      "name": "daemon",
+      "status": "ok"
+    },
+    {
+      "detail": "readiness.storage=true",
+      "name": "storage",
+      "status": "ok"
+    },
+    {
+      "detail": "readiness.worker=true",
+      "name": "worker",
+      "status": "ok"
+    },
+    {
+      "detail": "readiness.config=false; missing: mode, active_profile, catalog",
+      "name": "config",
+      "status": "bad"
+    },
+    {
+      "detail": "session=stopped generation=0 observation=state",
+      "name": "session",
+      "status": "ok"
+    },
+    {
+      "detail": "executor.ready=false path=unknown readiness.http_path=false",
+      "name": "executor",
+      "status": "bad"
+    },
+    {
+      "detail": "сетевое качество: исполнитель не готов (сеанс не запущен)",
+      "name": "network",
+      "status": "ok"
+    },
+    {
+      "detail": "panic_disabled=false",
+      "name": "panic_disabled",
+      "status": "ok"
+    },
+    {
+      "detail": "каталог модулей: 0 модуль(ей)",
+      "name": "modules",
+      "status": "ok"
+    }
+  ],
+  "next_action": "настройте профиль (settings/profiles) и повторите doctor",
+  "read_only": true,
+  "status": "degraded"
+}
+

@@ -1,0 +1,114 @@
+using System.Text.Json.Nodes;
+using BypassTray.Application.Abstractions;
+using BypassTray.Application.Core;
+using BypassTray.Application.State;
+using BypassTray.Ipc.Transport;
+
+namespace BypassTray.Unit;
+
+/// <summary>
+/// Фейковый ICoreGateway для Unit-тестов сценариев: скриптованные ответы InvokeAsync,
+/// управляемый снимок state.get, учёт вызовов. Сокетов и файлов не касается.
+/// </summary>
+public sealed class FakeGateway : ICoreGateway
+{
+    public Func<string, JsonObject?, Task<JsonNode?>>? InvokeHandler { get; set; }
+
+    public AppSnapshot Snapshot { get; set; } = new()
+    {
+        Core = new StatusView("Ядро", "подключено", StatusKind.Ok),
+        Session = new StatusView("Сеанс", "остановлен", StatusKind.Off),
+        Capture = new StatusView("Захват", "нет данных", StatusKind.Unknown),
+        Profile = new StatusView("Профиль", "—", StatusKind.Unknown),
+        Mode = new StatusView("Режим", "—", StatusKind.Unknown),
+        UpdatedAt = DateTimeOffset.UtcNow,
+        SessionState = "stopped",
+        Revision = 1,
+    };
+
+    /// <summary>Последовательность снимков для GetSnapshotAsync (опрос конечного состояния).</summary>
+    public Queue<AppSnapshot> SnapshotSequence { get; } = new();
+
+    public List<(string Method, JsonObject? Parameters)> Calls { get; } = [];
+
+    public int InvokeCount(string method) => Calls.Count(c => c.Method == method);
+
+    public string Source => "Тест";
+    public string? EndpointText => "tcp://127.0.0.1:1";
+    public string? CoreVersion => "test";
+    public bool IsConnected { get; set; } = true;
+    public CoreConnectionState State { get; set; } = CoreConnectionState.Connected;
+    public AppSnapshot CurrentSnapshot => Snapshot;
+    public event Action<AppSnapshot>? SnapshotChanged { add { } remove { } }
+    public event Action<CoreEvent>? CoreEventReceived { add { } remove { } }
+    public StaleDraft? Draft { get; set; }
+    public DaemonLaunchProposal? LaunchProposal => null;
+
+    public Task<AppSnapshot> GetSnapshotAsync(CancellationToken cancellationToken)
+    {
+        if (SnapshotSequence.Count > 0)
+            Snapshot = SnapshotSequence.Dequeue();
+        return Task.FromResult(Snapshot);
+    }
+
+    public Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task DisconnectAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task RelaunchDaemonAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task<JsonNode?> InvokeAsync(string method, JsonObject? parameters, CancellationToken cancellationToken = default)
+    {
+        Calls.Add((method, parameters));
+        return InvokeHandler is null
+            ? Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true })
+            : InvokeHandler(method, parameters);
+    }
+
+    public CoreCallBlock CanCall(string method) => new(true, null);
+
+    public Task<JsonNode?> ListJobsAsync(string? state, int? limit, CancellationToken cancellationToken = default) =>
+        InvokeAsync("jobs.list", null, cancellationToken);
+
+    public Task<JsonNode?> GetJobAsync(string jobId, CancellationToken cancellationToken = default) =>
+        InvokeAsync("jobs.get", null, cancellationToken);
+
+    public Task<JsonNode?> CancelJobAsync(string jobId, CancellationToken cancellationToken = default) =>
+        InvokeAsync("jobs.cancel", null, cancellationToken);
+
+    public Task<JsonNode?> ReapplyDraftAsync(CancellationToken cancellationToken = default)
+    {
+        if (Draft is not { } draft)
+            throw new InvalidOperationException("Черновик отсутствует.");
+        var method = draft.Method;
+        var parameters = draft.Parameters;
+        Draft = null;
+        return InvokeAsync(method, parameters, cancellationToken);
+    }
+
+    public static CoreCallException BusyWithMissing(params string[] missing)
+    {
+        var data = new JsonObject { ["kind"] = "BUSY" };
+        var detail = new JsonObject();
+        if (missing.Length > 0)
+            detail["missing"] = new JsonArray([.. missing.Select(m => (JsonNode)m)]);
+        data["detail"] = detail;
+        var error = new RpcErrorInfo(-32002, "ядро занято", data);
+        return new CoreCallException(CoreErrorClassifier.Classify(error));
+    }
+
+    public static CoreCallException StaleRevisionError()
+    {
+        var error = new RpcErrorInfo(-32003, "ревизия устарела",
+            new JsonObject { ["kind"] = "STALE_REVISION" });
+        return new CoreCallException(CoreErrorClassifier.Classify(error));
+    }
+
+    public static CoreCallException OutcomeUnknownError()
+    {
+        var error = new RpcErrorInfo(-32007, "итог неизвестен",
+            new JsonObject { ["kind"] = "OUTCOME_UNKNOWN" });
+        return new CoreCallException(CoreErrorClassifier.Classify(error));
+    }
+}

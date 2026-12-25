@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>BypassTray.Application</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Ipc\Ipc.csproj" />
+    <ProjectReference Include="..\Diagnostics\Diagnostics.csproj" />
+  </ItemGroup>
+</Project>
