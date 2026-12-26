@@ -73,7 +73,10 @@ public sealed class RoutingRuleFormModel
     public IReadOnlyList<RoutingPathChoice> PathOptions => RoutingPathChoices.All;
 
     /// <summary>Поля, применимые к выбранному пути (ограничения — из правил валидатора).</summary>
-    public IReadOnlyList<string> ApplicableFields(string path)
+    public IReadOnlyList<string> ApplicableFields(string path) => ApplicableFieldsFor(path);
+
+    /// <summary>Те же поля без экземпляра модели (блок «Дополнительно» этапа 4А).</summary>
+    public static IReadOnlyList<string> ApplicableFieldsFor(string path)
     {
         var fields = new List<string> { "service", "domains" };
         if (path != "tgws")

@@ -371,6 +371,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
             () => SelectedProfile is not null && !IsBusy);
         DiscardDraftCommand = new RelayCommand(RunDiscardDraft, () => HasUnsavedChanges && !IsBusy);
         AddRuleCommand = new RelayCommand(RunAddRule, () => SelectedProfile is not null && !IsBusy);
+        DuplicateRuleCommand = new RelayCommand(RunDuplicateRule,
+            () => SelectedProfile is not null && SelectedRuleIndex >= 0 && !IsBusy);
         EditRuleAtCommand = new RelayCommandParam<int>(i => LoadRuleEditorFromDraft(i), _ => SelectedProfile is not null);
         RemoveRuleAtCommand = new RelayCommandParam<int>(RunRemoveRuleAt, _ => SelectedProfile is not null);
         UpdateRuleCommand = new RelayCommand(RunUpdateRule, () => SelectedProfile is not null && SelectedRuleIndex >= 0 && !IsBusy);
@@ -965,8 +967,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
             // Черновик перечитывается только при смене профиля: повторный выбор того же id
             // (обновление меток после перечитывания) не должен стирать несохранённые правки.
             var previousId = _selectedProfile?.Id;
-            if (SetField(ref _selectedProfile, value) && value?.Id != previousId)
-                LoadRuleDraft(value?.Id);
+            if (SetField(ref _selectedProfile, value))
+            {
+                if (value?.Id != previousId)
+                    LoadRuleDraft(value?.Id);
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCreateAsCopy)));
+            }
         }
     }
 
@@ -985,34 +991,49 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => SetField(ref _ruleRows, value);
     }
 
-    /// <summary>Строка таблицы правил профиля (индекс — для выбора/удаления).</summary>
-    public sealed record RuleRow(int Index, string What, string Where, string Conditions);
+    /// <summary>
+    /// Строка таблицы правил профиля (индекс — для выбора/удаления/дублирования).
+    /// Этап 4А: путь (фильтр) и конфликты возле обеих строк группы (важность — цвет/значок).
+    /// </summary>
+    public sealed record RuleRow(
+        int Index, string What, string Where, string Conditions, string Path, string Issues, RoutingIssueSeverity? IssueSeverity);
 
     private void RefreshRuleTexts()
     {
         RuleTexts = [.. _ruleDraft.Select(r => r.Describe())];
-        RuleRows =
-        [
-            .. _ruleDraft.Select((r, i) =>
-            {
-                var what = new List<string>();
-                if (!string.IsNullOrEmpty(r.Service))
-                    what.Add(r.Service);
-                what.AddRange(r.Domains);
-                var conditions = new List<string>();
-                if (!string.IsNullOrEmpty(r.Process))
-                    conditions.Add("процесс: " + r.Process);
-                if (r.GamePort is { } port)
-                    conditions.Add("порт: " + port);
-                if (!string.IsNullOrEmpty(r.Server))
-                    conditions.Add("узел: " + r.Server);
-                return new RuleRow(
-                    i,
-                    what.Count == 0 ? "—" : string.Join(", ", what),
-                    PathLabel(r.Path),
-                    conditions.Count == 0 ? "—" : string.Join(" · ", conditions));
-            }),
-        ];
+        // Конфликты привязываются к строкам профиля: замечание у каждой строки группы матчера.
+        var conflicts = SelectedProfile is { } profile && _profilesData.Profiles.TryGetValue(profile.Id, out var entry)
+            ? RoutingRuleConflicts.ForRules(entry with { Rules = _ruleDraft })
+            : [];
+        var rows = _ruleDraft.Select((r, i) =>
+        {
+            var what = new List<string>();
+            if (!string.IsNullOrEmpty(r.Service))
+                what.Add(r.Service);
+            what.AddRange(r.Domains);
+            var conditions = new List<string>();
+            if (!string.IsNullOrEmpty(r.Process))
+                conditions.Add("процесс: " + r.Process);
+            if (r.GamePort is { } port)
+                conditions.Add("порт: " + port);
+            if (!string.IsNullOrEmpty(r.Server))
+                conditions.Add("узел: " + r.Server);
+            var issues = i < conflicts.Count ? conflicts[i] : [];
+            return new RuleRow(
+                i,
+                what.Count == 0 ? "—" : string.Join(", ", what),
+                PathLabel(r.Path),
+                conditions.Count == 0 ? "—" : string.Join(" · ", conditions),
+                r.Path,
+                RoutingRuleConflicts.TextOf(issues),
+                RoutingRuleConflicts.SeverityOf(issues));
+        }).ToList();
+
+        // Поиск по правилам и фильтр по пути (длинные списки): индексы строк — индексы черновика.
+        RuleRows = [.. rows.Where(r =>
+            RoutingRuleListFilter.Matches(RuleSearchText, RulePathFilter, r.Path, r.What, r.Where, r.Conditions))];
+        _selectedRuleRow = RuleRows.FirstOrDefault(r => r.Index == SelectedRuleIndex);
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedRuleRow)));
     }
 
     private static string PathLabel(string path) => path switch
@@ -1036,6 +1057,109 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    // --- этап 4А: поиск/фильтр списка правил, выбор строки, «Дополнительно», предупреждения записи ---
+
+    private RuleRow? _selectedRuleRow;
+    private string _ruleSearchText = string.Empty;
+    private string _rulePathFilter = string.Empty;
+    private string _serviceSearchText = string.Empty;
+    private bool _advancedExpanded;
+    private string _advancedHeaderText = "Дополнительно";
+    private string _activeProfileImpactText = string.Empty;
+    private string _parallelChangeText = string.Empty;
+    private string _postSaveHintText = string.Empty;
+    private bool _createProfileAsCopy;
+
+    /// <summary>Выбор строки списка правил: индекс черновика берётся из строки (фильтр не сбивает индекс).</summary>
+    public RuleRow? SelectedRuleRow
+    {
+        get => _selectedRuleRow;
+        set
+        {
+            if (SetField(ref _selectedRuleRow, value) && value is not null && value.Index != SelectedRuleIndex)
+                SelectedRuleIndex = value.Index;
+        }
+    }
+
+    /// <summary>Поиск по правилам: подстрока в «Что/Куда/Условия».</summary>
+    public string RuleSearchText
+    {
+        get => _ruleSearchText;
+        set
+        {
+            if (SetField(ref _ruleSearchText, value))
+                RefreshRuleTexts();
+        }
+    }
+
+    /// <summary>Фильтр списка правил по пути (пусто — все пути).</summary>
+    public string RulePathFilter
+    {
+        get => _rulePathFilter;
+        set
+        {
+            if (SetField(ref _rulePathFilter, value))
+                RefreshRuleTexts();
+        }
+    }
+
+    /// <summary>Варианты фильтра по пути: «Все пути» + пути валидатора с подписями.</summary>
+    public IReadOnlyList<RoutingPathChoice> RulePathFilterOptions { get; } =
+        [new(string.Empty, "Все пути", string.Empty), .. RoutingPathChoices.All];
+
+    /// <summary>Поиск по каталогу сервисов в вопросе «Для чего?» (подстрока, без учёта регистра).</summary>
+    public string ServiceSearchText
+    {
+        get => _serviceSearchText;
+        set
+        {
+            if (SetField(ref _serviceSearchText, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FilteredTargetOptions)));
+        }
+    }
+
+    public IReadOnlyList<string> FilteredTargetOptions => RoutingServiceSearch.Filter(TargetOptions, ServiceSearchText);
+
+    /// <summary>Блок «Дополнительно»: домены, процесс, игровой порт, узел. Простой вид и блок
+    /// редактируют один черновик — сворачивание не меняет правило.</summary>
+    public bool AdvancedExpanded
+    {
+        get => _advancedExpanded;
+        set
+        {
+            if (SetField(ref _advancedExpanded, value))
+                RefreshAdvancedHeader();
+        }
+    }
+
+    /// <summary>Заголовок «Дополнительно»: количество заданных параметров и краткое резюме.</summary>
+    public string AdvancedHeaderText => _advancedHeaderText;
+
+    /// <summary>Отдельное предупреждение о влиянии сохранения активного профиля (пусто — профиль не активный).</summary>
+    public string ActiveProfileImpactText => _activeProfileImpactText;
+
+    /// <summary>Параллельное изменение ядра при черновике: перечитать и сравнить, черновик не стёрт.</summary>
+    public string ParallelChangeText => _parallelChangeText;
+
+    /// <summary>После успешной записи: «Применить» и «Закрепить на главной» — независимые действия.</summary>
+    public string PostSaveHintText => _postSaveHintText;
+
+    /// <summary>Создание как копия текущего профиля (правила копируются; id составляется из названия).</summary>
+    public bool CreateProfileAsCopy
+    {
+        get => _createProfileAsCopy;
+        set => SetField(ref _createProfileAsCopy, value);
+    }
+
+    public bool CanCreateAsCopy => SelectedProfile is not null;
+
+    private void RefreshAdvancedHeader()
+    {
+        // Заголовок — по текущему вводу редактора: оба представления правят один черновик.
+        _advancedHeaderText = RoutingAdvancedSummary.Header(BuildRuleFromEditor());
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AdvancedHeaderText)));
+    }
+
     public IReadOnlyList<string> ServiceOptions
     {
         get => _serviceOptions;
@@ -1051,8 +1175,25 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>Видимость карточки подтверждения routing.action_required.</summary>
     public bool ActionCardVisible => ActionCard is not null;
 
-    public string? SelectedService { get; set; }
-    public string DomainsText { get; set; } = string.Empty;
+    // Поля редактора правила: уведомление нужно, чтобы заголовок свёрнутого «Дополнительно»
+    // (количество и резюме параметров) обновлялся при вводе, а не только при смене пути/выборе.
+    private string? _selectedService = RoutingRuleFormModel.NoTarget;
+    private string _domainsText = string.Empty;
+    private string _processText = string.Empty;
+    private string _gamePortText = string.Empty;
+    private string _serverText = string.Empty;
+
+    public string? SelectedService
+    {
+        get => _selectedService;
+        set { if (SetField(ref _selectedService, value)) RefreshAdvancedHeader(); }
+    }
+
+    public string DomainsText
+    {
+        get => _domainsText;
+        set { if (SetField(ref _domainsText, value)) RefreshAdvancedHeader(); }
+    }
 
     private string _selectedPath = "vpn";
 
@@ -1067,9 +1208,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public string ProcessText { get; set; } = string.Empty;
-    public string GamePortText { get; set; } = string.Empty;
-    public string ServerText { get; set; } = string.Empty;
+    public string ProcessText
+    {
+        get => _processText;
+        set { if (SetField(ref _processText, value)) RefreshAdvancedHeader(); }
+    }
+
+    public string GamePortText
+    {
+        get => _gamePortText;
+        set { if (SetField(ref _gamePortText, value)) RefreshAdvancedHeader(); }
+    }
+
+    public string ServerText
+    {
+        get => _serverText;
+        set { if (SetField(ref _serverText, value)) RefreshAdvancedHeader(); }
+    }
 
     // --- этап 4: форма правила (подписи, примеры, применимость, ошибки полей) ---
 
@@ -1270,6 +1425,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand AddRuleCommand { get; }
     public RelayCommand UpdateRuleCommand { get; }
     public RelayCommand RemoveRuleCommand { get; }
+
+    /// <summary>Дублировать выбранное правило (этап 4А: длинные списки).</summary>
+    public RelayCommand DuplicateRuleCommand { get; }
 
     /// <summary>Выбрать правило в редакторе по индексу строки таблицы.</summary>
     public RelayCommandParam<int> EditRuleAtCommand { get; }
@@ -3686,7 +3844,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
             var reach = await _gateway.InvokeAsync("reachability.status", null, CancellationToken.None);
             var nodesResult = await _gateway.InvokeAsync("connection.nodes", null, CancellationToken.None);
 
+            // Параллельное изменение при черновике: предложить перечитать и сравнить, черновик не стирать.
+            var hadDraft = HasUnsavedChanges;
+            var previousData = _profilesData;
             _profilesData = data;
+            _parallelChangeText = RoutingParallelChange.Notice(previousData, data, hadDraft) ?? string.Empty;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ParallelChangeText)));
             _profilesSettings = settings;
             _coreNodes = (nodesResult?["nodes"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
             var reachMode = JsonNodeHelpers.GetString(reach?["mode"]);
@@ -3712,6 +3875,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                         p.Id == data.Active ? "активный" : string.Empty))
                     .OrderBy(p => p.Id)];
                 ServiceOptions = [.. data.Catalog.Keys.Concat(RoutingRuleValidator.BuiltinServices).Distinct().Order()];
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TargetOptions)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FilteredTargetOptions)));
                 SelectedProfile = Profiles.FirstOrDefault(p => p.Id == previousId) ?? Profiles.FirstOrDefault();
                 var catalogView = ServiceCatalogModel.Build(settings);
                 CatalogText = catalogView.CatalogText;
@@ -3857,6 +4022,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsServerApplicable)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsRuleFormReadOnly)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RuleFormReadOnlyReason)));
+        RefreshAdvancedHeader();
+        // Отдельное предупреждение о влиянии сохранения активного профиля (не смешивается с резюме).
+        _activeProfileImpactText = SelectedProfile is { } selected && _profilesData.Active == selected.Id && HasUnsavedChanges
+            ? RoutingSaveImpact.ActiveProfileWarning(selected.Name, _profilesData.Active) ?? string.Empty
+            : string.Empty;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActiveProfileImpactText)));
+        // Новая правка черновика — подсказка о независимых действиях после записи устарела.
+        if (HasUnsavedChanges && _postSaveHintText.Length > 0)
+        {
+            _postSaveHintText = string.Empty;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PostSaveHintText)));
+        }
         RefreshSummary();
     }
 
@@ -3895,8 +4072,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
             PreviewText = "Изменений нет: предпросмотр появится после правки.";
             return;
         }
-        var patch = RoutingProfilesEditor.SetRulesPatch(profile.Id, _ruleDraft)(_profilesData);
-        PreviewText = RoutingProfilesEditor.BuildPreview(_profilesData, patch);
+        try
+        {
+            var patch = RoutingProfilesEditor.SetRulesPatch(profile.Id, _ruleDraft)(_profilesData);
+            PreviewText = RoutingProfilesEditor.BuildPreview(_profilesData, patch);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Запись без потерь невозможна: предпросмотр блокируется с объяснением, черновик цел.
+            PreviewText = "Запись заблокирована: " + ex.Message;
+        }
     }
 
     private async Task RunWriteProfilesAsync()
@@ -3907,23 +4092,40 @@ public sealed class MainViewModel : INotifyPropertyChanged
         // имеет приоритет над правкой правил.
         Func<RoutingProfilesData, JsonObject>? builder = _pendingPatchBuilder;
         string description = _pendingPatchDescription ?? "Изменение профилей";
+        var rulesBuilder = false;
         if (builder is null)
         {
             if (SelectedProfile is not { } profile)
                 return;
-            if (HasRuleErrors())
-            {
-                ProfilesStatusText = "Запись заблокирована: есть ошибки валидации правил (см. список ниже).";
-                return;
-            }
             builder = RoutingProfilesEditor.SetRulesPatch(profile.Id, _ruleDraft);
             description = $"Правила профиля {profile.Id}";
+            rulesBuilder = true;
+        }
+        // Запись без потерь невозможна — блокируем с объяснением, а не шлём патч с молчаливой потерей полей.
+        // Проверка важнее ошибок правил: профиль с неожиданным типом поля блокируется всегда.
+        try
+        {
+            builder(_profilesData);
+        }
+        catch (InvalidOperationException ex)
+        {
+            ActionErrorText = "Запись заблокирована: " + ex.Message;
+            return;
+        }
+        if (rulesBuilder && HasRuleErrors())
+        {
+            ProfilesStatusText = "Запись заблокирована: есть ошибки валидации правил (см. список ниже).";
+            return;
         }
         RoutingWriteOutcome outcome;
         IsBusy = true;
         try
         {
             outcome = await _profiles.WriteAsync(builder, description, CancellationToken.None);
+        }
+        catch (InvalidOperationException ex)
+        {
+            outcome = RoutingWriteOutcome.Fail(ex.Message);
         }
         finally
         {
@@ -3936,6 +4138,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _pendingPatchBuilder = null;
             _pendingPatchDescription = null;
             ActionErrorText = string.Empty;
+            // После подтверждения: «Применить» и «Закрепить на главной» — независимые действия.
+            _postSaveHintText = RoutingSaveImpact.PostSaveHint;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PostSaveHintText)));
         }
         else
         {
@@ -4006,8 +4211,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
         ActionErrorText = string.Empty;
-        ApplyProfileChange(RoutingProfilesEditor.CreateProfilePatch(id, name), $"Создан профиль {id}");
+        // Быстрый путь: пустой профиль или копия текущего (правила копируются, id составляется из названия).
+        if (CreateProfileAsCopy && SelectedProfile is { } source && _profilesData.Profiles.ContainsKey(source.Id))
+        {
+            ApplyProfileChange(RoutingProfilesEditor.DuplicateProfilePatch(source.Id, id),
+                $"Профиль {source.Id} скопирован в {id}");
+        }
+        else
+        {
+            ApplyProfileChange(RoutingProfilesEditor.CreateProfilePatch(id, name), $"Создан профиль {id}");
+        }
+        CreateProfileAsCopy = false;
         NewProfileName = string.Empty;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCreateAsCopy)));
     }
 
     private void RunRenameProfile()
@@ -4128,6 +4344,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _pendingPatchDescription = null;
         LoadRuleDraft(SelectedProfile?.Id);
         ActionErrorText = string.Empty;
+        _parallelChangeText = string.Empty;
+        _postSaveHintText = string.Empty;
         ProfilesStatusText = "Черновик отброшен: показаны данные ядра.";
     }
 
@@ -4193,6 +4411,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
         // Исходный JSON правила переносится на отредактированное значение: неизвестные поля сохраняются.
         var previous = _ruleDraft[SelectedRuleIndex];
         _ruleDraft[SelectedRuleIndex] = BuildRuleFromEditor() with { Raw = previous.Raw, Lossless = previous.Lossless };
+        RefreshRuleTexts();
+        RevalidateRules();
+        RebuildPreview();
+        RefreshRuleForm();
+    }
+
+    private void RunDuplicateRule()
+    {
+        if (SelectedProfile is null || SelectedRuleIndex < 0 || SelectedRuleIndex >= _ruleDraft.Count)
+            return;
+        // Копия вставляется сразу за выбранным правилом; конфликт дубликата покажет валидатор.
+        _ruleDraft.Insert(SelectedRuleIndex + 1, _ruleDraft[SelectedRuleIndex]);
+        SelectedRuleIndex = SelectedRuleIndex + 1;
         RefreshRuleTexts();
         RevalidateRules();
         RebuildPreview();
