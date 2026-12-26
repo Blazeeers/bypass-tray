@@ -55,6 +55,25 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _ruleIssuesText = string.Empty;
     private string _previewText = "Изменений нет: предпросмотр появится после правки.";
     private string _profilesStatusText = "Нет данных.";
+    // Этап 4: разделение «Сохранить»/«Применить», ошибка рядом с действием, резюме, форма правила.
+    private string _actionErrorText = string.Empty;
+    private string _summaryText = string.Empty;
+    private string _automationSeparateText = string.Empty;
+    private string _newProfileNameText = string.Empty;
+    private bool _ruleFormReadOnly;
+    private string _ruleFormReadOnlyReason = string.Empty;
+    private RoutingRuleFormModel? _ruleForm;
+    private JsonNode? _profilesSettings;
+    private string _serviceError = string.Empty;
+    private string _domainsError = string.Empty;
+    private string _pathError = string.Empty;
+    private string _processError = string.Empty;
+    private string _gamePortError = string.Empty;
+    private string _serverError = string.Empty;
+    private string _pathExplanation = string.Empty;
+    private bool _isProcessApplicable = true;
+    private bool _isGamePortApplicable = true;
+    private bool _isServerApplicable;
     private string _catalogText = "Нет данных.";
     private string _catalogMetaText = "Нет данных.";
     private string _automationText = "Нет данных.";
@@ -348,7 +367,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RenameProfileCommand = new RelayCommand(RunRenameProfile, () => SelectedProfile is not null && !IsBusy);
         DuplicateProfileCommand = new RelayCommand(RunDuplicateProfile, () => SelectedProfile is not null && !IsBusy);
         DeleteProfileCommand = new RelayCommand(RunDeleteProfile, () => SelectedProfile is not null && !IsBusy);
-        ActivateProfileCommand = new RelayCommand(RunActivateProfile, () => SelectedProfile is not null && !IsBusy);
+        ApplyProfileCommand = new RelayCommand(async () => await RunApplyProfileAsync(),
+            () => SelectedProfile is not null && !IsBusy);
+        DiscardDraftCommand = new RelayCommand(RunDiscardDraft, () => HasUnsavedChanges && !IsBusy);
         AddRuleCommand = new RelayCommand(RunAddRule, () => SelectedProfile is not null && !IsBusy);
         EditRuleAtCommand = new RelayCommandParam<int>(i => LoadRuleEditorFromDraft(i), _ => SelectedProfile is not null);
         RemoveRuleAtCommand = new RelayCommandParam<int>(RunRemoveRuleAt, _ => SelectedProfile is not null);
@@ -941,7 +962,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _selectedProfile;
         set
         {
-            if (SetField(ref _selectedProfile, value))
+            // Черновик перечитывается только при смене профиля: повторный выбор того же id
+            // (обновление меток после перечитывания) не должен стирать несохранённые правки.
+            var previousId = _selectedProfile?.Id;
+            if (SetField(ref _selectedProfile, value) && value?.Id != previousId)
                 LoadRuleDraft(value?.Id);
         }
     }
@@ -1029,10 +1053,87 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string? SelectedService { get; set; }
     public string DomainsText { get; set; } = string.Empty;
-    public string SelectedPath { get; set; } = "vpn";
+
+    private string _selectedPath = "vpn";
+
+    /// <summary>Путь правила: смена пути меняет набор применимых параметров и объяснение.</summary>
+    public string SelectedPath
+    {
+        get => _selectedPath;
+        set
+        {
+            if (SetField(ref _selectedPath, value))
+                RefreshRuleForm();
+        }
+    }
+
     public string ProcessText { get; set; } = string.Empty;
     public string GamePortText { get; set; } = string.Empty;
     public string ServerText { get; set; } = string.Empty;
+
+    // --- этап 4: форма правила (подписи, примеры, применимость, ошибки полей) ---
+
+    /// <summary>Модель формы правила: данные ядра (каталог, узлы, режим доступности).</summary>
+    public RoutingRuleFormModel RuleForm => _ruleForm ??= new RoutingRuleFormModel(_profilesData, _coreNodes, _reachabilityActive);
+
+    public IReadOnlyList<RoutingPathChoice> PathOptions => RoutingPathChoices.All;
+
+    public IReadOnlyList<string> TargetOptions => RuleForm.TargetOptions;
+
+    public string PathExplanation => _pathExplanation;
+
+    public bool IsProcessApplicable => _isProcessApplicable;
+    public bool IsGamePortApplicable => _isGamePortApplicable;
+    public bool IsServerApplicable => _isServerApplicable;
+
+    public string ServiceExample => RoutingRuleFormModel.Example("service");
+    public string DomainsExample => RoutingRuleFormModel.Example("domains");
+    public string ProcessExample => RoutingRuleFormModel.Example("process");
+    public string GamePortExample => RoutingRuleFormModel.Example("game_port");
+    public string ServerExample => RoutingRuleFormModel.Example("server");
+
+    /// <summary>Ошибки валидатора рядом с полями (пусто — ошибки нет).</summary>
+    public string ServiceError => _serviceError;
+    public string DomainsError => _domainsError;
+    public string PathError => _pathError;
+    public string ProcessError => _processError;
+    public string GamePortError => _gamePortError;
+    public string ServerError => _serverError;
+
+    /// <summary>Форма только для чтения: запись без потери полей невозможна.</summary>
+    public bool IsRuleFormReadOnly => _ruleFormReadOnly;
+
+    public string RuleFormReadOnlyReason => _ruleFormReadOnlyReason;
+
+    /// <summary>Резюме правила перед сохранением — только из выбранных данных.</summary>
+    public string SummaryText => _summaryText;
+
+    /// <summary>Автоматика профиля — отдельной строкой (не смешивается с правилом).</summary>
+    public string AutomationSeparateText => _automationSeparateText;
+
+    public string NewConnectionsNote => RoutingRuleSummary.NewConnectionsNote;
+
+    public string AutoVsProfileHint => RoutingRuleSummary.AutoVsProfileHint;
+
+    /// <summary>Ошибка сохранения/применения: показывается рядом с действием, черновик не стирается.</summary>
+    public string ActionErrorText
+    {
+        get => _actionErrorText;
+        private set => SetField(ref _actionErrorText, value);
+    }
+
+    /// <summary>
+    /// Несохранённые изменения: отложенный патч или черновик правил, отличающийся от сохранённого.
+    /// Сравнение по описанию правила: исходный JSON (Raw) у черновика пустой и на равенство влиять не должен.
+    /// </summary>
+    public bool HasUnsavedChanges =>
+        _pendingPatchBuilder is not null
+        || (SelectedProfile is { } profile
+            && _profilesData.Profiles.TryGetValue(profile.Id, out var saved)
+            && !saved.Rules.Select(r => r.Describe()).SequenceEqual(_ruleDraft.Select(r => r.Describe())));
+
+    /// <summary>Запрос ухода с несохранёнными изменениями (сохранить/отбросить/остаться). В тестах подменяется.</summary>
+    public Func<bool>? ConfirmDraftLeaveOverride { get; set; }
 
     public string RuleIssuesText
     {
@@ -1046,8 +1147,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => SetField(ref _previewText, value);
     }
 
-    public string NewProfileId { get; set; } = string.Empty;
-    public string NewProfileName { get; set; } = string.Empty;
+    /// <summary>Форма создания: достаточно названия, идентификатор составляется автоматически.</summary>
+    public string NewProfileName
+    {
+        get => _newProfileNameText;
+        set
+        {
+            if (SetField(ref _newProfileNameText, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NewProfileIdPreview)));
+        }
+    }
+
+    public string NewProfileIdPreview =>
+        RoutingProfileIds.Generate(_newProfileNameText, _profilesData.Profiles.Keys);
+
     public string RenameNameText { get; set; } = string.Empty;
     public string DuplicateIdText { get; set; } = string.Empty;
     public string DeleteReplacementText { get; set; } = string.Empty;
@@ -1148,7 +1261,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand RenameProfileCommand { get; }
     public RelayCommand DuplicateProfileCommand { get; }
     public RelayCommand DeleteProfileCommand { get; }
-    public RelayCommand ActivateProfileCommand { get; }
+
+    /// <summary>«Применить»: сделать сохранённый профиль активным (routing_active в ядро).</summary>
+    public RelayCommand ApplyProfileCommand { get; }
+
+    /// <summary>«Отбросить»: вернуть черновик к данным ядра.</summary>
+    public RelayCommand DiscardDraftCommand { get; }
     public RelayCommand AddRuleCommand { get; }
     public RelayCommand UpdateRuleCommand { get; }
     public RelayCommand RemoveRuleCommand { get; }
@@ -1199,6 +1317,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void Navigate(Screen screen)
     {
+        // Уход с экрана «Профили» при несохранённых изменениях: сохранить / отбросить / остаться.
+        if (CurrentScreen.Id == ScreenId.Profiles && screen.Id != ScreenId.Profiles
+            && HasUnsavedChanges && !ConfirmLeaveProfileDraft())
+            return;
         CurrentScreen = screen;
         SelectedScreen = screen;
         // Возврат к последнему выбранному в разделе (Настройки и т.п.).
@@ -3565,11 +3687,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
             var nodesResult = await _gateway.InvokeAsync("connection.nodes", null, CancellationToken.None);
 
             _profilesData = data;
+            _profilesSettings = settings;
             _coreNodes = (nodesResult?["nodes"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
             var reachMode = JsonNodeHelpers.GetString(reach?["mode"]);
             _reachabilityActive = reachMode is not null and not "off";
+            // Форма правила строится из данных ядра: каталог сервисов, узлы, режим доступности.
+            _ruleForm = new RoutingRuleFormModel(data, _coreNodes, _reachabilityActive);
 
-            var signature = string.Join("|", data.Profiles.Keys.Order())
+            // Подпись списка зависит от имени и числа правил: переименование и правка меняют подпись.
+            var signature = string.Join("|", data.Profiles.Values.OrderBy(p => p.Id)
+                    .Select(p => p.Id + "=" + p.Name + "#" + p.Rules.Count))
                 + "#" + data.Active + "#" + data.ConfigRev
                 + "#" + string.Join(",", data.Catalog.Keys.Order());
             if (signature != _profilesSignature)
@@ -3618,6 +3745,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             BuildDashboardActionSources();
             RebuildPreview();
             RevalidateRules();
+            RefreshRuleForm();
             CheckActionExpiry();
             RefreshDashboardTiles();
         }
@@ -3659,6 +3787,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RefreshRuleTexts();
         RevalidateRules();
         RebuildPreview();
+        RefreshRuleForm();
     }
 
     private void LoadRuleEditorFromDraft(int index)
@@ -3683,23 +3812,63 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         UpdateRuleCommand.RaiseCanExecuteChanged();
         RemoveRuleCommand.RaiseCanExecuteChanged();
+        RefreshRuleForm();
     }
 
-    private RoutingRule BuildRuleFromEditor()
+    private RoutingRule BuildRuleFromEditor() =>
+        RuleForm.BuildRule(SelectedService, DomainsText, SelectedPath, ProcessText, GamePortText, ServerText);
+
+    /// <summary>
+    /// Пересчёт формы правила: применимые поля, объяснение пути, ошибки полей из валидатора,
+    /// режим «только чтение» и резюме перед сохранением.
+    /// </summary>
+    private void RefreshRuleForm()
     {
-        var domains = DomainsText
-            .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        int? gamePort = null;
-        if (!string.IsNullOrWhiteSpace(GamePortText))
-            gamePort = int.TryParse(GamePortText.Trim(), out var gp) ? gp : 0; // 0 — невалидное значение покажет валидатор
-        var service = SelectedService is null or "(нет)" ? null : SelectedService.Trim();
-        return new RoutingRule(
-            string.IsNullOrEmpty(service) ? null : service,
-            domains,
-            SelectedPath,
-            string.IsNullOrWhiteSpace(ProcessText) ? null : ProcessText.Trim(),
-            gamePort,
-            string.IsNullOrWhiteSpace(ServerText) ? null : ServerText.Trim());
+        var form = RuleForm;
+        var rule = BuildRuleFromEditor();
+        var errors = form.FieldErrors(rule);
+        _serviceError = errors.TryGetValue("service", out var serviceError) ? serviceError : string.Empty;
+        _domainsError = errors.TryGetValue("domains", out var domainsError) ? domainsError : string.Empty;
+        _pathError = errors.TryGetValue("path", out var pathError) ? pathError : string.Empty;
+        _processError = errors.TryGetValue("process", out var processError) ? processError : string.Empty;
+        _gamePortError = errors.TryGetValue("game_port", out var gamePortError) ? gamePortError : string.Empty;
+        _serverError = errors.TryGetValue("server", out var serverError) ? serverError : string.Empty;
+        _pathExplanation = RoutingPathChoices.Find(SelectedPath)?.Explanation ?? string.Empty;
+        _isProcessApplicable = form.IsFieldApplicable(SelectedPath, "process");
+        _isGamePortApplicable = form.IsFieldApplicable(SelectedPath, "game_port");
+        _isServerApplicable = form.IsFieldApplicable(SelectedPath, "server");
+
+        RoutingProfileEntry? saved = SelectedProfile is { } profile
+            ? _profilesData.Profiles.GetValueOrDefault(profile.Id)
+            : null;
+        var reason = form.ReadOnlyReason(saved, rule);
+        _ruleFormReadOnly = reason is not null;
+        _ruleFormReadOnlyReason = reason ?? string.Empty;
+
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ServiceError)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DomainsError)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PathError)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProcessError)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GamePortError)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ServerError)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PathExplanation)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsProcessApplicable)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsGamePortApplicable)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsServerApplicable)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsRuleFormReadOnly)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RuleFormReadOnlyReason)));
+        RefreshSummary();
+    }
+
+    /// <summary>Резюме правила (только выбранные данные) и автоматика профиля — отдельно.</summary>
+    private void RefreshSummary()
+    {
+        _summaryText = _ruleDraft.Count == 0
+            ? "Правил нет: профиль сохранится пустым."
+            : string.Join("\n", _ruleDraft.Select(r => RoutingRuleSummary.Summarize(r, _profilesData)));
+        _automationSeparateText = RoutingRuleSummary.ProfileAutomation(_profilesSettings);
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SummaryText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AutomationSeparateText)));
     }
 
     private void RevalidateRules()
@@ -3750,41 +3919,59 @@ public sealed class MainViewModel : INotifyPropertyChanged
             builder = RoutingProfilesEditor.SetRulesPatch(profile.Id, _ruleDraft);
             description = $"Правила профиля {profile.Id}";
         }
+        RoutingWriteOutcome outcome;
         IsBusy = true;
         try
         {
-            var outcome = await _profiles.WriteAsync(builder, description, CancellationToken.None);
-            ApplyWriteOutcome(outcome);
-            _pendingPatchBuilder = null;
-            _pendingPatchDescription = null;
-            await RefreshProfilesAsync();
+            outcome = await _profiles.WriteAsync(builder, description, CancellationToken.None);
         }
         finally
         {
-            IsBusy = false;
+            IsBusy = false; // перечитывание списка не должно блокироваться собственным IsBusy
         }
+
+        ApplyWriteOutcome(outcome);
+        if (outcome.Success)
+        {
+            _pendingPatchBuilder = null;
+            _pendingPatchDescription = null;
+            ActionErrorText = string.Empty;
+        }
+        else
+        {
+            // Ошибка записи: черновик не стирается, ошибка — рядом с действием.
+            ActionErrorText = "Сохранение не выполнено: " + outcome.Message;
+        }
+        await RefreshProfilesAsync();
     }
 
     private async Task RunReapplyProfilesAsync()
     {
         if (IsBusy)
             return;
+        RoutingWriteOutcome outcome;
         IsBusy = true;
         try
         {
-            var outcome = await _profiles.ReapplyDraftAsync(CancellationToken.None);
-            ApplyWriteOutcome(outcome);
-            if (outcome.Success)
-            {
-                _pendingPatchBuilder = null;
-                _pendingPatchDescription = null;
-            }
-            await RefreshProfilesAsync();
+            outcome = await _profiles.ReapplyDraftAsync(CancellationToken.None);
         }
         finally
         {
             IsBusy = false;
         }
+
+        ApplyWriteOutcome(outcome);
+        if (outcome.Success)
+        {
+            _pendingPatchBuilder = null;
+            _pendingPatchDescription = null;
+            ActionErrorText = string.Empty;
+        }
+        else
+        {
+            ActionErrorText = "Повтор не выполнен: " + outcome.Message;
+        }
+        await RefreshProfilesAsync();
     }
 
     private void ApplyWriteOutcome(RoutingWriteOutcome outcome)
@@ -3799,25 +3986,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void RunCreateProfile()
     {
-        if (SelectedProfile is null && Profiles.Count == 0 && _profilesData.Profiles.Count == 0)
+        // Форма создания: пользователь даёт название, идентификатор составляется и проверяется валидатором.
+        var name = NewProfileName.Trim();
+        if (name.Length == 0 || name.Length > 128)
         {
-            // первый профиль: данные ещё не перечитаны — используем введённые значения
+            ActionErrorText = "Название профиля: непустая строка до 128 символов.";
+            return;
         }
-        var id = NewProfileId.Trim();
-        var name = string.IsNullOrWhiteSpace(NewProfileName) ? id : NewProfileName.Trim();
+        var id = RoutingProfileIds.Generate(name, _profilesData.Profiles.Keys);
         if (!RoutingRuleValidator.IsValidProfileId(id))
         {
-            ProfilesStatusText = "Недопустимый id профиля: латиница/цифры, первая буква — латинская/цифра, "
-                + "допустимы . _ -, длина ≤ 64.";
+            ActionErrorText = $"Не удалось составить идентификатор из названия «{name}»: "
+                + "латиница/цифры, первая буква — латинская/цифра, допустимы . _ -, длина ≤ 64.";
             return;
         }
         if (_profilesData.Profiles.ContainsKey(id))
         {
-            ProfilesStatusText = $"Профиль с id «{id}» уже существует.";
+            ActionErrorText = $"Профиль с идентификатором «{id}» уже существует.";
             return;
         }
+        ActionErrorText = string.Empty;
         ApplyProfileChange(RoutingProfilesEditor.CreateProfilePatch(id, name), $"Создан профиль {id}");
-        NewProfileId = string.Empty;
         NewProfileName = string.Empty;
     }
 
@@ -3828,9 +4017,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var newName = RenameNameText.Trim();
         if (newName.Length == 0 || newName.Length > 128)
         {
-            ProfilesStatusText = "Имя профиля: непустая строка до 128 символов.";
+            ActionErrorText = "Имя профиля: непустая строка до 128 символов.";
             return;
         }
+        ActionErrorText = string.Empty;
         ApplyProfileChange(RoutingProfilesEditor.RenameProfilePatch(profile.Id, newName),
             $"Переименован профиль {profile.Id}");
         RenameNameText = string.Empty;
@@ -3840,17 +4030,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (SelectedProfile is not { } profile)
             return;
+        // Идентификатор копии можно не вводить: составляется из названия выбранного профиля.
         var newId = DuplicateIdText.Trim();
+        if (newId.Length == 0)
+            newId = RoutingProfileIds.Generate(profile.Name + " копия", _profilesData.Profiles.Keys);
         if (!RoutingRuleValidator.IsValidProfileId(newId))
         {
-            ProfilesStatusText = "Недопустимый id для копии: латиница/цифры, ≤ 64 символов.";
+            ActionErrorText = "Недопустимый идентификатор для копии: латиница/цифры, ≤ 64 символов.";
             return;
         }
         if (_profilesData.Profiles.ContainsKey(newId))
         {
-            ProfilesStatusText = $"Профиль с id «{newId}» уже существует.";
+            ActionErrorText = $"Профиль с идентификатором «{newId}» уже существует.";
             return;
         }
+        ActionErrorText = string.Empty;
         ApplyProfileChange(RoutingProfilesEditor.DuplicateProfilePatch(profile.Id, newId),
             $"Профиль {profile.Id} продублирован в {newId}");
         DuplicateIdText = string.Empty;
@@ -3886,13 +4080,79 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private void RunActivateProfile()
+    /// <summary>
+    /// «Применить»: сделать профиль активным (патч только routing_active).
+    /// Применить можно сохранённый профиль: черновик сначала пишется в ядро «Сохранить».
+    /// Ошибка применения черновик не стирает и не ставит «Активен» — список перечитывается.
+    /// </summary>
+    private async Task RunApplyProfileAsync()
     {
+        if (IsBusy)
+            return;
         if (SelectedProfile is not { } profile)
             return;
-        // переключение шлёт ТОЛЬКО routing_active
-        ApplyProfileChange(RoutingProfilesEditor.SwitchActivePatch(profile.Id),
-            $"Активный профиль: {profile.Id}");
+        if (!_profilesData.Profiles.ContainsKey(profile.Id))
+        {
+            ActionErrorText = $"Профиль «{profile.Name}» ещё не записан в ядро: сначала «Сохранить».";
+            return;
+        }
+        if (HasUnsavedChanges)
+        {
+            ActionErrorText = "Есть несохранённые изменения профиля: сначала «Сохранить», затем «Применить».";
+            return;
+        }
+        IsBusy = true;
+        RoutingWriteOutcome outcome;
+        try
+        {
+            outcome = await _profiles.WriteAsync(
+                RoutingProfilesEditor.SwitchActivePatch(profile.Id),
+                $"Активный профиль: {profile.Id}", CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false; // перечитывание списка не должно блокироваться собственным IsBusy
+        }
+
+        ApplyWriteOutcome(outcome);
+        await RefreshProfilesAsync(); // «Активен» — по ответу ядра, не по локальному желанию
+        ActionErrorText = outcome.Success
+            ? string.Empty
+            : "Применение не выполнено: " + outcome.Message;
+    }
+
+    /// <summary>«Отбросить»: черновик и отложенный патч заменяются данными ядра.</summary>
+    private void RunDiscardDraft()
+    {
+        _pendingPatchBuilder = null;
+        _pendingPatchDescription = null;
+        LoadRuleDraft(SelectedProfile?.Id);
+        ActionErrorText = string.Empty;
+        ProfilesStatusText = "Черновик отброшен: показаны данные ядра.";
+    }
+
+    /// <summary>
+    /// Уход с экрана «Профили» при несохранённых изменениях: сохранить / отбросить / остаться.
+    /// true — уход разрешён.
+    /// </summary>
+    private bool ConfirmLeaveProfileDraft()
+    {
+        if (ConfirmDraftLeaveOverride is { } overrideConfirm)
+            return overrideConfirm();
+        var answer = MessageBox.Show(
+            "Есть несохранённые изменения профиля.\n«Да» — сохранить и продолжить, «Нет» — отбросить, «Отмена» — остаться.",
+            "Bypass Tray — несохранённые изменения", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        switch (answer)
+        {
+            case MessageBoxResult.Cancel:
+                return false;
+            case MessageBoxResult.Yes:
+                FireAndForget(RunWriteProfilesAsync);
+                return true;
+            default:
+                RunDiscardDraft();
+                return true;
+        }
     }
 
     private void ApplyProfileChange(Func<RoutingProfilesData, JsonObject> buildPatch, string description)
@@ -3923,16 +4183,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RefreshRuleTexts();
         RevalidateRules();
         RebuildPreview();
+        RefreshRuleForm();
     }
 
     private void RunUpdateRule()
     {
         if (SelectedProfile is null || SelectedRuleIndex < 0 || SelectedRuleIndex >= _ruleDraft.Count)
             return;
-        _ruleDraft[SelectedRuleIndex] = BuildRuleFromEditor();
+        // Исходный JSON правила переносится на отредактированное значение: неизвестные поля сохраняются.
+        var previous = _ruleDraft[SelectedRuleIndex];
+        _ruleDraft[SelectedRuleIndex] = BuildRuleFromEditor() with { Raw = previous.Raw, Lossless = previous.Lossless };
         RefreshRuleTexts();
         RevalidateRules();
         RebuildPreview();
+        RefreshRuleForm();
     }
 
     private void RunRemoveRuleAt(int index)
@@ -3952,6 +4216,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             LoadRuleEditorFromDraft(SelectedRuleIndex);
         RevalidateRules();
         RebuildPreview();
+        RefreshRuleForm();
     }
 
     private async Task RunSaveAutomationAsync()

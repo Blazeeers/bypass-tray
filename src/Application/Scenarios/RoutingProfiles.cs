@@ -29,6 +29,18 @@ public sealed record RoutingRule(
     int? GamePort,
     string? Server)
 {
+    /// <summary>Ключи схемы ядра (ProfileRule). Всё остальное в исходном JSON — неизвестное клиенту.</summary>
+    private static readonly string[] KnownKeys = ["service", "domains", "path", "process", "game_port", "server"];
+
+    /// <summary>Исходный JSON правила: неизвестные поля сохраняются при записи (ToJson).</summary>
+    public JsonObject? Raw { get; init; }
+
+    /// <summary>
+    /// Ложь — в правиле есть ключ схемы неожиданного типа (например path числом):
+    /// запись без потери исходных данных невозможна, форма открывается только на чтение.
+    /// </summary>
+    public bool Lossless { get; init; } = true;
+
     public static RoutingRule Empty { get; } = new(null, [], "vpn", null, null, null);
 
     public static RoutingRule FromJson(JsonObject rule) => new(
@@ -39,11 +51,37 @@ public sealed record RoutingRule(
         JsonNodeHelpers.GetString(rule["path"]) ?? string.Empty,
         JsonNodeHelpers.GetString(rule["process"]),
         JsonNodeHelpers.TryGetInt32(rule["game_port"], out var gp) ? gp : null,
-        JsonNodeHelpers.GetString(rule["server"]));
+        JsonNodeHelpers.GetString(rule["server"]))
+    {
+        Raw = rule,
+        Lossless = IsLossless(rule),
+    };
+
+    /// <summary>Все ли ключи схемы имеют ожидаемый тип (иначе запись изменила бы их тип/значение).</summary>
+    public static bool IsLossless(JsonObject rule)
+    {
+        foreach (var key in KnownKeys)
+        {
+            if (!rule.TryGetPropertyValue(key, out var node) || node is null)
+                continue;
+            var ok = key switch
+            {
+                "domains" => node is JsonArray arr && arr.All(d => d is null || (d is JsonValue dv && dv.TryGetValue(out string? _))),
+                "game_port" => node is JsonValue gv && (gv.TryGetValue(out int _) || gv.TryGetValue(out long _)),
+                _ => node is JsonValue sv && sv.TryGetValue(out string? _),
+            };
+            if (!ok)
+                return false;
+        }
+        return true;
+    }
 
     public JsonObject ToJson()
     {
-        var json = new JsonObject();
+        // Неизвестные поля исходного JSON сохраняются: ключи схемы перезаписываются, остальное остаётся.
+        var json = Raw?.DeepClone() as JsonObject ?? new JsonObject();
+        foreach (var key in KnownKeys)
+            json.Remove(key);
         if (!string.IsNullOrEmpty(Service)) json["service"] = Service;
         if (Domains.Count > 0) json["domains"] = new JsonArray([.. Domains.Select(d => (JsonNode)d)]);
         json["path"] = Path;
@@ -77,7 +115,20 @@ public sealed record RoutingRule(
 }
 
 /// <summary>Профиль маршрутизации: стабильный id (латиница/цифры) + отображаемое имя + правила.</summary>
-public sealed record RoutingProfileEntry(string Id, string Name, IReadOnlyList<RoutingRule> Rules);
+public sealed record RoutingProfileEntry(string Id, string Name, IReadOnlyList<RoutingRule> Rules)
+{
+    /// <summary>Исходный JSON профиля: ключи сверх name/rules сохраняются при записи.</summary>
+    public JsonObject? Raw { get; init; }
+
+    /// <summary>Ложь — правила/имя имеют неожиданный тип: запись без потери данных невозможна.</summary>
+    public bool Lossless { get; init; } = true;
+
+    /// <summary>Почему профиль нельзя редактировать без потерь (null — можно).</summary>
+    public string? LosslessProblem => Lossless
+        ? null
+        : $"Профиль «{Name}» содержит поля схемы неожиданного типа: запись изменила бы их. "
+            + "Правка недоступна — исправьте профиль в настройках ядра.";
+}
 
 /// <summary>Данные профилей из settings.get: профили, каталог сервисов, активный, ревизия.</summary>
 public sealed record RoutingProfilesData(
@@ -103,7 +154,11 @@ public sealed record RoutingProfilesData(
                 var name = JsonNodeHelpers.GetString(profileObj["name"]) ?? id;
                 var rules = (profileObj["rules"] as JsonArray)?.OfType<JsonObject>()
                     .Select(RoutingRule.FromJson).ToList() ?? [];
-                profiles[id] = new RoutingProfileEntry(id, name, rules);
+                profiles[id] = new RoutingProfileEntry(id, name, rules)
+                {
+                    Raw = profileObj,
+                    Lossless = IsLosslessProfile(profileObj),
+                };
             }
         }
 
@@ -121,6 +176,20 @@ public sealed record RoutingProfilesData(
 
         var active = JsonNodeHelpers.GetString(settings?["routing_active"]) ?? string.Empty;
         return new RoutingProfilesData(profiles, catalog, active, configRev);
+    }
+
+    /// <summary>Имя — строка (или отсутствует), rules — массив объектов (или отсутствует).</summary>
+    private static bool IsLosslessProfile(JsonObject profileObj)
+    {
+        if (profileObj.TryGetPropertyValue("name", out var nameNode) && nameNode is not null)
+        {
+            if (nameNode is not JsonValue nameValue || !nameValue.TryGetValue(out string? _))
+                return false;
+        }
+        if (profileObj["rules"] is not { } rulesNode || rulesNode is null)
+            return true;
+        return rulesNode is JsonArray rules
+            && rules.All(r => r is JsonObject ruleObj && RoutingRule.IsLossless(ruleObj));
     }
 }
 
@@ -432,15 +501,21 @@ public sealed class RoutingProfilesEditor
 
     private static JsonObject ProfilesPatch(RoutingProfilesData data, IReadOnlyDictionary<string, RoutingProfileEntry> profiles)
     {
+        // Запись без потерь невозможна — блокируем с объяснением, а не переписываем чужие поля молча.
+        foreach (var profile in profiles.Values)
+        {
+            if (!profile.Lossless)
+                throw new InvalidOperationException(profile.LosslessProblem ?? "Профиль нельзя записать без потери полей.");
+        }
+
         var patch = new JsonObject();
         var profilesJson = new JsonObject();
         foreach (var (id, profile) in profiles)
         {
-            var entry = new JsonObject
-            {
-                ["name"] = profile.Name,
-                ["rules"] = new JsonArray([.. profile.Rules.Select(r => (JsonNode)r.ToJson())]),
-            };
+            // Исходный JSON профиля — основа: неизвестные ключи (сверх name/rules) сохраняются.
+            var entry = profile.Raw?.DeepClone() as JsonObject ?? new JsonObject();
+            entry["name"] = profile.Name;
+            entry["rules"] = new JsonArray([.. profile.Rules.Select(r => (JsonNode)r.ToJson())]);
             profilesJson[id] = entry;
         }
         patch["routing_profiles"] = profilesJson;
