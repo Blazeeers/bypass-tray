@@ -55,7 +55,15 @@ public sealed class FakeGateway : ICoreGateway
         Task.CompletedTask;
 
     public Task DisconnectAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Число вызовов gateway.StopAsync (connection.stop): счётчик для сценариев «ноль остановок».</summary>
+    public int StopAsyncCalls { get; private set; }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        StopAsyncCalls++;
+        return Task.CompletedTask;
+    }
     public Task RelaunchDaemonAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task<JsonNode?> InvokeAsync(string method, JsonObject? parameters, CancellationToken cancellationToken = default)

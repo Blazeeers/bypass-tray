@@ -1,0 +1,118 @@
+# UI-переработка | Журнал прогресса
+
+Исходный SHA: `35d3abc` (ветка `go-migration`). План: `docs\ui-plan.md`. Задание этапа 0: `logs\ui-00-prompt.md`.
+
+Рабочая копия на момент этапа 0: ветка `go-migration`, HEAD `35d3abc`; незакоммиченные изменения — `docs\report-sample\report.{json,md}` (чужие, не тронуты), новые `docs\ui-plan.md`, `docs\ui-baseline\`.
+
+## Этапы
+
+| Этап | Статус |
+|---|---|
+| 0. Фиксация исходной сборки | выполнено (этот файл) |
+| 1. Управление сеансом | выполнено |
+| 2. Перестройка оболочки | не начат |
+| 3. Главная, граф, первый запуск | не начат |
+| 3А. Конструктор главной | не начат |
+| 4. Маршруты и профили | не начат |
+| 4А. Простые/расширенные правила | не начат |
+| 5. Серверы, модули, диагностика | не начат |
+| 6. Финальная проверка Windows | не начат |
+
+## Этап 0
+
+### Команды и коды выхода
+
+```pwsh
+dotnet build BypassTray.slnx -c Release   # код 0; 0 ошибок, 0 предупреждений
+pwsh -NoProfile -File scripts\test.ps1 -Configuration Release   # код 0; 477 тестов: Contract 2 + Integration 10 + Unit 465, 0 проваленных
+```
+
+### Снимки (`docs\ui-baseline\`, 25.12 23:27)
+
+Окно ≈1240×944 px (PNG целиком, с рамкой); DPI 100% (LogPixels=96); тема тёмная. Источник данных: «стенд» — демон на `…\AppData\Local\BypassTrayLab\test01`.
+
+| Файл | Экран | Источник данных |
+|---|---|---|
+| 01-main-no-core.png | Главная (Dashboard), ядро не подключено | без ядра |
+| 02-session-lab.png | Сеанс; ядро подключено, сеанс остановлен | стенд |
+| 03-profiles.png | Профили; список пуст, «Ошибок валидации нет» | стенд |
+| 04-modules.png | Модули; «модули не установлены» (modules.list пуст) | стенд |
+| 05-error-state.png | Главная с предупреждениями: «Конфигурация: ! не настроена», красный ⚠ в строке ошибок, переходное состояние «Запуск…» | стенд |
+
+Меню трея не снималось (область уведомлений недоступна из служебной оболочки). Состав по коду `src\App\TrayIcon.cs:18-27`: «Открыть», «Подключиться», «Остановить», разделитель, «Выйти»; двойной клик = открыть; подсказка = состояние (≤63 симв.). Подключение в `src\App\App.xaml.cs:128-131`: connect → `ToggleConnectCommand`, stop → `StopCommand`.
+
+### Таблица экранов (18)
+
+Горячие клавиши — глобальные, `MainWindow.xaml.cs:154-207`: Alt/Ctrl+1..9,0,-,= → экраны 1..12 порядка рейла; Alt/Ctrl+←/→ — переключение по кругу; Esc — снять выбор; F2 — подключение/сеанс. «Новый адрес» — из целевого интерфейса плана (`docs\ui-plan.md`, «Целевой интерфейс»).
+
+| ScreenId | Название | Основные команды/кнопки (MainWindow.xaml) | Клавиши | Новый адрес |
+|---|---|---|---|---|
+| Dashboard | Главная | ToggleConnect (263), Navigate→Settings/Session (234,327), PanicDisable/Resume (428,430) | Alt/Ctrl+1 | Рейл «Главная», основной вид |
+| Session | Сеанс | Start/Stop/RestartSession (623-627), RefreshData (629), PauseView (481), SetGraphViewMode (486,500), OnExportSnapshotClick (475), ExplainGraphVertex (578), RetryStale (634) | Alt/Ctrl+2, F2 | Рейл «Главная», вкладка «Сеанс» («Подробнее о сеансе») |
+| VpnNodes | Узлы VPN | SelectNode (683), Run/CancelQualityTest (723,725), ShowQualityHistory (727), PanicDisable/Resume (741,743) | Alt/Ctrl+3 | Рейл «Подключения», «Серверы VPN» |
+| Profiles | Профили | Create/Rename/Duplicate/Delete/ActivateProfile (798-813), Edit/RemoveRuleAt (866,870), Add/Update/RemoveRule (910-913), WriteProfiles (929), ReapplyProfiles (930), RestartPending (942), RefreshProfiles (954) | Alt/Ctrl+4 | Рейл «Маршруты», вкладка «Профили» |
+| Automation | Автоматика | SaveAutomation (1015), RespondAllowOnce/ChangeProfile/Ignore (1036-1039), ExplainDecision (1055) | Alt/Ctrl+5 | Рейл «Маршруты», вкладка «Автоматика» |
+| Catalog | Каталог | OnImportCatalogClick (1080), RollbackCatalog (1082) | Alt/Ctrl+6 | Рейл «Маршруты», вкладка «Сервисы» |
+| Modules | Модули | RefreshModules (1509,1537), Run/CancelModuleCheck (1539,1576,1579), Enable/Disable (1581,1583), Start/Stop/Restart (1585-1589), UpdateModuleSettings (1655), SelectModuleProfile (1661), ShowTgwsLink (1690), ZapretCompare (1718) | Alt/Ctrl+7 | Рейл «Подключения», вкладка «Модули» |
+| Checks | Проверки | RunChecksNow (1752), CancelChecksJob (1754), Refresh/RunHealth (1765,1768), Refresh/Reset/ExplainReachability (1787,1790,1817), Matrix/GameProbe (1843,1846), NetworkDiffBefore/After (1856,1858) | Alt/Ctrl+8 | Рейл «Диагностика», «Проверки» |
+| Tests | Испытания | список TestScenarioRows T01..T19 (1107), команд нет | Alt/Ctrl+9 | Рейл «Диагностика», «Для разработчика» |
+| Events | События | список RecentEventsText (1140), команд нет | Alt/Ctrl+0 | Рейл «Диагностика», «События» |
+| Markers | Маркеры | RefreshMarkers (1160), PinMarker (1162), MarkersChangedSinceAction (1169) | Alt/Ctrl+- | Рейл «Диагностика», «Для разработчика» |
+| Contract | Контракт | RefreshContract (2150), OpenContractFile (2198) | Alt/Ctrl+= | Рейл «Диагностика», «Для разработчика» |
+| Network | Сеть | RefreshNetwork (1888), AuditRoutes(Full) (1903,1905), Apply/RollbackRoutes (1921,1924), Elevated (1945), DrouteInstall/Uninstall (1954,1956), GuardArm (1968) | нет цифры | Рейл «Настройки», подраздел «Сеть» |
+| Transfer | Перенос | PlanMigration (1987), ApplyMigration (1998), RestoreTransfer (2013), OnExportBackup/Analyze/Import (1995,2008,2010), MigrationWithSecrets (2002) | нет цифры | Рейл «Настройки», «Перенос» |
+| Updates | Обновления | Connect/LaunchUpdater (2037,2040), SavePolicy (2067), Check/Install/RollbackUpdate (2073,2099,2102), Prepare/Commit/AbortUpdate (2126-2130), ModulesApply/Rollback (2113,2115), OnSelectKitDirsClick (2091) | нет цифры | Рейл «Настройки», «Обновления» |
+| Components | Компоненты | ComponentsSearch (1336), Adopt/Download/Remove/PickFile (1397-1442), OpenModules (1462) | нет цифры | Рейл «Подключения», «Установка» |
+| Settings | Настройки | OnBrowse*Click (1227-1242), MinimizeToTrayOnClose/StartMinimized (1272,1274), MoveWidgetUp/Down (1287,1290), LaunchWizard (1311), Save/ResetSettings (1315,1317) | нет цифры | Рейл «Настройки» |
+| About | О программе | текст AboutText/SystemInfoText (1485,1489), команд нет | нет цифры | Рейл «Настройки», «О программе» |
+
+### Хрупкие места перестройки оболочки (файл:строка)
+
+- `x:Name` + code-behind: `MainWindow.xaml:203` (ScreenHost) читается в `MainWindow.xaml.cs:71`; `MainWindow.xaml:543` (GraphViewCanvas), `:556` (TrafficChartView) — переключение видимости DataTrigger'ами `:548,562`.
+- Привязки через `AncestorType=Window`: `MainWindow.xaml` — 311 мест (строки 173–2198); `WizardWindow.xaml:42,57,165,181,197`.
+- `TemplatedParent` и части шаблонов: `Theme\Controls.xaml:219,258`; `x:Name` шаблонов `bd/PART_ContentHost/Toggle/bar/box/check/PART_Track/thumb` — `Controls.xaml:24,59,95,129,186,190,218,222,283,324,383,414,418,453,458,529`.
+- Обработчики в XAML: `MainWindow.xaml:14` (PreviewKeyDown), `:475,1080,1227,1232,1237,1242,1995,2008,2010,2091`; `x:Class`: `MainWindow.xaml:1`, `WizardWindow.xaml:1`, `App.xaml:1`.
+- Клавиатура в code-behind: `MainWindow.xaml.cs:154-207` (ParseScreenNumber, OnPreviewKeyDown, F2).
+- Навигационные свойства: `NavigateCommand` + `SettingsScreen/ProfilesScreen/ModulesScreen` — `MainWindow.xaml:234-235,658-662`.
+- Трей: `App.xaml.cs:128-131`, `TrayIcon.cs:18-27`.
+- Тест, читающий исходник как текст: `tests\Unit\Stage15eTests.cs:19` (`src\App\GraphView\GraphCanvas.cs`). Других тестов, читающих XAML/CS как текст, не найдено (поиск `MainWindow.xaml|MainViewModel.cs|ScreenCatalog.cs` и `ReadAllText` в `tests\`).
+
+### Исходные ошибки привязок WPF
+
+Не воспроизведены. Как проверял: запуск Release-сборки своим экземпляром (PID 26116, остановлен по PID), снимки пяти экранов, журнал Application без событий по BypassTray/WPF за 60 с. В `src` нет `PresentationTraceSources`/`TraceListener` — включение трассировки привязок было бы правкой кода, на этапе 0 недопустимо.
+
+### Остаток этапа 0
+
+Нет. Этапы 1–6 не начаты.
+
+## Этап 1
+
+Git на момент этапа 1: ветка `go-migration`, HEAD `35d3abc`; незакоммиченные — правки кода/тестов этапа 1, новые файлы этапа 1, чужие `docs\report-sample\*` (откачены после тестов), `docs\ui-*`.
+
+### Сделано
+
+- Чистая функция представления состояния сеанса: `src\Application\State\SessionStatusPresentation.cs` — `SessionStatusInput` → `SessionStatusPresentation` (текст, причина, основное действие, доступность, блокировка повтора, время последних данных). Все строки таблицы плана, включая неизвестное значение состояния и `panic_disabled`. Доступность запуска/остановки — из `SessionStateMachine` (логика маршрутизации не дублируется).
+- Окно, F2 и трей — одна модель: `ToggleConnectAsync`/`ConnectButtonLabel` заменены представлением (`BuildSessionPresentation`, `MainViewModel.cs:1634`); устаревшее нажатие (действие != отрисованного) отменяется, вид обновляется; противоположное действие не выполняется.
+- Трей: явные команды «Подключиться к ядру» / «Запустить сеанс» / «Остановить сеанс» / «Выйти» (`TrayIcon.cs`, `App.xaml.cs:128-136`), активность пунктов — чистая `TrayMenuModel.cs`; повторная проверка состояния в момент выполнения команды (`ConnectCoreAsync`: уже подключено → no-op). `StopCommand`/`StopAsync` VM удалены; намерения разведены (комментарий `MainViewModel.cs:1286-1290`): остановка сеанса — SessionController, отключение клиента — DisconnectAsync (в UI не нужно), выход — App.RequestExit, аварийное — PanicDisableCommand. Подтверждения и resume сохранены; автозапуск после подключения не добавлен.
+- Тип операции отделён от подписи: `SessionOperationKind` (Idle/Starting/Stopping/Other), подпись кнопки — текст действия представления; «Останавливаем…» не появляется при другой задаче.
+
+### Команды и коды выхода
+
+```pwsh
+dotnet build BypassTray.slnx -c Release   # код 0; 0 ошибок, 0 предупреждений
+pwsh -NoProfile -File scripts\test.ps1 -Configuration Release   # код 0; 504 теста: Contract 2 + Integration 10 + Unit 492, 0 проваленных
+git restore -- docs/report-sample   # метки времени после прогона откачены
+```
+
+Живая проверка: свой экземпляр `BypassTray.exe` (PID 10776, затем 30624 для скриншота) — окно поднимается («Подключиться к ядру» — новая подпись при отсутствии IPC), остановлен по PID; чужой PID 37716 не трогал.
+
+### Тесты
+
+- `tests\Unit\SessionStatusPresentationTests.cs` — таблица всех строк (включая неизвестное значение, starting/stopping, другую задачу, потерю связи, panic) + модель меню трея.
+- `tests\Unit\SessionControlTests.cs` — running + устаревшее «Подключиться» → 0 остановок; двойное нажатие; гонка со снимком при идущей операции; «Остановить» при stopped не запускает.
+- `tests\Unit\Stage15aTests.cs` — осознанно обновлён: подпись кнопки теперь из представления («Уточняем состояние»/«Запросить состояние без запуска» вместо «Запустить сеанс» при отсутствии снимка; «Запускаем…» для переходного).
+- `tests\Unit\FakeGateway.cs` — счётчик `StopAsyncCalls`.
+
+### Остаток этапа 1
+
+Нет. Этапы 2–6 не начаты.

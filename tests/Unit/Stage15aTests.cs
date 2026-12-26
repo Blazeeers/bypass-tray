@@ -15,24 +15,40 @@ namespace BypassTray.Unit;
 public class Stage15aTests
 {
     // --- Дефект 1: кнопка подключения ---
+    // Этап 1 UI: подпись = текст действия представления состояния сеанса (SessionStatusPresentation);
+    // тип операции задаётся явно, а не выводится из IsBusy + состояние (старый дефект «Остановка…»
+    // при другой задаче). «Занят…» не показывается никогда.
+
+    private static SessionStatusPresentation Present(bool connected, SessionOperationKind operation, string? state) =>
+        SessionStatusPresentation.Build(new SessionStatusInput
+        {
+            IsConnected = connected,
+            IsStale = false,
+            HasSnapshot = state is not null,
+            ConfigReady = true,
+            SessionState = state,
+            Operation = operation,
+        });
 
     [Theory]
-    [InlineData(false, false, null, "Подключить")]
-    [InlineData(false, false, "stopped", "Подключить")]
-    // Этап 15b: во время операции кнопка показывает действие («Подключение…/Запуск…/Остановка…»).
-    [InlineData(false, true, null, "Подключение…")]
-    [InlineData(true, true, "stopped", "Запуск…")]
-    [InlineData(true, true, "running", "Остановка…")]
-    [InlineData(true, false, "running", "Остановить сеанс")]
-    [InlineData(true, false, "degraded", "Остановить сеанс")]
-    [InlineData(true, false, "stopped", "Запустить сеанс")]
-    [InlineData(true, false, "recovery", "Запустить сеанс")]
-    [InlineData(true, false, null, "Запустить сеанс")] // нет данных — не «Занят…»
-    [InlineData(true, false, "starting", "Запустить сеанс")] // переходное — обработает ToggleConnect
-    public void ConnectButtonLabel_NeverShowsBusy(bool connected, bool busy, string? state, string expected)
+    [InlineData(false, SessionOperationKind.Idle, null, "Подключиться к ядру")]
+    [InlineData(false, SessionOperationKind.Other, null, "Подключиться к ядру")] // нет IPC — строка раньше операции
+    [InlineData(true, SessionOperationKind.Starting, "stopped", "Запускаем…")]
+    [InlineData(true, SessionOperationKind.Stopping, "running", "Останавливаем…")]
+    [InlineData(true, SessionOperationKind.Idle, "running", "Остановить сеанс")]
+    [InlineData(true, SessionOperationKind.Idle, "degraded", "Остановить сеанс")]
+    [InlineData(true, SessionOperationKind.Idle, "stopped", "Запустить сеанс")]
+    [InlineData(true, SessionOperationKind.Idle, "recovery", "Запустить сеанс")]
+    // Этап 1: снимка нет — запрос состояния (таблица плана), а не «Запустить сеанс».
+    [InlineData(true, SessionOperationKind.Idle, null, "Запросить состояние без запуска")]
+    // Этап 1: переходное состояние — «Запускаем…», повтор заблокирован.
+    [InlineData(true, SessionOperationKind.Idle, "starting", "Запускаем…")]
+    // Этап 1: другая задача при running — последний достоверный статус, не «Останавливаем…».
+    [InlineData(true, SessionOperationKind.Other, "running", "Остановить сеанс")]
+    public void ConnectButtonLabel_NeverShowsBusy(bool connected, SessionOperationKind operation, string? state, string expected)
     {
-        Assert.Equal(expected, MainViewModel.ConnectButtonLabel(connected, busy, state));
-        Assert.NotEqual("Занят…", MainViewModel.ConnectButtonLabel(connected, busy, state));
+        Assert.Equal(expected, Present(connected, operation, state).ActionText);
+        Assert.NotEqual("Занят…", Present(connected, operation, state).ActionText);
     }
 
     [Fact]
@@ -41,11 +57,12 @@ public class Stage15aTests
         // Демон не запущен: ConnectAsync фейка завершается штатно — IsBusy обязан вернуться к false.
         var gateway = new FakeGateway { IsConnected = false, State = CoreConnectionState.Disconnected };
         var vm = new MainViewModel(gateway, @"C:\data", @"C:\data");
+        vm.ApplySnapshot(gateway.Snapshot); // отрисовка вида: нет IPC → основное действие «Подключиться к ядру»
         Assert.False(vm.IsBusy);
         Assert.True(vm.ToggleConnectCommand.CanExecute(null));
         vm.ToggleConnectCommand.Execute(null);
         Assert.False(vm.IsBusy);
-        Assert.Equal("Подключить", vm.ConnectButtonText);
+        Assert.Equal("Подключиться к ядру", vm.ConnectButtonText);
     }
 
     // --- Дефект 8: пилюли из реальных данных ---

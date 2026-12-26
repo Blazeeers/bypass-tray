@@ -125,14 +125,17 @@ public partial class App : System.Windows.Application
         // Закрытие окна (крестик): свернуть в трей либо выйти (настройка «Настройки»).
         _window.Closing += OnWindowClosing;
 
+        // Явные команды по намерению: «Подключиться» в трее больше не вызывает toggle —
+        // при running/degraded он не может остановить сеанс (P0 из docs/ui-plan.md).
         _tray = new TrayIcon(
             open: ShowWindow,
-            connect: () => _viewModel!.ToggleConnectCommand.Execute(null),
-            stop: () => _viewModel!.StopCommand.Execute(null),
+            connectCore: () => _viewModel!.ConnectCoreCommand.Execute(null),
+            startSession: () => _viewModel!.StartSessionCommand.Execute(null),
+            stopSession: () => _viewModel!.StopSessionCommand.Execute(null),
             exit: () => RequestExit());
 
-        _gateway.SnapshotChanged += _ => UpdateTrayTooltip();
-        UpdateTrayTooltip();
+        _gateway.SnapshotChanged += _ => UpdateTray();
+        UpdateTray();
         _startupCompleted = true;
     }
 
@@ -284,11 +287,12 @@ public partial class App : System.Windows.Application
         merged.Add(new ResourceDictionary { Source = new Uri(source, UriKind.Relative) });
     }
 
-    private void UpdateTrayTooltip()
+    private void UpdateTray()
     {
         if (_tray is null || _viewModel is null)
             return;
         var core = _viewModel.Badges.Count > 0 ? _viewModel.Badges[0].Display : "Ядро: ?";
         _tray.SetTooltip($"Bypass Tray — {core} — {_gateway.Source}");
+        _tray.Refresh(_viewModel.BuildSessionPresentation());
     }
 }

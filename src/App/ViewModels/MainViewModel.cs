@@ -93,6 +93,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private ScreenId? _lastErrorScreen;
     private string _lastUpdatedText = "нет данных";
     private string _connectButtonText = "Подключить";
+    private SessionOperationKind _operation = SessionOperationKind.Idle;
+    private SessionPrimaryAction _renderedPrimaryAction = SessionPrimaryAction.None;
     private bool _isBusy;
     private bool _isCardExpanded = false; // «Главная» по умолчанию: карточка свёрнута (узкая полоса)
     private bool _isWindowVisible;
@@ -254,7 +256,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _lastObservedConnected = gateway.IsConnected;
         NavigateCommand = new RelayCommandParam<Screen>(Navigate);
         ToggleConnectCommand = new RelayCommand(ToggleConnectAsync, () => !IsBusy);
-        StopCommand = new RelayCommand(StopAsync, () => _gateway.IsConnected && !IsBusy);
+        ConnectCoreCommand = new RelayCommand(async () => await ConnectCoreAsync(), () => !IsBusy);
         StartSessionCommand = new RelayCommand(RunStartSessionAsync, () => CanRunSession);
         StopSessionCommand = new RelayCommand(RunStopSessionAsync, () => CanRunSession);
         RestartSessionCommand = new RelayCommand(RunRestartSessionAsync, () => CanRunSession);
@@ -974,7 +976,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public ICommand NavigateCommand { get; }
     public RelayCommand ToggleConnectCommand { get; }
-    public RelayCommand StopCommand { get; }
+
+    /// <summary>Явное намерение: подключить клиента к ядру (без запуска/остановки сеанса).</summary>
+    public RelayCommand ConnectCoreCommand { get; }
     public RelayCommand StartSessionCommand { get; }
     public RelayCommand StopSessionCommand { get; }
     public RelayCommand RestartSessionCommand { get; }
@@ -1133,46 +1137,80 @@ public sealed class MainViewModel : INotifyPropertyChanged
         SelectedScreen = null;
     }
 
-    /// <summary>F2: подключиться, если не подключены; иначе запуск/остановка сеанса по состоянию.</summary>
+    /// <summary>
+    /// F2 / основная кнопка: выполняет основное действие представления состояния сеанса
+    /// (SessionStatusPresentation). Если состояние сменилось с момента отрисовки (устаревшее
+    /// нажатие), действие отменяется и вид обновляется — противоположное действие не выполняется
+    /// (P0: «Подключиться» при running не останавливает сеанс). Идущая операция блокирует повтор.
+    /// </summary>
     private async void ToggleConnectAsync()
     {
         if (IsBusy)
             return;
+        var current = BuildSessionPresentation();
+        if (current.Action == SessionPrimaryAction.None || current.Action != _renderedPrimaryAction)
+        {
+            UpdateConnectButtonText();
+            return;
+        }
+
+        switch (current.Action)
+        {
+            case SessionPrimaryAction.ConnectCore:
+                await ConnectCoreAsync();
+                break;
+            case SessionPrimaryAction.StartSession:
+                if (ConfirmIfNotReady("запустить сеанс", _gateway.CurrentSnapshot.SessionState))
+                    await RunSessionActionAsync(_session.StartAsync, "Запуск сеанса", SessionOperationKind.Starting);
+                break;
+            case SessionPrimaryAction.StopSession:
+                if (ConfirmIfNotReady("остановить сеанс", _gateway.CurrentSnapshot.SessionState))
+                    await RunSessionActionAsync(_session.StopAsync, "Остановка сеанса", SessionOperationKind.Stopping);
+                break;
+            case SessionPrimaryAction.Resume:
+                RunPanicResumeAsync(); // собственное подтверждение и гейт IsBusy
+                break;
+            case SessionPrimaryAction.RequestState:
+            case SessionPrimaryAction.RefreshConnection:
+                await RefreshDataAsync();
+                break;
+            case SessionPrimaryAction.Configure:
+                Navigate(ScreenCatalog.ById(ScreenId.Settings));
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Явное намерение «подключиться к ядру»: только подключение клиента, сеанс не трогается.
+    /// Повторная проверка в момент выполнения: если уже подключено — ничего не делать
+    /// (устаревшая команда из трея при running/degraded даёт ноль вызовов остановки).
+    /// </summary>
+    private async Task ConnectCoreAsync()
+    {
+        if (IsBusy)
+            return;
+        if (_gateway.IsConnected)
+        {
+            StatusMessage = "Ядро уже подключено.";
+            UpdateConnectButtonText();
+            return;
+        }
         IsBusy = true;
+        _operation = SessionOperationKind.Other;
         try
         {
-            if (!_gateway.IsConnected)
+            await ConnectWithLaunchProposalAsync();
+            if (_gateway.IsConnected)
             {
-                await ConnectWithLaunchProposalAsync();
-                if (_gateway.IsConnected)
-                {
-                    ShowToast("Ядро подключено", ToastKind.Success);
-                    // Пилюли и виджеты обновляем сразу по снимку core.health,
-                    // не дожидаясь следующего тика опроса (3 с).
-                    await RefreshDataAsync();
-                }
-            }
-            else
-            {
-                var state = _gateway.CurrentSnapshot.SessionState;
-                switch (state)
-                {
-                    case "running" or "degraded":
-                        if (ConfirmIfNotReady("остановить сеанс", state))
-                            await RunSessionActionAsync(_session.StopAsync, "Остановить сеанс");
-                        break;
-                    case "stopped" or "recovery":
-                        if (ConfirmIfNotReady("запустить сеанс", state))
-                            await RunSessionActionAsync(_session.StartAsync, "Запустить сеанс");
-                        break;
-                    default:
-                        StatusMessage = $"Сеанс в переходном состоянии ({state ?? "нет данных"}); дождитесь завершения.";
-                        break;
-                }
+                ShowToast("Ядро подключено", ToastKind.Success);
+                // Пилюли и виджеты обновляем сразу по снимку core.health,
+                // не дожидаясь следующего тика опроса (3 с).
+                await RefreshDataAsync();
             }
         }
         finally
         {
+            _operation = SessionOperationKind.Idle;
             IsBusy = false;
         }
     }
@@ -1244,34 +1282,28 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ShowToast(message, ToastKind.Error);
     }
 
-    private async void StopAsync()
-    {
-        if (IsBusy)
-            return;
-        IsBusy = true;
-        try
-        {
-            await _gateway.StopAsync(CancellationToken.None);
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
-
     // --- команды управления сеансом ---
+    // Намерения разведены: остановка сеанса — RunStopSessionAsync (SessionController, таблица
+    // переходов); отключение клиента от ядра — ICoreGateway.DisconnectAsync (в UI не требуется:
+    // процесс при выходе закрывает канал сам); выход — App.RequestExit (подтверждение, опциональный
+    // connection.stop); аварийное отключение — PanicDisableCommand (panic.disable_all + подтверждение).
 
     private bool CanRunSession => _gateway.IsConnected && !IsBusy && !_session.IsOperationInFlight;
 
-    private async void RunStartSessionAsync() => await RunSessionActionAsync(_session.StartAsync, "Запуск сеанса");
-    private async void RunStopSessionAsync() => await RunSessionActionAsync(_session.StopAsync, "Остановка сеанса");
-    private async void RunRestartSessionAsync() => await RunSessionActionAsync(_session.RestartAsync, "Перезапуск сеанса");
+    private async void RunStartSessionAsync() =>
+        await RunSessionActionAsync(_session.StartAsync, "Запуск сеанса", SessionOperationKind.Starting);
+    private async void RunStopSessionAsync() =>
+        await RunSessionActionAsync(_session.StopAsync, "Остановка сеанса", SessionOperationKind.Stopping);
+    private async void RunRestartSessionAsync() =>
+        await RunSessionActionAsync(_session.RestartAsync, "Перезапуск сеанса", SessionOperationKind.Starting);
 
     private async Task RunSessionActionAsync(
-        Func<CancellationToken, Task<SessionCommandResult>> action, string title)
+        Func<CancellationToken, Task<SessionCommandResult>> action, string title,
+        SessionOperationKind operation = SessionOperationKind.Idle)
     {
         if (IsBusy)
             return;
+        _operation = operation;
         IsBusy = true;
         try
         {
@@ -1280,6 +1312,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         finally
         {
+            _operation = SessionOperationKind.Idle;
             IsBusy = false;
         }
     }
@@ -1586,31 +1619,42 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 + $"status -data-dir \"{CoreDirText}\" и doctor -data-dir \"{CoreDirText}\"."
             : string.Empty);
 
-    private void UpdateConnectButtonText() =>
-        ConnectButtonText = ConnectButtonLabel(_gateway.IsConnected, IsBusy, _gateway.CurrentSnapshot.SessionState);
+    private void UpdateConnectButtonText()
+    {
+        var presentation = BuildSessionPresentation();
+        _renderedPrimaryAction = presentation.Action;
+        ConnectButtonText = presentation.ActionText;
+    }
 
     /// <summary>
-    /// Текст кнопки подключения: пока команда выполняется — «Отключение…/Выполняется…» (спиннер);
-    /// иначе следующее действие по состоянию. «Занят…» не показывается никогда:
-    /// состояние сеанса «нет данных»/переходное — кнопка предлагает «Запустить сеанс»,
-    /// а Transition-состояние обработает ToggleConnectAsync (сообщение в статусную строку).
+    /// Чистое представление состояния сеанса (SessionStatusPresentation) из шлюза и состояния VM.
+    /// Тип операции отделён от доступности команд: подпись кнопки берётся из представления,
+    /// а не выводится из IsBusy + состояние сеанса (старый дефект «Остановка…» при другой задаче).
     /// </summary>
-    public static string ConnectButtonLabel(bool isConnected, bool isBusy, string? sessionState)
+    public SessionStatusPresentation BuildSessionPresentation()
     {
-        if (!isConnected)
-            return isBusy ? "Подключение…" : "Подключить";
-        if (isBusy)
-            return sessionState switch
-            {
-                "running" or "degraded" => "Остановка…",
-                "stopped" or "recovery" or null => "Запуск…",
-                _ => "Выполняется…",
-            };
-        return sessionState switch
+        var snapshot = _lastSnapshot;
+        var connected = _gateway.IsConnected;
+        var operation = IsBusy && _operation == SessionOperationKind.Idle
+            ? SessionOperationKind.Other // любая другая задача: прогресс у инициатора, повтор заблокирован
+            : _operation;
+        // «Требуется настройка» — только когда ядро явно сообщило, что конфигурация не готова;
+        // неизвестная готовность (нет данных) не считается отсутствием конфигурации.
+        var config = _monitor.Current.Readiness?.Config.Value;
+        var configMissing = config is not null
+            && (config == "не готов" || config.StartsWith("не настроена", StringComparison.Ordinal));
+        return SessionStatusPresentation.Build(new SessionStatusInput
         {
-            "running" or "degraded" => "Остановить сеанс",
-            _ => "Запустить сеанс", // stopped/recovery/нет данных/переходное
-        };
+            IsConnected = connected,
+            IsStale = _gateway.State is CoreConnectionState.Stale or CoreConnectionState.Error,
+            HasSnapshot = snapshot?.SessionState is not null,
+            ConfigReady = !configMissing,
+            SessionState = snapshot?.SessionState,
+            PanicDisabled = snapshot?.PanicDisabled,
+            Operation = operation,
+            Reason = snapshot?.LastError,
+            LastDataAt = snapshot?.UpdatedAt,
+        });
     }
 
     /// <summary>
