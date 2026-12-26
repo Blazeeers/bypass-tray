@@ -157,19 +157,10 @@ public class Stage2aTests
             else if (id == ScreenId.Session)
                 Assert.Equal(typeof(SessionView), type);
             else
-                Assert.Null(type); // остальные 16 — инлайн-шаблон (этап 2б)
+                Assert.NotNull(type); // остальные 16 — вынесенные Views (этап 2б)
         }
         // Views существуют в сборке App.
         Assert.NotNull(typeof(DashboardView).Assembly.GetType("BypassTray.App.Views.DashboardView"));
         Assert.NotNull(typeof(SessionView).Assembly.GetType("BypassTray.App.Views.SessionView"));
-    }
-
-    [Fact]
-    public void SelectTemplate_OtherScreensUseLegacyTemplate()
-    {
-        var legacy = new DataTemplate();
-        var selector = new ScreenTemplateSelector { LegacyTemplate = legacy };
-        var screen = ScreenCatalog.ById(ScreenId.Profiles);
-        Assert.Same(legacy, selector.SelectTemplate(screen, null!));
     }
 }

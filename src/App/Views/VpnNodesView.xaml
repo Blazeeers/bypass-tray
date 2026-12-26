@@ -1,0 +1,91 @@
+<UserControl x:Class="BypassTray.App.Views.VpnNodesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
+    <Border Style="{StaticResource Card}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+        <StackPanel Margin="0,16,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Id}" Value="VpnNodes">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                <TextBlock Text="Узлы каталога" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                <Button DockPanel.Dock="Right" Content="Выбрать узел" Padding="10,4"
+                        Command="{Binding DataContext.SelectNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </DockPanel>
+            <TextBlock Text="Список берётся из каталога ядра (connection.nodes). Публичный контракт не даёт метода записи узла: подготовка узла — nodes.json/data-dir ядра, затем catalog.update; см. docs/api.md и docs/DEVELOPERS.md."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <ListBox Height="180" ItemsSource="{Binding DataContext.Nodes, RelativeSource={RelativeSource AncestorType=Window}}"
+                     SelectedItem="{Binding DataContext.SelectedNode, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,2,0,2">
+                            <TextBlock FontWeight="SemiBold">
+                                <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" (" /><Run Text="{Binding Id, Mode=OneWay}"/><Run Text=")"/>
+                            </TextBlock>
+                            <TextBlock Foreground="{DynamicResource Text.Secondary}" FontSize="11" TextWrapping="Wrap">
+                                <Run Text="движок: "/><Run Text="{Binding EngineText, Mode=OneWay}"/>
+                                <Run Text=" · доступность: "/><Run Text="{Binding AvailabilityText, Mode=OneWay}"/>
+                                <Run Text=" · скорость: "/><Run Text="{Binding SpeedText, Mode=OneWay}"/>
+                                <Run Text=" · "/><Run Text="{Binding CoverageText, Mode=OneWay}"/>
+                            </TextBlock>
+                            <TextBlock Foreground="{DynamicResource Text.Tertiary}" FontSize="11" TextWrapping="Wrap">
+                                <Run Text="оценка: "/><Run Text="{Binding LastSeenText, Mode=OneWay}"/>
+                                <Run Text=" · источник: "/><Run Text="{Binding SourceText, Mode=OneWay}"/>
+                            </TextBlock>
+                            <TextBlock Foreground="{DynamicResource Error}" FontSize="11" TextWrapping="Wrap"
+                                       Text="{Binding Note}" Margin="0,1,0,0"/>
+                            <TextBlock Foreground="{DynamicResource Error}" FontSize="11" TextWrapping="Wrap"
+                                       Text="{Binding ErrorText}" Margin="0,1,0,0"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Text="Тест скорости (quality.test)" FontWeight="SemiBold" Margin="0,12,0,4"/>
+            <WrapPanel>
+                <TextBlock Text="Режим:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <ComboBox Width="120" SelectedValuePath="Content" SelectedValue="{Binding DataContext.QualityMode, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}" Margin="0,0,8,0">
+                    <ComboBoxItem Content="small"/>
+                    <ComboBoxItem Content="extended"/>
+                    <ComboBoxItem Content="full"/>
+                </ComboBox>
+                <Button Content="Запустить тест" Padding="10,4" Margin="0,0,8,0"
+                        Command="{Binding DataContext.RunQualityTestCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Отменить" Padding="10,4" Margin="0,0,8,0"
+                        Command="{Binding DataContext.CancelQualityTestCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="История" Padding="10,4"
+                        Command="{Binding DataContext.ShowQualityHistoryCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </WrapPanel>
+            <TextBlock Text="{Binding DataContext.QualityTargetsText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,0"/>
+            <TextBlock Text="{Binding DataContext.QualitySummaryText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Margin="0,4,0,0"/>
+            <TextBlock Text="{Binding DataContext.QualityHistoryText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11"/>
+            <TextBlock Text="Аварийное действие" FontWeight="SemiBold" Margin="0,12,0,4"/>
+            <TextBlock Text="panic.disable_all останавливает только собственные объекты ядра: сеанс, надзор worker (без автоперезапуска), активные задания очереди, TUN/системный прокси. Чужие поля состояния не меняются. panic_disabled переживает перезапуск демона."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <WrapPanel>
+                <Button Content="Аварийно отключить всё" Padding="10,4" Margin="0,0,8,0" Foreground="{DynamicResource Error}"
+                        Command="{Binding DataContext.PanicDisableCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Возобновить (panic.resume)" Padding="10,4"
+                        Command="{Binding DataContext.PanicResumeCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </WrapPanel>
+            <TextBlock Text="{Binding DataContext.PanicStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Margin="0,4,0,0"/>
+            <TextBlock Text="{Binding DataContext.DiagnosticsHint, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Warning}" Margin="0,8,0,0"/>
+        </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

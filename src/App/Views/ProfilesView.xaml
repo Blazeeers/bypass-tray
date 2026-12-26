@@ -1,0 +1,271 @@
+<UserControl x:Class="BypassTray.App.Views.ProfilesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
+    <Border Style="{StaticResource Card}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+        <StackPanel Margin="0,16,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Id}" Value="Profiles">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock Text="Пользовательские профили маршрутизации" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="Профиль — набор правил маршрутизации. Активный профиль определяет, как ядро обрабатывает трафик."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <!-- Слева — список профилей и действия; справа — правила и редактор.
+                 Узкое содержимое (IsNarrowContent, этап 2б): боковая колонка уходит под содержимое —
+                 одна колонка (строки 0/1 меняются местами, вторая колонка сжимается в 0). -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="290">
+                        <ColumnDefinition.Style>
+                            <Style TargetType="ColumnDefinition">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DataContext.IsNarrowContent, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                        <Setter Property="Width" Value="*"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ColumnDefinition.Style>
+                    </ColumnDefinition>
+                    <ColumnDefinition Width="*">
+                        <ColumnDefinition.Style>
+                            <Style TargetType="ColumnDefinition">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DataContext.IsNarrowContent, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                        <Setter Property="Width" Value="0"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ColumnDefinition.Style>
+                    </ColumnDefinition>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="0">
+                        <RowDefinition.Style>
+                            <Style TargetType="RowDefinition">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DataContext.IsNarrowContent, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                        <Setter Property="Height" Value="Auto"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RowDefinition.Style>
+                    </RowDefinition>
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DataContext.IsNarrowContent, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                    <Setter Property="Grid.Row" Value="1"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <ListBox Height="200" ItemsSource="{Binding DataContext.Profiles, RelativeSource={RelativeSource AncestorType=Window}}"
+                             SelectedItem="{Binding DataContext.SelectedProfile, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontWeight="SemiBold">
+                                        <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" ("/><Run Text="{Binding Id, Mode=OneWay}"/><Run Text=")"/>
+                                    </TextBlock>
+                                    <TextBlock Margin="8,0,0,0" Foreground="{DynamicResource Text.Secondary}">
+                                        <Run Text="правил: "/><Run Text="{Binding RuleCount, Mode=OneWay}"/>
+                                    </TextBlock>
+                                    <TextBlock Margin="8,0,0,0" Foreground="{DynamicResource Success}" Text="{Binding Note, Mode=OneWay}"
+                                               ToolTip="Активный профиль"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Text="{Binding DataContext.ProfilesStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                               TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+                    <WrapPanel Margin="0,6,0,0">
+                        <TextBox Width="90" Margin="0,0,4,0" ToolTip="Идентификатор профиля: латиница/цифры, не меняется при переименовании"
+                                 Text="{Binding DataContext.NewProfileId, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                        <TextBox Width="110" Margin="0,0,4,0" ToolTip="Отображаемое имя"
+                                 Text="{Binding DataContext.NewProfileName, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                        <Button Content="Создать" Padding="10,4" Command="{Binding DataContext.CreateProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,4,0,0">
+                        <TextBox Width="90" Margin="0,0,4,0" ToolTip="Новое имя выбранного профиля (идентификатор не меняется)"
+                                 Text="{Binding DataContext.RenameNameText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                        <Button Content="Переименовать" Padding="10,4" Margin="0,0,4,0" Command="{Binding DataContext.RenameProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="Доступно после выбора профиля в списке"/>
+                        <TextBox Width="70" Margin="0,0,4,0" ToolTip="Идентификатор копии"
+                                 Text="{Binding DataContext.DuplicateIdText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                        <Button Content="Дублировать" Padding="10,4" Margin="0,0,4,0" Command="{Binding DataContext.DuplicateProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="Доступно после выбора профиля в списке"/>
+                        <TextBox Width="70" Margin="0,0,4,0" ToolTip="При удалении активного: идентификатор замены или пусто (стандартная политика)"
+                                 Text="{Binding DataContext.DeleteReplacementText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                        <Button Content="Удалить" Padding="10,4" Margin="0,0,4,0" Foreground="{DynamicResource Error}" Command="{Binding DataContext.DeleteProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="Доступно после выбора профиля в списке"/>
+                        <Button Content="Сделать активным" Padding="10,4" Command="{Binding DataContext.ActivateProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="Доступно после выбора профиля в списке"/>
+                    </WrapPanel>
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DataContext.IsNarrowContent, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                    <Setter Property="Grid.Column" Value="0"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                        <TextBlock Text="Правила профиля" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                        <TextBlock DockPanel.Dock="Right" Foreground="{DynamicResource Success}" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DataContext.SelectedProfile.IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                            <Run Text="активный: "/><Run Text="{Binding DataContext.SelectedProfile.Name, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}"/>
+                        </TextBlock>
+                    </DockPanel>
+                    <!-- Заголовки столбцов таблицы правил -->
+                    <Grid Margin="0,0,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="150"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="Что" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Text.Secondary}"
+                                   ToolTip="Сервис или домены, к которым применяется правило"/>
+                        <TextBlock Grid.Column="1" Text="Куда" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Text.Secondary}"
+                                   ToolTip="Путь: VPN, напрямую, блокировка, zapret, tgws, авто"/>
+                        <TextBlock Grid.Column="2" Text="Условия" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Text.Secondary}"
+                                   ToolTip="Процесс, игровой порт, узел"/>
+                        <TextBlock Grid.Column="3" Text="Действия" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Text.Secondary}"/>
+                    </Grid>
+                    <ListBox Height="130" ItemsSource="{Binding DataContext.RuleRows, RelativeSource={RelativeSource AncestorType=Window}}"
+                             SelectedIndex="{Binding DataContext.SelectedRuleIndex, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="150"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" FontSize="11" TextWrapping="Wrap" Text="{Binding What, Mode=OneWay}"/>
+                                    <TextBlock Grid.Column="1" FontSize="11" Text="{Binding Where, Mode=OneWay}"/>
+                                    <TextBlock Grid.Column="2" FontSize="11" TextWrapping="Wrap" Text="{Binding Conditions, Mode=OneWay}"/>
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal">
+                                        <Button Content="Изменить" Padding="6,2" Margin="0,0,4,0"
+                                                Command="{Binding DataContext.EditRuleAtCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding Index, Mode=OneWay}"
+                                                ToolTip="Открыть правило в редакторе"/>
+                                        <Button Content="Удалить" Padding="6,2" Foreground="{DynamicResource Error}"
+                                                Command="{Binding DataContext.RemoveRuleAtCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding Index, Mode=OneWay}"
+                                                ToolTip="Удалить правило из профиля"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Text="{Binding DataContext.RuleIssuesText, RelativeSource={RelativeSource AncestorType=Window}}"
+                               TextWrapping="Wrap" Foreground="{DynamicResource Error}" Margin="0,4,0,0"/>
+                    <TextBlock Text="Добавить правило" FontWeight="SemiBold" Margin="0,8,0,4"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock Text="Сервис" FontSize="11" Foreground="{DynamicResource Text.Tertiary}"/>
+                            <ComboBox ItemsSource="{Binding DataContext.ServiceOptionsForCombo, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      SelectedItem="{Binding DataContext.SelectedService, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"
+                                      ToolTip="Сервис из каталога (или «(нет)» — только домены/условия)"/>
+                            <TextBlock Text="Домены" FontSize="11" Foreground="{DynamicResource Text.Tertiary}" Margin="0,4,0,0"/>
+                            <TextBox Text="{Binding DataContext.DomainsText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Через запятую; без схемы/пути; IP/CIDR допустимы"/>
+                            <TextBlock Text="Узел" FontSize="11" Foreground="{DynamicResource Text.Tertiary}" Margin="0,4,0,0"/>
+                            <TextBox Text="{Binding DataContext.ServerText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Имя узла из списка «Узлы VPN»; только для пути VPN"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                            <TextBlock Text="Куда направить" FontSize="11" Foreground="{DynamicResource Text.Tertiary}"/>
+                            <ComboBox ItemsSource="{x:Static app:RoutingPathOption.All}" SelectedValuePath="Value"
+                                      SelectedValue="{Binding DataContext.SelectedPath, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"
+                                      ToolTip="Куда ядро направит трафик этого правила"/>
+                            <TextBlock Text="Процесс" FontSize="11" Foreground="{DynamicResource Text.Tertiary}" Margin="0,4,0,0"/>
+                            <TextBox Text="{Binding DataContext.ProcessText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Имя exe процесса"/>
+                            <TextBlock Text="Игровой порт" FontSize="11" Foreground="{DynamicResource Text.Tertiary}" Margin="0,4,0,0"/>
+                            <TextBox Text="{Binding DataContext.GamePortText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Порт игры, 1024..65535"/>
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button Content="Добавить правило" Padding="8,4" Margin="0,0,4,0" Command="{Binding DataContext.AddRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                <Button Content="Обновить правило" Padding="8,4" Margin="0,0,4,0" Command="{Binding DataContext.UpdateRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        ToolTip="Применить поля редактора к выбранному правилу"/>
+                                <Button Content="Удалить правило" Padding="8,4" Foreground="{DynamicResource Error}" Command="{Binding DataContext.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        ToolTip="Удалить выбранное правило"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Grid>
+                    <Expander Header="Подробнее" Margin="0,8,0,0" Foreground="{DynamicResource Text.Tertiary}">
+                        <TextBlock Text="Схема правила ядра: service, domains, path, process, game_port, server. Порядок применения правил определяет ядро: служебные входы и kill switch → закреплённый открытый поток → строгие правила профиля → политики Zapret/TGWS/VPN → авто. Клиент приоритет не выдумывает."
+                                   TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0"/>
+                    </Expander>
+                </StackPanel>
+            </Grid>
+            <TextBlock Text="Предпросмотр «было → станет» (запись — отдельной кнопкой)" FontWeight="SemiBold" Margin="0,8,0,4"/>
+            <TextBlock Text="{Binding DataContext.PreviewText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" FontFamily="{DynamicResource Font.Mono}" FontSize="11" Foreground="{DynamicResource Text.Secondary}"/>
+            <WrapPanel Margin="0,6,0,0">
+                <Button Content="Записать изменения" Padding="10,4" Margin="0,0,4,0" Command="{Binding DataContext.WriteProfilesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Повторить (черновик после STALE_REVISION)" Padding="10,4" Margin="0,0,4,0" Command="{Binding DataContext.ReapplyProfilesCommand, RelativeSource={RelativeSource AncestorType=Window}}">
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DataContext.HasStaleDraft, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Перезапустить" Padding="10,4" Command="{Binding DataContext.RestartPendingCommand, RelativeSource={RelativeSource AncestorType=Window}}">
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DataContext.HasPendingRestart, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Обновить профили" Padding="10,4" Margin="4,0,0,0" Command="{Binding DataContext.RefreshProfilesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </WrapPanel>
+            <TextBlock Text="{Binding DataContext.PendingRestartText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Warning}" Margin="0,4,0,0"/>
+        </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

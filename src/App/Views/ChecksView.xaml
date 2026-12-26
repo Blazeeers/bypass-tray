@@ -1,0 +1,154 @@
+<UserControl x:Class="BypassTray.App.Views.ChecksView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
+    <Border Style="{StaticResource Card}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+        <StackPanel Margin="0,16,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Id}" Value="Checks">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TabControl Height="460">
+                <TabItem Header="Задания">
+                    <StackPanel Margin="4">
+                        <TextBlock Text="Активные проверки" FontWeight="SemiBold" Margin="0,0,0,4"
+                                   ToolTip="checks.run: запущенные проверки доступности"/>
+                        <TextBlock Text="Цели — http/https URL через запятую (ядро требует список targets; «проверок по умолчанию» в документации нет). Задание — очередь jobs; отмена — jobs.cancel. Окно не опрашивает health.run в цикле: прогон — только по кнопке."
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+                        <TextBox Margin="0,0,0,4" ToolTip="http/https URL через запятую"
+                                 Text="{Binding DataContext.ChecksTargetsText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Запустить проверки сейчас" Padding="10,4" Margin="0,0,8,0"
+                                    Command="{Binding DataContext.RunChecksNowCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                            <Button Content="Отменить задание" Padding="10,4"
+                                    Command="{Binding DataContext.CancelChecksJobCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding DataContext.ChecksStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </TabItem>
+                <TabItem Header="Готовность">
+                    <StackPanel Margin="4">
+                        <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                            <TextBlock Text="Готовность (health)" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                            <Button DockPanel.Dock="Right" Content="Обновить отчёт" Padding="8,2" Margin="4,0,0,0"
+                                    Command="{Binding DataContext.RefreshHealthCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    ToolTip="health.get — только чтение"/>
+                            <Button DockPanel.Dock="Right" Content="Запустить прогон" Padding="8,2"
+                                    Command="{Binding DataContext.RunHealthCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    ToolTip="health.run — активный прогон (единственный способ запустить)"/>
+                        </DockPanel>
+                        <ListBox Height="180" ItemsSource="{Binding DataContext.HealthItems, RelativeSource={RelativeSource AncestorType=Window}}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Display}" TextWrapping="Wrap" FontSize="11"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock Text="{Binding DataContext.HealthText, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </TabItem>
+                <TabItem Header="Достижимость">
+                    <StackPanel Margin="4">
+                        <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                            <TextBlock Text="Reachability" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                            <Button DockPanel.Dock="Right" Content="Обновить статус" Padding="8,2" Margin="4,0,0,0"
+                                    Command="{Binding DataContext.RefreshReachabilityCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    ToolTip="reachability.status — только чтение"/>
+                            <Button DockPanel.Dock="Right" Content="Сбросить" Padding="8,2"
+                                    Command="{Binding DataContext.ResetReachabilityCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    ToolTip="reachability.reset — с подтверждением; состав теряемых данных ядро не описывает"/>
+                        </DockPanel>
+                        <TextBlock Text="{Binding DataContext.ReachabilityText, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,0,0,8"/>
+                        <TextBlock Text="Почему цель идёт этим путём" FontWeight="SemiBold" Margin="0,4,0,4"
+                                   ToolTip="reachability.explain: решение ядра для цели"/>
+                        <WrapPanel>
+                            <TextBlock Text="host:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox Width="140" Margin="0,0,8,0" ToolTip="домен или IP"
+                                     Text="{Binding DataContext.ReachExplainHostText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="порт:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox Width="60" Margin="0,0,8,0" ToolTip="1..65535"
+                                     Text="{Binding DataContext.ReachExplainPortText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="транспорт:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <ComboBox Width="70" Margin="0,0,8,0" SelectedValuePath="Content"
+                                      SelectedValue="{Binding DataContext.ReachExplainTransport, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                                <ComboBoxItem Content="tcp"/>
+                                <ComboBoxItem Content="udp"/>
+                            </ComboBox>
+                            <TextBlock Text="процесс:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox Width="100" Margin="0,0,8,0"
+                                     Text="{Binding DataContext.ReachExplainProcessText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="игровой порт:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox Width="60" Margin="0,0,8,0"
+                                     Text="{Binding DataContext.ReachExplainGamePortText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                            <Button Content="Объяснить" Padding="10,4"
+                                    Command="{Binding DataContext.ExplainReachabilityCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding DataContext.ReachExplainText, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </TabItem>
+                <TabItem Header="Матрица">
+                    <StackPanel Margin="4">
+                        <TextBlock Text="Матрица VPN-движков: TCP/UDP × IPv4/IPv6 × движки/режимы" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="Строки = сценарии, столбцы = пробы. Без условий — «Не проверено»; отказ доступной функции — «Ошибка»; неприменимость (TUN без прав, IPv6 на узле) — «Не поддерживается». Результат привязан к доказательству маршрута (смена IP недостаточна)."
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+                        <ListBox Height="200" ItemsSource="{Binding DataContext.MatrixRows, RelativeSource={RelativeSource AncestorType=Window}}"
+                                 SelectedItem="{Binding DataContext.SelectedMatrixRow, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,1">
+                                        <TextBlock FontWeight="SemiBold" FontSize="11" Text="{Binding Scenario}"/>
+                                        <TextBlock Foreground="{DynamicResource Text.Secondary}" FontSize="10" TextWrapping="Wrap" Text="{Binding CellsSummary}"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <WrapPanel Margin="0,4,0,0">
+                            <TextBlock Text="контрольная цель:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox Width="160" Margin="0,0,8,0" Text="{Binding DataContext.MatrixTargetText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                            <Button Content="Проба строки" Padding="10,4" Margin="0,0,8,0"
+                                    Command="{Binding DataContext.MatrixProbeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    ToolTip="Проба по процессу: bypass-probe.exe (tools/probe) с предсказуемым именем"/>
+                            <Button Content="Игровая проба" Padding="10,4"
+                                    Command="{Binding DataContext.GameProbeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    ToolTip="UDP-эхо с одноразовой меткой (свой мини-эхо-сервер tools/probe); реальная игра — ручной шаг"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding DataContext.MatrixText, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+                        <TextBlock Text="{Binding DataContext.GameProbeText, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,2,0,0"/>
+                        <TextBlock Text="До/после TUN (только чтение: Get-NetAdapter, Get-DnsClientServerAddress, Get-NetRoute, Get-NetTCPConnection)" FontWeight="SemiBold" Margin="0,8,0,4"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Снимок до" Padding="10,4" Margin="0,0,8,0"
+                                    Command="{Binding DataContext.NetworkDiffBeforeCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                            <Button Content="Снимок после и сравнение" Padding="10,4"
+                                    Command="{Binding DataContext.NetworkDiffAfterCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding DataContext.NetworkDiffText, RelativeSource={RelativeSource AncestorType=Window}}"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </TabItem>
+                <TabItem Header="Правила">
+                    <StackPanel Margin="4">
+                        <TextBlock Text="Правила матрицы" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Text.Secondary}" Text="Для каждого движка: конфигурация (маска), запуск, узел, локальный вход, ответ контрольного сервера с ожидаемым содержимым. SOCKS — явный порт (curl/HttpClient с прокси); TUN — обычный клиент без явного прокси. UDP через TUN — реальный ответ удалённого узла и подтверждение пути; IPv6 отдельно; успех HTTPS не переносится на UDP. Проба по процессу — отдельный тестовый EXE с предсказуемым именем (tools/probe/bypass-probe.exe); сравниваются два процесса (цель и контрольная). Всё, что требует прав/UAC, выполняется только по явному действию и показывает причину отказа. Стек Windows целиком не сбрасывается — штатное восстановление: стоп сеанса."/>
+                    </StackPanel>
+                </TabItem>
+            </TabControl>
+        </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

@@ -1,0 +1,30 @@
+<UserControl x:Class="BypassTray.App.Views.AboutView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
+    <Border Style="{StaticResource Card}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+        <StackPanel Margin="0,16,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Id}" Value="About">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock Text="О программе" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.AboutText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" FontFamily="{DynamicResource Font.Mono}" FontSize="11" Margin="0,0,0,8"/>
+            <TextBlock Text="Данные ядра" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.SystemInfoText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" FontFamily="{DynamicResource Font.Mono}"/>
+        </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

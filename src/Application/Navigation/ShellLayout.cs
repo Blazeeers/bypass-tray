@@ -29,11 +29,24 @@ public static class ShellLayout
     public const double MinWindowWidth = 760;
     public const double MinWindowHeight = 480;
 
+    /// <summary>Порог узкого содержимого экрана (этап 2б): фиксированные колонки складываются в одну.</summary>
+    public const double NarrowContentMaxWidth = 900;
+
+    /// <summary>Выход из узкого режима с гистерезисом (запас 20 DIP — без осцилляции на границе).</summary>
+    public const double NarrowContentExitWidth = 920;
+
     /// <summary>Режим навигации по ширине окна в DIP.</summary>
     public static NavMode ModeForWidth(double width) =>
         width >= FullNavMinWidth ? NavMode.Full
         : width >= OverlayMinWidth ? NavMode.Overlay
         : NavMode.Collapsed;
+
+    /// <summary>
+    /// Признак узкого содержимого с гистерезисом: узко при ширине &lt; 900,
+    /// обратно — только при ширине &gt; 920 (запас на осцилляцию переноса текста).
+    /// </summary>
+    public static bool IsNarrowForWidth(bool currentlyNarrow, double width) =>
+        currentlyNarrow ? width <= NarrowContentExitWidth : width < NarrowContentMaxWidth;
 
     /// <summary>Ограничивает размер окна рабочей областью (не больше области).</summary>
     public static (double Width, double Height) ClampToWorkArea(

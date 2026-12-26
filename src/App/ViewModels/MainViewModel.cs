@@ -2074,6 +2074,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>Ширина окна изменилась: пересчитать режим навигации (DIP).</summary>
     public void SetWindowWidth(double width) => NavMode = ShellLayout.ModeForWidth(width);
 
+    private bool _isNarrowContent;
+
+    /// <summary>Узкое содержимое (этап 2б): рабочая область &lt; 900 DIP — экраны складывают боковые колонки в одну.</summary>
+    public bool IsNarrowContent
+    {
+        get => _isNarrowContent;
+        set => SetField(ref _isNarrowContent, value);
+    }
+
+    /// <summary>Ширина рабочей области изменилась (ScreenHost ActualWidth): пересчёт узкого признака с гистерезисом.</summary>
+    public void SetContentWidth(double width) => IsNarrowContent = ShellLayout.IsNarrowForWidth(_isNarrowContent, width);
+
     public void NavigateToSection(NavSection section)
     {
         var target = ScreenCatalog.ById(

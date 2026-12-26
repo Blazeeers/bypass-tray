@@ -10,7 +10,7 @@
 |---|---|
 | 0. Фиксация исходной сборки | выполнено (этот файл) |
 | 1. Управление сеансом | выполнено |
-| 2. Перестройка оболочки | 2а выполнено, 2б не начат |
+| 2. Перестройка оболочки | выполнено (2а, 2б) |
 | 3. Главная, граф, первый запуск | не начат |
 | 3А. Конструктор главной | не начат |
 | 4. Маршруты и профили | не начат |
@@ -141,3 +141,26 @@ git restore -- docs/report-sample   # метки времени после пр�
 Живая проверка (свой экземпляр, остановлен по PID): `docs\ui-baseline\07-stage2-nav.png` (1000×680, рейл из 5 разделов; правая часть перекрывается IDE-панелями среды), `07b-stage2-session.png` (Сеанс: граф, вкладки «Схема путей/График трафика», фильтры — привязки работают), `08-stage2-narrow.png` (800×600: кнопка «Разделы», одна колонка виджетов, без горизонтальной прокрутки).
 
 Остаток этапа 2а: нет. На 2б: вынос остальных 16 экранов из `LegacyScreenTemplate` в Views; перестроение фиксированных боковых колонки внутри экранов в одну колонку при <900 (сейчас перестраиваются только виджеты главной через `DashboardColumnsConverter`).
+
+### 2б: вынос остальных 16 экранов в Views, узкие формы, возврат фокуса
+
+Сделано:
+
+- 16 UserControls в `src\App\Views\` (VpnNodes, Profiles, Automation, Catalog, Tests, Events, Markers, Settings, Components, Modules, Checks, Network, Transfer, Updates, Contract; .xaml + .xaml.cs), XAML перенесён из `LegacyScreenTemplate` без изменения привязок (`DataContext` — Screen; `AncestorType=Window` работает). Обработчики диалогов переехали в code-behind своих View (`SettingsView`, `TransferView`, `UpdatesView`, `CatalogView`); `LegacyScreenTemplate` удалён из `MainWindow.xaml` — в окне только оболочка.
+- `ScreenTemplateSelector`: 18 ScreenId → типы Views; `DataTemplate` строятся лениво в UI-потоке (`TemplateCache`), потому что `FrameworkTemplate.VisualTree` привязан к потоку-создателю — статические шаблоны ломали тесты вне STA. `ViewTypeFor` — чистое отображение ScreenId → Type для тестов.
+- Узкое содержимое: `ShellLayout.IsNarrowForWidth` (гистерезис: узко <900, обратно >920) + `MainViewModel.IsNarrowContent`/`SetContentWidth` (по `ActualWidth` `ScreenHost`, `SizeChanged`). Применено там, где фиксированные сетки ломают вид: `ProfilesView` (колонка 290 → боковой список под контентом), `SettingsView` (колонка меток 150 → Auto, метки переносятся), `ContractView` (таблица ~700 DIP: внутренняя горизонтальная прокрутка таблицы, страница не скроллится). Модули/Сеть/Перенос/Обновления/Проверки — одноколоночные StackPanel без фиксированных сеток, не требовали перестроения.
+- Возврат фокуса: Esc при закрытии карточки деталей фокус возвращается кнопке «Развернуть» (`CardExpandButton`, отложено через `Dispatcher` — свёрнутый вид становится видимым на следующем layout-проходе); для оверлея навигации фокус на «Разделы» (с 2а).
+- Исправлено по живой проверке: `SpinnerSpin` перенесён из `Window.Resources` в `App.xaml` — `StaticResource` в UserControl не видит Window.Resources, и первый переход на «Установка» ронял построение `ComponentsView` (XamlParseException → тост «Exception has been thrown by the target of an invocation»). После переноса обход всех 18 экранов чист.
+- Тесты: `tests\Unit\Stage2bTests.cs` (25 кейсов): каждый ScreenId → UserControl с именем `ScreenId + "View"` в `BypassTray.App.Views`; legacy-шаблон отсутствует (тип в сборке App + текст `MainWindow.xaml`); гистерезис `IsNarrowForWidth`. `Stage2aTests`: ViewMap обновлён (16 экранов — Views), тест legacy-шаблона удалён.
+
+Команды и коды выхода:
+
+```pwsh
+dotnet build BypassTray.slnx -c Release   # код 0; 0 ошибок, 0 предупреждений
+pwsh -NoProfile -File scripts\test.ps1 -Configuration Release   # код 0; 566 тестов: Contract 2 + Integration 10 + Unit 554, 0 проваленных
+git restore -- docs/report-sample   # метки времени после прогона откачены
+```
+
+Живая проверка (свой экземпляр, остановлен по PID; скрипт `logs\shot-02b.ps1`): обход всех 18 экранов рейлом (фокус на RadioButton + Space, подтверждение — `IsSelected` из VM), горячие клавиши Ctrl+3/Ctrl+4 (смена экрана подтверждена), раздел «Настройки» (Invoke кнопки-заголовка), окно 800×600: Профили/Настройки/Сеть/Модули/Проверки — без падений и тостов. Снимки: `09-stage2b-profiles.png` (1240×944), `10-stage2b-settings.png` (1240×944), `11-stage2b-narrow-settings.png` (800×600), `12-stage2b-narrow-profiles.png` (800×600).
+
+Остаток этапа 2б: Alt-сочетания через SendKeys в служебной оболочки не доходят (WM_SYSKEYDOWN) — проверены Ctrl-сочетания; возврат фокуса после Esc-закрытия карточки проверен только кодом (живьём не воспроизводился). Этапы 3–6 не начаты.

@@ -9,10 +9,17 @@
                 <ResourceDictionary Source="Theme/Theme.Dark.xaml"/>
                 <ResourceDictionary Source="Theme/Widgets.xaml"/>
             </ResourceDictionary.MergedDictionaries>
-            <!-- Конвертеры, общие для окна и вынесенных Views (StaticResource в UserControl
-                 не видит Window.Resources — этап 2а). -->
+            <!-- Конвертеры и сторибoard спиннера, общие для окна и вынесенных Views
+                 (StaticResource в UserControl не видит Window.Resources — этапы 2а/2б). -->
             <app:DashboardColumnsConverter x:Key="DashboardColumnsConverter"/>
             <app:GraphScrollConverter x:Key="GraphScroll"/>
+            <!-- Спиннер: общий сторибoard для BeginStoryboard спиннеров (DRY, этап 15e).
+                 StopStoryboard не используется: у него нет свойства Storyboard в XAML-атрибуте,
+                 а пустой <StopStoryboard/> бросает InvalidOperationException («только чтение»). -->
+            <Storyboard x:Key="SpinnerSpin" RepeatBehavior="Forever">
+                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                 From="0" To="360" Duration="0:0:1.1"/>
+            </Storyboard>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

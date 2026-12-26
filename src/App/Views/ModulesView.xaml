@@ -1,0 +1,238 @@
+<UserControl x:Class="BypassTray.App.Views.ModulesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
+    <Border Style="{StaticResource Card}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+        <StackPanel Margin="0,16,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Id}" Value="Modules">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                <TextBlock Text="Модули" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                <Button DockPanel.Dock="Right" Content="Обновить" Padding="10,4"
+                        Command="{Binding DataContext.RefreshModulesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </DockPanel>
+            <!-- Статус-баннер сверху -->
+            <Border BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4"
+                    Background="{DynamicResource Surface.2}" Padding="8,5" Margin="0,0,0,6">
+                <TextBlock Text="{Binding DataContext.ModuleStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Text.Secondary}"/>
+            </Border>
+            <!-- Пустое состояние: текст по центру и кнопка «Обновить» -->
+            <Border BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Padding="16" Margin="0,0,0,6">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.ModulesEmpty, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="Модули обхода не установлены" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Установите пакет модулей или добавьте каталог модулей — затем проверьте модули."
+                               TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,8" MaxWidth="420"/>
+                    <WrapPanel HorizontalAlignment="Center">
+                        <Button Content="Обновить" Padding="14,5" Margin="0,0,8,0"
+                                Command="{Binding DataContext.RefreshModulesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                        <Button Content="Проверить" Padding="14,5"
+                                Command="{Binding DataContext.RunModuleCheckCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <ListBox Height="130" ItemsSource="{Binding DataContext.ModuleCards, RelativeSource={RelativeSource AncestorType=Window}}"
+                     SelectedItem="{Binding DataContext.SelectedModule, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                <ListBox.Style>
+                    <!-- BasedOn обязателен: явный стиль иначе отключает имплицитный
+                         (тёмный фон/бордер) и список становится белой дырой. -->
+                    <Style TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
+                        <Setter Property="Visibility" Value="Visible"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.ModulesEmpty, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ListBox.Style>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,1">
+                            <TextBlock FontWeight="SemiBold" Text="{Binding Display}"/>
+                            <TextBlock Foreground="{DynamicResource Text.Secondary}" FontSize="11" TextWrapping="Wrap" Text="{Binding StateSummary}"/>
+                            <TextBlock Foreground="{DynamicResource Text.Tertiary}" FontSize="11" TextWrapping="Wrap">
+                                <Run Text="адаптер: "/><Run Text="{Binding AdapterReady, Mode=OneWay}"/>
+                                <Run Text=" · готовность: "/><Run Text="{Binding Readiness, Mode=OneWay}"/>
+                                <Run Text=" · проверено: "/><Run Text="{Binding LastCheckedAt, Mode=OneWay, StringFormat=HH:mm:ss}"/>
+                            </TextBlock>
+                            <TextBlock Foreground="{DynamicResource Error}" FontSize="11" TextWrapping="Wrap" Text="{Binding LastError}"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <WrapPanel Margin="0,6,0,0">
+                <Button Content="Проверить" Padding="10,4" Margin="0,0,4,0"
+                        Command="{Binding DataContext.RunModuleCheckCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="Цикл: modules.list → get → plan → enable (с подтверждением) → profiles → runtime.start → status → прикладная проба"/>
+                <Button Content="Отмена" Padding="10,4" Margin="0,0,4,0"
+                        Command="{Binding DataContext.CancelModuleCheckCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Включить" Padding="10,4" Margin="0,0,4,0"
+                        Command="{Binding DataContext.EnableModuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Отключить" Padding="10,4" Margin="0,0,4,0" Foreground="{DynamicResource Error}"
+                        Command="{Binding DataContext.DisableModuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Запустить" Padding="10,4" Margin="0,0,4,0"
+                        Command="{Binding DataContext.ModuleStartCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Остановить" Padding="10,4" Margin="0,0,4,0"
+                        Command="{Binding DataContext.ModuleStopCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Перезапустить" Padding="10,4"
+                        Command="{Binding DataContext.ModuleRestartCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </WrapPanel>
+            <!-- Статус внизу: при пустом состоянии не дублируется баннером сверху -->
+            <TextBlock Text="{Binding DataContext.ModuleStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.ModulesEmpty, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <TextBlock Text="{Binding DataContext.ModuleCheckSummary, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,2,0,0"/>
+            <ListBox Height="110" ItemsSource="{Binding DataContext.ModuleCheckSteps, RelativeSource={RelativeSource AncestorType=Window}}">
+                <ListBox.Style>
+                    <Style TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
+                        <Setter Property="Visibility" Value="Visible"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.HasModuleCheckSteps, RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ListBox.Style>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock FontSize="11" TextWrapping="Wrap">
+                            <Run Text="{Binding Index, Mode=OneWay}"/><Run Text=". "/>
+                            <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" — "/>
+                            <Run Text="{Binding Status, Mode=OneWay}"/><Run Text=": "/>
+                            <Run Text="{Binding Message, Mode=OneWay}"/>
+                        </TextBlock>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <!-- Настройки и профиль выбранного модуля -->
+            <StackPanel Margin="0,8,0,0">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.HasSelectedModule, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <TextBlock Text="Настройки и профиль выбранного модуля" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <WrapPanel>
+                    <TextBlock Text="host:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox Width="100" Margin="0,0,8,0" Text="{Binding DataContext.ModuleSettingsHostText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                    <TextBlock Text="порт:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox Width="60" Margin="0,0,8,0" Text="{Binding DataContext.ModuleSettingsPortText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                    <TextBlock Text="политика запуска:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <ComboBox Width="70" Margin="0,0,8,0" SelectedValuePath="Content"
+                              SelectedValue="{Binding DataContext.ModuleSettingsPolicyText, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                        <ComboBoxItem Content="off"/>
+                        <ComboBoxItem Content="on"/>
+                    </ComboBox>
+                    <Button Content="Сохранить настройки" Padding="10,4"
+                            Command="{Binding DataContext.UpdateModuleSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                </WrapPanel>
+                <WrapPanel Margin="0,4,0,0">
+                    <TextBlock Text="профиль:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox Width="120" Margin="0,0,8,0" Text="{Binding DataContext.ModuleProfileText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Button Content="Выбрать профиль" Padding="10,4"
+                            Command="{Binding DataContext.SelectModuleProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                </WrapPanel>
+                <TextBlock Text="Разрешение (enable) ≠ политика запуска (launch_policy) ≠ фактически запущен (runtime). После обновления модуля карточка и capabilities перечитываются."
+                           TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,0"/>
+            </StackPanel>
+            <!-- tg-ws-proxy -->
+            <StackPanel Margin="0,12,0,0">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.HasTgws, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <TextBlock Text="tg-ws-proxy (Telegram через WebSocket)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBlock Text="{Binding DataContext.Tgws.Display, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" FontSize="11"/>
+                <TextBlock Text="{Binding DataContext.Tgws.PortStatus, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,2,0,0"/>
+                <TextBlock Text="{Binding DataContext.TgwsStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,2,0,0"/>
+                <CheckBox Content="Telegram ответил (контрольное действие: обновите «Избранное» в Telegram)" Margin="0,4,0,0"
+                          IsChecked="{Binding DataContext.TgwsUserConfirmed, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
+                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                    <Button Content="Показать ссылку" Padding="10,4" Margin="0,0,8,0"
+                            Command="{Binding DataContext.ShowTgwsLinkCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                            ToolTip="modules.credentials.get — только по явному действию; ссылка показывается один раз"/>
+                    <Button Content="Остановить модуль" Padding="10,4"
+                            Command="{Binding DataContext.ModuleStopCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                </StackPanel>
+                <TextBlock Text="{Binding DataContext.TgwsLinkText, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" Foreground="{DynamicResource Warning}" FontSize="11" Margin="0,4,0,0"/>
+                <TextBlock Text="{Binding DataContext.Tgws.Notes, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,0"/>
+            </StackPanel>
+            <!-- zapret2 -->
+            <StackPanel Margin="0,12,0,0">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.HasZapret, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <TextBlock Text="zapret2" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBlock Text="{Binding DataContext.ZapretText, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Text.Secondary}"/>
+                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                    <Button Content="Сравнить стратегии" Padding="10,4" Margin="0,0,8,0"
+                            Command="{Binding DataContext.ZapretCompareCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                            ToolTip="Только с согласия и когда есть цели; стратегия возвращается после пробы"/>
+                    <Button Content="Перезапустить (modules.runtime.restart)" Padding="10,4"
+                            Command="{Binding DataContext.ModuleRestartCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                            ToolTip="Не вызывать два механизма перезапуска подряд: zapret.restart и modules.runtime.restart — один за раз"/>
+                </StackPanel>
+                <TextBlock Text="{Binding DataContext.ZapretCompareText, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+            </StackPanel>
+        </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

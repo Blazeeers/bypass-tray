@@ -1,0 +1,119 @@
+<UserControl x:Class="BypassTray.App.Views.UpdatesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
+    <Border Style="{StaticResource Card}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+        <StackPanel Margin="0,16,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Id}" Value="Updates">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                <TextBlock Text="Обновления" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                <Button DockPanel.Dock="Right" Content="Подключиться" Padding="10,4"
+                        Command="{Binding DataContext.ConnectUpdaterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="updater/endpoint.json в data-dir; одно TCP-соединение (commands)"/>
+                <Button DockPanel.Dock="Right" Content="Запустить апдейтер" Padding="10,4" Margin="0,0,4,0"
+                        Command="{Binding DataContext.LaunchUpdaterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="bypass-updater serve -data-dir (ArgumentList)"/>
+            </DockPanel>
+            <TextBlock Text="{Binding DataContext.UpdaterStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,0,0,6"/>
+            <TextBlock Text="Политика (updater.policy)" FontWeight="SemiBold" Margin="0,4,0,2"/>
+            <TextBlock Text="{Binding DataContext.UpdaterPolicyText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+            <WrapPanel Margin="0,4,0,0">
+                <TextBlock Text="режим:" VerticalAlignment="Center" Margin="0,0,4,0"
+                           ToolTip="Политика обновлений (policy mode)"/>
+                <ComboBox Width="80" Margin="0,0,8,0" SelectedValuePath="Content"
+                          SelectedValue="{Binding DataContext.PolicyModeText, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                    <ComboBoxItem Content="manual"/>
+                    <ComboBoxItem Content="auto"/>
+                </ComboBox>
+                <TextBlock Text="interval_hours:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBox Width="50" Margin="0,0,8,0"
+                         Text="{Binding DataContext.PolicyIntervalText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                <TextBlock Text="только при сеансе:" VerticalAlignment="Center" Margin="0,0,4,0"
+                           ToolTip="Проверять обновления только когда сеанс запущен (active_session_only)"/>
+                <ComboBox Width="60" Margin="0,0,8,0" SelectedValuePath="Content"
+                          SelectedValue="{Binding DataContext.PolicySessionOnlyText, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                    <ComboBoxItem Content="да"/>
+                    <ComboBoxItem Content="нет"/>
+                </ComboBox>
+                <Button Content="Сохранить политику" Padding="10,4"
+                        Command="{Binding DataContext.SavePolicyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="updater.policy.set — с подтверждением"/>
+            </WrapPanel>
+            <TextBlock Text="Проверка и статус" FontWeight="SemiBold" Margin="0,8,0,2"/>
+            <StackPanel Orientation="Horizontal">
+                <Button Content="Проверить обновление" Padding="10,4" Margin="0,0,8,0"
+                        Command="{Binding DataContext.CheckUpdatesCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="updater.check; без подписанного кандидата установка пропускается"/>
+            </StackPanel>
+            <TextBlock Text="{Binding DataContext.UpdaterCheckText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+            <TextBlock Text="{Binding DataContext.UpdaterInstallText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,2,0,0"/>
+            <TextBlock Text="Установка комплекта (updater.install)" FontWeight="SemiBold" Margin="0,8,0,2"/>
+            <TextBlock Text="Перед установкой: release_id и expected_active_version из проверки, резерв, остановленный демон (блокировка профиля), состояние сеанса. kit_dir/candidate_dir выбираются пользователем."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,4"/>
+            <WrapPanel>
+                <TextBlock Text="release_id:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBox Width="120" Margin="0,0,8,0"
+                         Text="{Binding DataContext.ReleaseIdText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                <TextBlock Text="expected_active_version:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBox Width="100" Margin="0,0,8,0"
+                         Text="{Binding DataContext.ExpectedVersionText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                <Button Content="Выбрать каталоги…" Padding="10,4" Click="OnSelectKitDirsClick"/>
+            </WrapPanel>
+            <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Text.Tertiary}">
+                <Run Text="kit_dir: "/><Run Text="{Binding DataContext.KitDirText, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}"/>
+                <Run Text=" · candidate_dir: "/><Run Text="{Binding DataContext.CandidateDirText, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}"/>
+            </TextBlock>
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <Button Content="Установить" Padding="10,4" Margin="0,0,8,0"
+                        Command="{Binding DataContext.InstallUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="updater.install — с подтверждением; без кандидата — пропуск"/>
+                <Button Content="Откат комплекта" Padding="10,4"
+                        Command="{Binding DataContext.RollbackUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="updater.rollback (kit_dir; transaction_id — при наличии)"/>
+            </StackPanel>
+            <TextBlock Text="Модули" FontWeight="SemiBold" Margin="0,8,0,2"
+                       ToolTip="updater.modules: состояние модулей обхода в апдейтере"/>
+            <WrapPanel>
+                <TextBlock Text="module_id:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBox Width="100" Margin="0,0,8,0"
+                         Text="{Binding DataContext.ModuleIdText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                <Button Content="Установить модуль" Padding="10,4" Margin="0,0,8,0"
+                        Command="{Binding DataContext.ModulesApplyCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Откатить модуль" Padding="10,4"
+                        Command="{Binding DataContext.ModulesRollbackCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </WrapPanel>
+            <TextBlock Text="Ручная транзакция ядра (core.prepare/commit/abort_update)" FontWeight="SemiBold" Margin="0,8,0,2"/>
+            <TextBlock Text="updater.install сам выполняет смену комплекта (prepare/commit не дублирует). Ручная транзакция — отдельный путь: prepare блокирует настройки, commit/abort освобождают. Порядок и владелец — docs/api.md."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,4"/>
+            <WrapPanel>
+                <TextBlock Text="transaction_id:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBox Width="120" Margin="0,0,8,0"
+                         Text="{Binding DataContext.TransactionIdText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                <Button Content="Подготовить" Padding="10,4" Margin="0,0,8,0"
+                        Command="{Binding DataContext.PrepareUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Зафиксировать" Padding="10,4" Margin="0,0,8,0"
+                        Command="{Binding DataContext.CommitUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button Content="Отменить" Padding="10,4"
+                        Command="{Binding DataContext.AbortUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </WrapPanel>
+        </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

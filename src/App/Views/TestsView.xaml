@@ -1,0 +1,44 @@
+<UserControl x:Class="BypassTray.App.Views.TestsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
+    <Border Style="{StaticResource Card}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+        <StackPanel Margin="0,16,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Id}" Value="Tests">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock Text="Испытания T01..T19" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="Каталог сценариев: предусловия, действие, ожидание, проба, сравнение, восстановление, очистка. Часть сценариев проверяется автоматически; для остальных статус «Не проверено» с причиной."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <ListBox Height="380" ItemsSource="{Binding DataContext.TestScenarioRows, RelativeSource={RelativeSource AncestorType=Window}}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,1">
+                            <TextBlock FontWeight="SemiBold" FontSize="11" TextWrapping="Wrap">
+                                <Run Text="{Binding Id, Mode=OneWay}"/><Run Text=" — "/><Run Text="{Binding Title, Mode=OneWay}"/>
+                            </TextBlock>
+                            <TextBlock Foreground="{DynamicResource Text.Secondary}" FontSize="11" TextWrapping="Wrap">
+                                <Run Text="режим: "/><Run Text="{Binding Mode, Mode=OneWay}"/>
+                            </TextBlock>
+                            <TextBlock Foreground="{DynamicResource Text.Tertiary}" FontSize="11" TextWrapping="Wrap">
+                                <Run Text="{Binding NotVerifiedReason, Mode=OneWay}"/>
+                            </TextBlock>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

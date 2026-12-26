@@ -88,53 +88,6 @@ public partial class MainWindow : Window
         storyboard.Begin(host);
     }
 
-    /// <summary>Диалоги экрана «Настройки»: каталоги (FolderBrowserDialog) и EXE (OpenFileDialog *.exe).</summary>
-    private void OnBrowseCoreDirClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Каталог ядра (data-dir)" };
-        if (dialog.ShowDialog(this) == true)
-            vm.SetCoreDir(dialog.FolderName);
-    }
-
-    private void OnBrowseTestDirClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Тестовый каталог" };
-        if (dialog.ShowDialog(this) == true)
-            vm.SetTestDir(dialog.FolderName);
-    }
-
-    private void OnBrowseCoreExeClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "bypass-manager.exe",
-            Filter = "Исполняемый файл|*.exe|Все файлы|*.*",
-            CheckFileExists = true,
-        };
-        if (dialog.ShowDialog(this) == true)
-            vm.SetCoreExePath(dialog.FileName);
-    }
-
-    private void OnBrowseUpdaterExeClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "bypass-updater.exe",
-            Filter = "Исполняемый файл|*.exe|Все файлы|*.*",
-            CheckFileExists = true,
-        };
-        if (dialog.ShowDialog(this) == true)
-            vm.SetUpdaterExePath(dialog.FileName);
-    }
-
     /// <summary>
     /// Номер экрана по горячим клавишам: Ctrl/Alt+1..9 → 1..9, 0 → 10, - → 11, = → 12.
     /// Без модификаторов — null (ввод в поля не перехватываем). Чистая функция для тестов.
@@ -214,6 +167,11 @@ public partial class MainWindow : Window
                     break;
                 case EscOutcome.CloseCard:
                     vm.CollapseCard();
+                    // Фокус — кнопке, открывшей карточку («Развернуть»). Свёрнутый вид станет
+                    // видимым на следующем layout-проходе, поэтому фокус откладываем.
+                    Dispatcher.BeginInvoke(
+                        () => CardExpandButton.Focus(),
+                        System.Windows.Threading.DispatcherPriority.Loaded);
                     break;
                 case EscOutcome.Deselect:
                     vm.Deselect();
@@ -237,6 +195,13 @@ public partial class MainWindow : Window
             vm.SetWindowWidth(e.NewSize.Width);
     }
 
+    /// <summary>Ширина рабочей области изменилась: признак узкого содержимого экранов (этап 2б, гистерезис в VM).</summary>
+    private void OnScreenHostSizeChanged(object sender, System.Windows.SizeChangedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+            vm.SetContentWidth(e.NewSize.Width);
+    }
+
     /// <summary>Стартовый размер ограничиваем рабочей областью текущего монитора.</summary>
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
@@ -246,86 +211,5 @@ public partial class MainWindow : Window
         Height = Math.Max(h, MinHeight);
         if (DataContext is MainViewModel vm)
             vm.SetWindowWidth(Width);
-    }
-
-    /// <summary>Диалог выбора файла пакета service_catalog.import (путь передаётся в ViewModel).</summary>
-    private void OnImportCatalogClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "Пакет каталога сервисов (JSON, ≤ 256 КиБ)",
-            Filter = "JSON-пакет каталога|*.json|Все файлы|*.*",
-            CheckFileExists = true,
-        };
-        if (dialog.ShowDialog(this) == true)
-            vm.ImportCatalogCommand.Execute(dialog.FileName);
-    }
-
-    /// <summary>Резервная копия перед переносом: диалог сохранения файла (transfer.export).</summary>
-    private void OnExportBackupClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.SaveFileDialog
-        {
-            Title = "Резервная копия переносимых полей (JSON)",
-            Filter = "JSON-файл переноса|*.json|Все файлы|*.*",
-            FileName = "transfer-backup",
-            DefaultExt = ".json",
-        };
-        if (dialog.ShowDialog(this) == true)
-            vm.ExportBackupCommand.Execute(dialog.FileName);
-    }
-
-    /// <summary>Анализ файла переноса (transfer.analyze).</summary>
-    private void OnAnalyzeTransferClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "Файл переноса (формат версии 1)",
-            Filter = "JSON-файл переноса|*.json|Все файлы|*.*",
-            CheckFileExists = true,
-        };
-        if (dialog.ShowDialog(this) == true)
-            vm.AnalyzeTransferCommand.Execute(dialog.FileName);
-    }
-
-    /// <summary>Импорт файла переноса (transfer.import).</summary>
-    private void OnImportTransferClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "Файл переноса (формат версии 1)",
-            Filter = "JSON-файл переноса|*.json|Все файлы|*.*",
-            CheckFileExists = true,
-        };
-        if (dialog.ShowDialog(this) == true)
-            vm.ImportTransferCommand.Execute(dialog.FileName);
-    }
-
-    /// <summary>Выбор каталогов kit_dir и candidate_dir (два диалога выбора каталога).</summary>
-    private void OnSelectKitDirsClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var kitDialog = new Microsoft.Win32.OpenFolderDialog
-        {
-            Title = "Каталог комплекта ядра (kit_dir)",
-        };
-        if (kitDialog.ShowDialog(this) != true)
-            return;
-        var candidateDialog = new Microsoft.Win32.OpenFolderDialog
-        {
-            Title = "Каталог кандидата (candidate_dir)",
-        };
-        if (candidateDialog.ShowDialog(this) != true)
-            return;
-        vm.SetKitDirs(kitDialog.FolderName, candidateDialog.FolderName);
     }
 }

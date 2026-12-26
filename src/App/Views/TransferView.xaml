@@ -1,0 +1,59 @@
+<UserControl x:Class="BypassTray.App.Views.TransferView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
+    <Border Style="{StaticResource Card}">
+        <StackPanel>
+            <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+        <StackPanel Margin="0,16,0,0">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Id}" Value="Transfer">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                <TextBlock Text="Перенос" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                <Button DockPanel.Dock="Right" Content="Перечитать план" Padding="10,4"
+                        Command="{Binding DataContext.PlanMigrationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="migration.tray.plan — только чтение"/>
+            </DockPanel>
+            <TextBlock Text="Рекомендация: тестировать на копии каталога данных. Перенос старого трея (migration.tray.*) на Windows может быть недоступен — ядро не описывает каталог трея."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <TextBlock Text="{Binding DataContext.MigrationPlanText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <Button Content="Резервная копия (transfer.export)…" Padding="10,4" Margin="0,0,8,0" Click="OnExportBackupClick"
+                        ToolTip="Перед apply; по умолчанию без секретов"/>
+                <Button Content="Применить перенос" Padding="10,4"
+                        Command="{Binding DataContext.ApplyMigrationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="migration.tray.apply — только после плана и подтверждения"/>
+            </StackPanel>
+            <CheckBox Content="включить секреты в экспорт (include_secrets=true) — конфиденциальный файл" Margin="0,6,0,0"
+                      IsChecked="{Binding DataContext.MigrationWithSecrets, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
+            <TextBlock Text="{Binding DataContext.MigrationStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+            <TextBlock Text="Файл переноса (transfer.analyze/import/restore)" FontWeight="SemiBold" Margin="0,10,0,2"/>
+            <StackPanel Orientation="Horizontal">
+                <Button Content="Анализ…" Padding="10,4" Margin="0,0,8,0" Click="OnAnalyzeTransferClick"
+                        ToolTip="transfer.analyze — предпросмотр до импорта"/>
+                <Button Content="Импорт…" Padding="10,4" Click="OnImportTransferClick"
+                        ToolTip="transfer.import — после анализа; sha256 привязывается автоматически"/>
+                <Button Content="Откатить импорт" Padding="10,4" Margin="8,0,0,0"
+                        Command="{Binding DataContext.RestoreTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="transfer.restore по import_id последнего импорта"/>
+            </StackPanel>
+            <TextBlock Text="{Binding DataContext.TransferAnalyzeText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+            <TextBlock Text="{Binding LastImportIdText, FallbackValue=''}" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,2,0,0"/>
+        </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>
