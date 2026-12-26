@@ -114,6 +114,13 @@
                                 ToolTip="Доступно после выбора профиля в списке"/>
                         <Button Content="Сделать активным" Padding="10,4" Command="{Binding DataContext.ActivateProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                 ToolTip="Доступно после выбора профиля в списке"/>
+                        <ComboBox Width="150" Margin="8,0,4,0"
+                                  ItemsSource="{Binding DataContext.PinLayoutOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  DisplayMemberPath="Name" SelectedValuePath="Id"
+                                  SelectedValue="{Binding DataContext.SelectedPinLayoutId, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"
+                                  ToolTip="Вид главной для закрепления (готовый или свой)"/>
+                        <Button Content="Закрепить на главной" Padding="10,4" Command="{Binding DataContext.PinProfileToHomeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="Добавить плитку профиля в выбранный вид; применение — кликом по плитке на главной"/>
                     </WrapPanel>
                 </StackPanel>
                 <StackPanel Grid.Column="1">

@@ -98,8 +98,8 @@
                       IsChecked="{Binding DataContext.StartMinimizedToTray, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
             <TextBlock Text="Один экземпляр: на один каталог ядра запускается одно окно; второй запуск активирует уже открытое."
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,0"/>
-            <TextBlock Text="Что показывать: виджеты главной" FontWeight="SemiBold" Margin="0,10,0,4"/>
-            <TextBlock Text="Если список пуст — на главной показываются все виджеты в порядке по умолчанию."
+            <TextBlock Text="Что показывать: элементы активной раскладки" FontWeight="SemiBold" Margin="0,10,0,4"/>
+            <TextBlock Text="Список — элементы активного вида главной (вид выбирается в конструкторе «Настроить главную»). Снятие галочки скрывает плитку, ↑↓ меняет порядок; сохранение — кнопкой «Сохранить»."
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,4"/>
             <ItemsControl ItemsSource="{Binding DataContext.WidgetOptions, RelativeSource={RelativeSource AncestorType=Window}}">
                 <ItemsControl.ItemTemplate>

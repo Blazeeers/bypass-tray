@@ -55,6 +55,16 @@ public partial class App : System.Windows.Application
         _settingsStore = new JsonClientSettingsStore(JsonClientSettingsStore.DefaultDirectory);
         _settingsFileExisted = File.Exists(_settingsStore.FilePath);
         _settings = _settingsStore.Load();
+        // Этап 3А: старые Enabled/Order один раз развернуть в вид «Моя главная» (резервная копия
+        // файла — до миграции). Миграция — только для существующей установки (в файле есть секция
+        // Dashboard); новая установка получает «Простой». Повреждённый файл не трогаем.
+        if (_settingsFileExisted && !_settingsStore.LastLoadCorrupted && _settingsStore.LegacyDashboardPresent
+            && DashboardMigrator.NeedsMigration(_settings.Dashboard))
+        {
+            _settingsStore.Backup(".pre-layouts.bak");
+            DashboardMigrator.Migrate(_settings.Dashboard);
+            _settingsStore.Save(_settings);
+        }
         ApplyTheme(_settings.Theme);
 
         // Каталог ядра по умолчанию — generic-каталог приложения (без путей конкретной машины).
@@ -100,6 +110,8 @@ public partial class App : System.Windows.Application
         // Экран «Настройки»: сохранение виджетов/разделов/поведения — в тот же файл.
         _viewModel.SettingsChanged += () => _settingsStore.Save(_settings);
         _viewModel.OpenWizardRequested += ShowWizard;
+        // Этап 3А: конструктор главной («Настроить главную») — модальное окно поверх главного.
+        _viewModel.OpenDashboardBuilderRequested += ShowDashboardBuilder;
 
         _window = new MainWindow
         {
@@ -271,6 +283,22 @@ public partial class App : System.Windows.Application
         };
         wizard.Show();
         _ = wizardVm.ScanCoreAsync();
+    }
+
+    /// <summary>Конструктор главной (этап 3А): черновик в VM; «Готово» — атомарная запись, «Отмена» — прежний вид.</summary>
+    private void ShowDashboardBuilder()
+    {
+        if (_viewModel is not { } vm || vm.DashboardBuilder is not { } builder)
+            return;
+        var window = new BypassTray.App.Views.DashboardBuilderWindow
+        {
+            Owner = _window,
+            DataContext = builder,
+        };
+        builder.SaveRequested += draft => vm.ApplyBuilderDraft(draft);
+        builder.CloseRequested += window.Close;
+        builder.RefreshProfilesRequested += () => vm.RefreshProfilesCommand.Execute(null);
+        window.Show();
     }
 
     /// <summary>Смена темы: замена словаря палитры (dark|light) на лету.</summary>

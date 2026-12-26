@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace BypassTray.Application.Settings;
 
@@ -53,11 +55,99 @@ public sealed class ComponentsSection
     public Dictionary<string, string> Hashes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
-/// <summary>Виджеты главной: enabled — какие показывать (пусто — все), order — порядок.</summary>
+/// <summary>
+/// Виджеты главной: enabled — какие показывать (пусто — все), order — порядок (старая схема,
+/// этап 12). Этап 3А: поверх — раскладки (<see cref="Layouts"/>); Enabled/Order остаются в файле
+/// как есть и один раз разворачиваются в вид «Моя главная» при миграции.
+/// </summary>
 public sealed class DashboardSection
 {
     public List<string> Enabled { get; set; } = [];
     public List<string> Order { get; set; } = [];
+
+    /// <summary>Версия схемы раскладок (0 — старая схема Enabled/Order).</summary>
+    public int SchemaVersion { get; set; }
+
+    /// <summary>Активный вид главной: идентификатор раскладки пользователя или готового вида.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ActiveLayoutId { get; set; }
+
+    /// <summary>
+    /// Раскладки главной. null — настройка отсутствует (старая схема: разворачивается из
+    /// Enabled/Order); пустой список — сохранённый пустой набор (главная: шапка и ссылка настройки).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DashboardLayoutDef>? Layouts { get; set; }
+}
+
+/// <summary>Раскладка («вид») главной: идентификатор, имя, элементы. Порядок элементов задаёт массив.</summary>
+public sealed class DashboardLayoutDef
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public List<DashboardItemDef> Items { get; set; } = [];
+
+    /// <summary>Глубокая копия (черновик редактора не делит ссылки с сохранённой раскладкой).</summary>
+    public DashboardLayoutDef Clone() => new()
+    {
+        Id = Id,
+        Name = Name,
+        Items = [.. Items.Select(i => i.Clone())],
+    };
+}
+
+/// <summary>
+/// Элемент раскладки: тип, размер, видимость и типизированные параметры (profileId, actionId,
+/// label, icon, hideTitle и т.п.). Правила, ключи, секреты и снимки сети сюда не копируются;
+/// неизвестный тип сохраняется как есть (параметры не теряются).
+/// </summary>
+public sealed class DashboardItemDef
+{
+    public string InstanceId { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string Span { get; set; } = DashboardSpanParsing.FullValue;
+    public bool Visible { get; set; } = true;
+    public JsonObject Options { get; set; } = new();
+
+    public DashboardItemDef Clone() => new()
+    {
+        InstanceId = InstanceId,
+        Kind = Kind,
+        Span = Span,
+        Visible = Visible,
+        Options = (JsonObject)Options.DeepClone(),
+    };
+}
+
+/// <summary>Чтение типизированных параметров элемента раскладки (неизвестные ключи не трогаем).</summary>
+public static class DashboardOptions
+{
+    public static string? GetString(DashboardItemDef item, string key) =>
+        item.Options[key] is JsonValue v && v.TryGetValue(out string? s) && s.Length > 0 ? s : null;
+
+    public static bool GetBool(DashboardItemDef item, string key) =>
+        item.Options[key] is JsonValue v && v.TryGetValue(out bool b) && b;
+
+    public static IReadOnlyList<string> GetStringList(DashboardItemDef item, string key) =>
+        item.Options[key] is JsonArray arr
+            ? [.. arr.OfType<JsonValue>().Select(v => v.TryGetValue(out string? s) ? s : null).Where(s => s is { Length: > 0 })!]
+            : [];
+
+    public static void SetString(DashboardItemDef item, string key, string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            item.Options.Remove(key);
+        else
+            item.Options[key] = value;
+    }
+
+    public static void SetBool(DashboardItemDef item, string key, bool value)
+    {
+        if (value)
+            item.Options[key] = true;
+        else
+            item.Options.Remove(key);
+    }
 }
 
 /// <summary>Скрытые разделы рейла (имена ScreenId); «Главная» и «Настройки» всегда видны.</summary>
@@ -93,23 +183,82 @@ public sealed class JsonClientSettingsStore : ISettingsStore
 
     public string FilePath => Path.Combine(_directory, FileName);
 
+    /// <summary>Последняя загрузка встретила повреждённый файл (миграцию по такому файлу не запускаем).</summary>
+    public bool LastLoadCorrupted { get; private set; }
+
+    /// <summary>
+    /// В файле есть секция Dashboard (старый клиент писал её при каждом сохранении): признак
+    /// существующей установки для миграции Enabled/Order. Новая установка (секции нет) — «Простой».
+    /// </summary>
+    public bool LegacyDashboardPresent { get; private set; }
+
     public ClientSettings Load()
     {
+        LastLoadCorrupted = false;
+        LegacyDashboardPresent = false;
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<ClientSettings>(File.ReadAllText(FilePath)) ?? new ClientSettings();
+            {
+                var text = File.ReadAllText(FilePath);
+                LegacyDashboardPresent = HasDashboardSection(text);
+                return JsonSerializer.Deserialize<ClientSettings>(text) ?? new ClientSettings();
+            }
         }
         catch (JsonException)
         {
             // Повреждённый файл не должен блокировать запуск: начинаем с настроек по умолчанию.
+            LastLoadCorrupted = true;
         }
         return new ClientSettings();
+    }
+
+    private static bool HasDashboardSection(string text)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("Dashboard", out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Резервная копия текущего файла (перед миграцией). Возвращает путь копии или null.</summary>
+    public string? Backup(string suffix)
+    {
+        if (!File.Exists(FilePath))
+            return null;
+        var target = FilePath + suffix;
+        File.Copy(FilePath, target, overwrite: true);
+        return target;
     }
 
     public void Save(ClientSettings settings)
     {
         Directory.CreateDirectory(_directory);
+        // Повреждённый файл не затираем молча: байты повреждённой версии сохраняются в .corrupt.
+        if (File.Exists(FilePath) && !CanParseExisting())
+        {
+            try { File.Copy(FilePath, FilePath + ".corrupt", overwrite: true); }
+            catch (IOException) { }
+        }
         File.WriteAllText(FilePath, JsonSerializer.Serialize(settings, JsonOptions));
+    }
+
+    private bool CanParseExisting()
+    {
+        try
+        {
+            JsonSerializer.Deserialize<ClientSettings>(File.ReadAllText(FilePath));
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }

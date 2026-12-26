@@ -33,6 +33,26 @@ public sealed class BoolToVisibilityConverter : IValueConverter
         throw new NotSupportedException();
 }
 
+/// <summary>bool → Collapsed/Visible (скрытие заголовка плитки: true — заголовок скрыт).</summary>
+public sealed class BoolToCollapsedConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is true ? Visibility.Collapsed : Visibility.Visible;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>bool → Visible/Collapsed (показывать при true: кнопка повтора черновика, состав группы).</summary>
+public sealed class BoolToVisibleCollapsedConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is true ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 /// <summary>Колонки виджетов главной: на окне от ~950 px — 2, иначе 1.</summary>
 public sealed class DashboardColumnsConverter : IValueConverter
 {

@@ -151,6 +151,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private DashboardDisplayMode _dashboardDisplayMode = DashboardDisplayMode.Graph;
     private DashboardFlowRow? _selectedFlowRow;
 
+    // --- этап 3А: конструктор главной (раскладки, плитки, действия, плитки профилей) ---
+    private readonly DashboardProfileService _dashboardProfiles;
+    private IReadOnlyList<DashboardTileView> _dashboardTiles = [];
+    private IReadOnlyList<DashboardRowView> _dashboardRows = [];
+    private IReadOnlyList<DashboardActionSource> _dashboardActionSources = [];
+    private IReadOnlyList<DashboardAction> _dashboardActions = [];
+    private string _activeLayoutId = DashboardPresets.SimpleId;
+    private string _activeLayoutName = "Простой";
+    private bool _profilesLoaded;
+    private string? _applyingProfileInstanceId;
+    private string _dashboardProfileStatusText = string.Empty;
+    private string _dashboardNextStepText = string.Empty;
+    private string _dashboardStatusDetailsText = "нет данных";
+    private string _dashboardReadinessText = "нет данных";
+    private string _dashboardModulesText = "Нет данных.";
+    private DashboardBuilderViewModel? _dashboardBuilder;
+    private DashboardLayoutDef? _builderDraftFallback;
+    private IReadOnlyList<LayoutOption> _pinLayoutOptions = [];
+    private string? _selectedPinLayoutId;
+    private bool _hasBuilderDraftFallback;
+
     // --- этап 5: граф и инспектор маркеров ---
     private readonly BypassTray.Application.Graph.GraphProvider _graph;
     private readonly MarkerInspector _markers = new();
@@ -218,6 +239,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _catalog = new ServiceCatalogImporter(gateway);
         _moduleCheck = new ModuleCheckRunner(gateway);
         _zapretCompare = new ZapretCompareController(gateway);
+        _dashboardProfiles = new DashboardProfileService(gateway);
 
         // --- этап 7: Проверки, Сеть, Перенос, Обновления, Контракт ---
         _journal = new CallJournal();
@@ -299,6 +321,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ResetSettingsCommand = new RelayCommand(ResetSettings);
         MoveWidgetUpCommand = new RelayCommandParam<string>(id => MoveWidget(id, -1), _ => true);
         MoveWidgetDownCommand = new RelayCommandParam<string>(id => MoveWidget(id, +1), _ => true);
+
+        // --- этап 3А: конструктор главной, плитки профилей и действия ---
+        OpenDashboardBuilderCommand = new RelayCommand(OpenDashboardBuilder, () => true);
+        DashboardProfileApplyCommand = new RelayCommandParam<DashboardProfileTileView>(RunDashboardProfileApplyAsync, _ => true);
+        DashboardProfileUnpinCommand = new RelayCommandParam<DashboardProfileTileView>(UnpinDashboardProfile, _ => true);
+        DashboardProfileEditCommand = new RelayCommandParam<DashboardProfileTileView>(EditDashboardProfile, _ => true);
+        DashboardActionRunCommand = new RelayCommandParam<DashboardActionTileView>(RunDashboardActionButton, _ => true);
+        PinProfileToHomeCommand = new RelayCommand(RunPinProfileToHome, () => SelectedProfile is not null);
+        RetryBuilderSaveCommand = new RelayCommand(RetryBuilderSave, () => _builderDraftFallback is not null);
+        BuildDashboardActionSources();
 
         // --- этап 13: компоненты, мастер первого запуска ---
         ComponentsSearchCommand = new RelayCommand(async () => await RunComponentsSearchAsync(), () => !IsComponentsSearching && !IsComponentsBusy);
@@ -470,14 +502,93 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => SetField(ref _settingsErrorText, value);
     }
 
-    /// <summary>Виджеты главной в итоговом порядке (видимость и порядок — из настроек).</summary>
+    /// <summary>
+    /// Виджеты главной в итоговом порядке (старая схема Enabled/Order — совместимость, этап 12/15b).
+    /// Этап 3А: визуальная главная строится из <see cref="DashboardTiles"/> активной раскладки.
+    /// </summary>
     public IReadOnlyList<DashboardWidget> DashboardWidgets
     {
         get => _dashboardWidgets;
         private set => SetField(ref _dashboardWidgets, value);
     }
 
-    /// <summary>Список виджетов для панели «Что показывать» (чекбоксы + порядок).</summary>
+    /// <summary>Элементы активной раскладки (видимые), порядок — массив элементов.</summary>
+    public IReadOnlyList<DashboardTileView> DashboardTiles
+    {
+        get => _dashboardTiles;
+        private set => SetField(ref _dashboardTiles, value);
+    }
+
+    /// <summary>Строки сетки главной (группировка по размерам; узкое окно — одна колонка).</summary>
+    public IReadOnlyList<DashboardRowView> DashboardRows
+    {
+        get => _dashboardRows;
+        private set => SetField(ref _dashboardRows, value);
+    }
+
+    /// <summary>Активный вид главной (идентификатор раскладки или готового вида).</summary>
+    public string ActiveLayoutId
+    {
+        get => _activeLayoutId;
+        private set => SetField(ref _activeLayoutId, value);
+    }
+
+    /// <summary>Имя активного вида («Простой», «Моя главная», …).</summary>
+    public string ActiveLayoutName
+    {
+        get => _activeLayoutName;
+        private set => SetField(ref _activeLayoutName, value);
+    }
+
+    /// <summary>Статус применения профиля с главной (ожидание и итог).</summary>
+    public string DashboardProfileStatusText
+    {
+        get => _dashboardProfileStatusText;
+        private set => SetField(ref _dashboardProfileStatusText, value);
+    }
+
+    /// <summary>Один следующий шаг до настройки (вместо пустого графа): подключение/запуск.</summary>
+    public string DashboardNextStepText
+    {
+        get => _dashboardNextStepText;
+        private set => SetField(ref _dashboardNextStepText, value);
+    }
+
+    /// <summary>Плитка «Статус и подключение»: расширяет сведения без дублирования главной кнопки.</summary>
+    public string DashboardStatusDetailsText
+    {
+        get => _dashboardStatusDetailsText;
+        private set => SetField(ref _dashboardStatusDetailsText, value);
+    }
+
+    /// <summary>Плитка «Готовность».</summary>
+    public string DashboardReadinessText
+    {
+        get => _dashboardReadinessText;
+        private set => SetField(ref _dashboardReadinessText, value);
+    }
+
+    /// <summary>Плитка «Модули»: компактная сводка.</summary>
+    public string DashboardModulesText
+    {
+        get => _dashboardModulesText;
+        private set => SetField(ref _dashboardModulesText, value);
+    }
+
+    /// <summary>Виды для «Закрепить на главной» и выбора в конструкторе.</summary>
+    public IReadOnlyList<LayoutOption> PinLayoutOptions
+    {
+        get => _pinLayoutOptions;
+        private set => SetField(ref _pinLayoutOptions, value);
+    }
+
+    public string? SelectedPinLayoutId
+    {
+        get => _selectedPinLayoutId;
+        set => SetField(ref _selectedPinLayoutId, value);
+    }
+
+    /// <summary>Список элементов активной раскладки для панели «Что показывать» (чекбоксы + порядок).</summary>
     public IReadOnlyList<WidgetOption> WidgetOptions
     {
         get => _widgetOptions;
@@ -495,6 +606,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand ResetSettingsCommand { get; }
     public RelayCommandParam<string> MoveWidgetUpCommand { get; }
     public RelayCommandParam<string> MoveWidgetDownCommand { get; }
+
+    // --- этап 3А: команды плиток и конструктора ---
+    public RelayCommandParam<DashboardProfileTileView> DashboardProfileApplyCommand { get; }
+    public RelayCommandParam<DashboardProfileTileView> DashboardProfileUnpinCommand { get; }
+    public RelayCommandParam<DashboardProfileTileView> DashboardProfileEditCommand { get; }
+    public RelayCommandParam<DashboardActionTileView> DashboardActionRunCommand { get; }
+    public RelayCommand PinProfileToHomeCommand { get; }
+    public RelayCommand RetryBuilderSaveCommand { get; }
+
+    /// <summary>Вид для выбора («Закрепить на главной», конструктор): готовый или пользовательский.</summary>
+    public sealed record LayoutOption(string Id, string Name, bool IsActive)
+    {
+        public override string ToString() => Name;
+    }
 
     /// <summary>next_action из core.health (виджет «Готовность»).</summary>
     public string NextActionText
@@ -1385,19 +1510,28 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async void RunPanicDisableAsync()
+    private async void RunPanicDisableAsync() => await RunPanicDisableCoreAsync(showConfirmation: true);
+
+    /// <summary>
+    /// Аварийное отключение. showConfirmation=false — для кнопки главной: подтверждение даёт
+    /// каталог действий (явная подпись + диалог), второй диалог не показывается.
+    /// </summary>
+    private async Task RunPanicDisableCoreAsync(bool showConfirmation)
     {
         if (IsBusy)
             return;
-        var answer = MessageBox.Show(
-            "Аварийно отключить всё (panic.disable_all)?\n\n"
-            + "Останавливаются только собственные объекты ядра: сеанс, надзор worker (без автоперезапуска), "
-            + "активные задания очереди, TUN/системный прокси. Чужие поля состояния не меняются.\n"
-            + "panic_disabled=true переживает перезапуск демона; до panic.resume "
-            + "connection.start/restart отвечают BUSY (PANIC_DISABLED).",
-            "Bypass Tray — аварийная остановка", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-        if (answer != MessageBoxResult.Yes)
-            return;
+        if (showConfirmation)
+        {
+            var answer = MessageBox.Show(
+                "Аварийно отключить всё (panic.disable_all)?\n\n"
+                + "Останавливаются только собственные объекты ядра: сеанс, надзор worker (без автоперезапуска), "
+                + "активные задания очереди, TUN/системный прокси. Чужие поля состояния не меняются.\n"
+                + "panic_disabled=true переживает перезапуск демона; до panic.resume "
+                + "connection.start/restart отвечают BUSY (PANIC_DISABLED).",
+                "Bypass Tray — аварийная остановка", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes)
+                return;
+        }
         IsBusy = true;
         try
         {
@@ -1762,6 +1896,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             _lastObservedConnected = connectedNow;
             RaiseSessionCanExecute();
+            // Этап 3А: доступность каталога действий зависит от соединения — перерисовать плитки.
+            BuildDashboardActionSources();
+            RefreshDashboardTiles();
         }
         var badges = BuildBadges(snapshot, _monitor.Current);
         Badges = badges;
@@ -1774,8 +1911,28 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DashboardModeText = "Режим · " + badges[4].Value;
         UpdateConnectButtonText(); // состояние графа главной обновляется внутри
         UpdateDiagnosticsHint();
+        UpdateDashboardSummaries();
         UpdateGraphVisibility();
         RaiseScreenSubtitle();
+    }
+
+    /// <summary>Сводки плиток главной (этап 3А): следующие шаги, статус, готовность, модули.</summary>
+    private void UpdateDashboardSummaries()
+    {
+        DashboardNextStepText = !_gateway.IsConnected
+            ? "Следующий шаг: подключиться к ядру — граф покажет соединения, которые передаёт ядро."
+            : _lastSnapshot?.SessionState == "stopped"
+                ? "Следующий шаг: запустить сеанс."
+                : string.Empty;
+        DashboardStatusDetailsText = "Готовность: " + NextActionText
+            + "\nЗахват: " + CaptureText
+            + "\nСоединение: " + (_gateway.EndpointText ?? "нет данных");
+        DashboardReadinessText = ReadinessItems.Count > 0
+            ? string.Join("\n", ReadinessItems.Select(i => i.Name + ": " + i.Value))
+            : "нет данных";
+        DashboardModulesText = ModuleCards.Count > 0
+            ? string.Join("\n", ModuleCards.Select(c => c.Id + ": " + c.Observed))
+            : "Нет данных.";
     }
 
     /// <summary>Данные для экрана «Система»: instance_id, event_seq, revision, capabilities, endpoint, версия.</summary>
@@ -1797,9 +1954,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private void UpdateGraphVisibility()
     {
         // Опрос графа ≥2 с — только когда окно видно и граф реально показывается
-        // (виджет главной включён или открыт экран «Сеанс»); трей — остановить.
+        // (видимый граф активной раскладки или открыт экран «Сеанс»); трей — остановить.
+        // Скрытый граф не требует опроса сам по себе (этап 3А: раскладки вместо Enabled).
         var wanted = IsWindowVisible
-            && (CurrentScreen.Id == ScreenId.Session || DashboardLayout.IsWidgetEnabled(_clientSettings.Dashboard, "graph"));
+            && (CurrentScreen.Id == ScreenId.Session || ActiveLayoutHasVisibleGraph());
         IsGraphVisible = wanted;
         _graph.SetVisible(wanted);
     }
@@ -2112,7 +2270,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsNarrowContent
     {
         get => _isNarrowContent;
-        set => SetField(ref _isNarrowContent, value);
+        set
+        {
+            if (SetField(ref _isNarrowContent, value))
+            {
+                // Этап 3А: узкое окно — отображение в одну колонку; сохранённые размеры не перезаписываются.
+                DashboardRows = BuildRows(DashboardTiles.ToList(), value);
+            }
+        }
     }
 
     /// <summary>Ширина рабочей области изменилась (ScreenHost ActualWidth): пересчёт узкого признака с гистерезисом.</summary>
@@ -2138,16 +2303,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void RebuildDashboard()
     {
+        // Совместимость (этапы 12/15b): старый список виджетов — Resolve по Enabled/Order.
         DashboardWidgets = DashboardLayout.Resolve(_clientSettings.Dashboard);
-        var ordered = DashboardLayout.ResolveIds(_clientSettings.Dashboard);
-        WidgetOptions =
-        [
-            .. DashboardLayout.Catalog
-                .OrderBy(w => ordered.IndexOf(w.Id) < 0 ? int.MaxValue : ordered.IndexOf(w.Id))
-                .ThenBy(w => DashboardLayout.Catalog.ToList().IndexOf(w))
-                .Select(w => new WidgetOption(this, w.Id, w.Title,
-                    DashboardLayout.IsWidgetEnabled(_clientSettings.Dashboard, w.Id))),
-        ];
+        EnsureDashboardLayouts();
+        var layout = ResolveActiveLayout();
+        ActiveLayoutId = layout.Id;
+        ActiveLayoutName = layout.Name;
+        RebuildDashboardTiles(layout);
         SectionOptions =
         [
             .. ScreenCatalog.All
@@ -2158,31 +2320,450 @@ public sealed class MainViewModel : INotifyPropertyChanged
         UpdateGraphVisibility();
     }
 
-    /// <summary>Чекбокс виджета: показать/скрыть (сохраняется в Dashboard.Enabled).</summary>
-    public void SetWidgetEnabled(string id, bool enabled)
+    /// <summary>
+    /// Этап 3А: раскладки отсутствуют — старые Enabled/Order разворачиваются в «Моя главная»
+    /// (однажды, через прежний Resolve); новая установка (пустые Enabled/Order) — активный
+    /// виртуальный вид «Простой», раскладки материализуются при сохранении.
+    /// </summary>
+    private void EnsureDashboardLayouts()
     {
-        if (enabled)
+        var section = _clientSettings.Dashboard;
+        if (section.Layouts is not null)
+            return;
+        if (section.Enabled.Count > 0 || section.Order.Count > 0)
+            DashboardMigrator.Migrate(section);
+    }
+
+    /// <summary>Активный вид: пользовательская раскладка, готовый пресет или «Простой» (резерв).</summary>
+    private DashboardLayoutDef ResolveActiveLayout() =>
+        DashboardLayoutOps.ResolveActive(_clientSettings.Dashboard);
+
+    /// <summary>Плитки и строки активной раскладки (общие источники данных VM — без таймеров на кнопки).</summary>
+    private void RebuildDashboardTiles(DashboardLayoutDef? layout = null)
+    {
+        layout ??= ResolveActiveLayout();
+        ActiveLayoutId = layout.Id;
+        ActiveLayoutName = layout.Name;
+        var tiles = layout.Items.Where(i => i.Visible).Select(BuildTileView).ToList();
+        DashboardTiles = tiles;
+        DashboardRows = BuildRows(tiles, IsNarrowContent);
+        WidgetOptions =
+        [
+            .. layout.Items.Select(i => new WidgetOption(this, i.InstanceId, TileTitle(i), i.Visible)),
+        ];
+        PinLayoutOptions =
+        [
+            .. DashboardLayoutOps.AllViews(_clientSettings.Dashboard)
+                .Select(l => new LayoutOption(l.Id, l.Name, l.Id == ActiveLayoutId)),
+        ];
+        if (SelectedPinLayoutId is null || PinLayoutOptions.All(o => o.Id != SelectedPinLayoutId))
+            SelectedPinLayoutId = ActiveLayoutId;
+    }
+
+    private static string TileTitle(DashboardItemDef item)
+    {
+        var label = DashboardOptions.GetString(item, "label");
+        if (!string.IsNullOrWhiteSpace(label))
+            return label.Trim();
+        return DashboardKindCatalog.Find(item.Kind)?.Title ?? "Неизвестный виджет";
+    }
+
+    private DashboardTileView BuildTileView(DashboardItemDef item)
+    {
+        var kind = DashboardKindCatalog.Find(item.Kind);
+        var title = TileTitle(item);
+        var tile = new DashboardTileView(
+            item.InstanceId, item.Kind, kind?.Title ?? "Неизвестный виджет", title,
+            DashboardOptions.GetBool(item, "hideTitle"),
+            DashboardOptions.GetString(item, "icon") ?? string.Empty,
+            DashboardSpanParsing.ParseOrDefault(item.Span), kind is not null)
         {
-            if (!_clientSettings.Dashboard.Enabled.Contains(id))
-                _clientSettings.Dashboard.Enabled.Add(id);
+            Owner = this,
+        };
+        switch (item.Kind)
+        {
+            case DashboardKindCatalog.ProfileKind:
+                tile.Profile = BuildProfileTileView(item);
+                break;
+            case DashboardKindCatalog.ProfilesKind:
+                tile.ProfilesGroup = new DashboardProfilesGroupView(item.InstanceId,
+                    [.. DashboardOptions.GetStringList(item, "profileIds")
+                        .Select(id => BuildProfileTileView(item.InstanceId + ":" + id, id, null))]);
+                break;
+            case DashboardKindCatalog.ActionKind:
+                tile.Action = BuildActionTileView(item);
+                break;
+            case DashboardKindCatalog.ActionsKind:
+                tile.Actions = [.. DashboardOptions.GetStringList(item, "actionIds")
+                    .Select(id => _dashboardActions.FirstOrDefault(a => a.Id == id))
+                    .Where(a => a is not null)
+                    .Select(a => new DashboardActionTileView(item.InstanceId + ":" + a!.Id, a))];
+                break;
+        }
+        return tile;
+    }
+
+    private DashboardProfileTileView BuildProfileTileView(DashboardItemDef item) =>
+        BuildProfileTileView(item.InstanceId, DashboardOptions.GetString(item, "profileId") ?? string.Empty,
+            DashboardOptions.GetString(item, "label"));
+
+    private DashboardProfileTileView BuildProfileTileView(string instanceId, string profileId, string? customLabel)
+    {
+        var label = DashboardProfileTileModel.ResolveLabel(_profilesData, _profilesLoaded, profileId, customLabel);
+        var state = DashboardProfileTileModel.ResolveState(_profilesData, _profilesLoaded, profileId, _profilesData.Active);
+        var view = new DashboardProfileTileView(instanceId, profileId, label, state) { Owner = this };
+        view.IsApplying = _applyingProfileInstanceId == instanceId;
+        return view;
+    }
+
+    private DashboardActionTileView? BuildActionTileView(DashboardItemDef item)
+    {
+        var actionId = DashboardOptions.GetString(item, "actionId");
+        var action = actionId is null ? null : _dashboardActions.FirstOrDefault(a => a.Id == actionId);
+        return action is null ? null : new DashboardActionTileView(item.InstanceId, action);
+    }
+
+    /// <summary>Перерисовать плитки (доступность действий, состояние профиля) без пересборки настроек.</summary>
+    private void RefreshDashboardTiles() => RebuildDashboardTiles();
+
+    /// <summary>Строки сетки: группировка по размерам + начальные колонки плиток (Grid не исполняет поток сам).</summary>
+    private static IReadOnlyList<DashboardRowView> BuildRows(List<DashboardTileView> tiles, bool narrow)
+    {
+        var rows = DashboardRowGrouping.Group(tiles.Select(t => t.Span).ToList(), narrow);
+        var result = new List<DashboardRowView>();
+        foreach (var row in rows)
+        {
+            var cursor = 0;
+            var rowTiles = new List<DashboardTileView>();
+            foreach (var index in row)
+            {
+                var tile = tiles[index];
+                tile.ColumnStart = cursor;
+                cursor += DashboardRowGrouping.ColumnSpan(tile.Span);
+                rowTiles.Add(tile);
+            }
+            result.Add(new DashboardRowView(rowTiles));
+        }
+        return result;
+    }
+
+    /// <summary>Активная раскладка содержит видимый граф (условие опроса графа главной).</summary>
+    private bool ActiveLayoutHasVisibleGraph() =>
+        ResolveActiveLayout().Items.Any(i => i.Visible && i.Kind == "graph");
+
+    /// <summary>Каталог действий из существующих команд: CanExecute, явные подписи, подтверждение опасных.</summary>
+    private void BuildDashboardActionSources()
+    {
+        _dashboardActionSources =
+        [
+            new("open-servers", "Открыть серверы", "Навигация", false, null,
+                () => true, () => Navigate(ScreenCatalog.ById(ScreenId.VpnNodes))),
+            new("open-events", "Перейти к событиям", "Навигация", false, null,
+                () => true, () => Navigate(ScreenCatalog.ById(ScreenId.Events))),
+            new("open-profiles", "Открыть профили", "Навигация", false, null,
+                () => true, () => Navigate(ScreenCatalog.ById(ScreenId.Profiles))),
+            new("run-quality-check", "Запустить проверку", "Проверки", false, null,
+                () => _gateway.IsConnected && !IsBusy, () => RunQualityTestCommand.Execute(null)),
+            new("panic-disable", "Аварийное отключение", "Аварийное", true,
+                "Остановить сеанс и аварийно отключить маршрутизацию? До «Возобновить» запуск сеанса будет блокироваться.",
+                () => _gateway.IsConnected && !IsBusy, () => _ = RunPanicDisableCoreAsync(showConfirmation: false)),
+            .. _profilesData.Profiles.Values.OrderBy(p => p.Id).Select(p => new DashboardActionSource(
+                "apply-profile:" + p.Id, "Применить профиль «" + p.Name + "»", "Профили", false, null,
+                () => _gateway.IsConnected && !IsBusy,
+                () => _ = ApplyDashboardProfileByIdAsync(p.Id))),
+        ];
+        _dashboardActions = DashboardActionCatalog.Build(_dashboardActionSources);
+    }
+
+    /// <summary>
+    /// Запуск действия с главной (чистая часть): опасное действие без подтверждения не выполняется.
+    /// </summary>
+    public DashboardActionResult RunDashboardAction(string actionId, bool confirmed = false)
+    {
+        var action = _dashboardActions.FirstOrDefault(a => a.Id == actionId);
+        if (action is null)
+            return DashboardActionResult.Unknown;
+        if (action.IsDangerous && !confirmed)
+            return DashboardActionResult.ConfirmationRequired;
+        var source = _dashboardActionSources.FirstOrDefault(s => s.Id == actionId);
+        if (source is null || !source.CanExecute())
+            return DashboardActionResult.NotAvailable;
+        source.Execute();
+        return DashboardActionResult.Executed;
+    }
+
+    /// <summary>Кнопка действия на главной: подтверждение опасного действия — диалог, затем выполнение.</summary>
+    private void RunDashboardActionButton(DashboardActionTileView? tile)
+    {
+        if (tile is null)
+            return;
+        var action = tile.Action;
+        if (action.IsDangerous)
+        {
+            var answer = MessageBox.Show(
+                action.ConfirmText ?? "Подтвердите действие.",
+                "Bypass Tray — подтверждение действия", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes)
+                return;
+        }
+        var result = RunDashboardAction(action.Id, confirmed: true);
+        if (result == DashboardActionResult.NotAvailable)
+            ShowToast("Действие недоступно в текущем состоянии.", ToastKind.Info);
+    }
+
+    private async Task ApplyDashboardProfileByIdAsync(string profileId)
+    {
+        var tile = DashboardTiles.Select(t => t.Profile).FirstOrDefault(p => p is not null && p.ProfileId == profileId);
+        if (tile is null)
+        {
+            // Действие «применить профиль» без плитки: применяем напрямую через сервис.
+            await ApplyDashboardProfileAsync(profileId, null);
+            return;
+        }
+        await ApplyDashboardProfileAsync(profileId, tile.InstanceId);
+    }
+
+    /// <summary>Применение профиля с главной: ожидание, защита от двойной записи, подтверждение повторным чтением.</summary>
+    private async Task ApplyDashboardProfileAsync(string profileId, string? instanceId)
+    {
+        if (_applyingProfileInstanceId is not null)
+            return; // ожидание показывается на плитке; повторный клик — без второй записи
+        _applyingProfileInstanceId = instanceId ?? "__direct__";
+        RefreshDashboardTiles();
+        try
+        {
+            var result = await _dashboardProfiles.ApplyAsync(profileId, CancellationToken.None);
+            DashboardProfileStatusText = result.Message;
+            ShowToast(result.Message, result.Success ? ToastKind.Success : ToastKind.Error);
+            if (result.Success)
+                await RefreshProfilesAsync(); // активный профиль и подписи — из свежих данных
+        }
+        finally
+        {
+            _applyingProfileInstanceId = null;
+            RefreshDashboardTiles();
+        }
+    }
+
+    private async void RunDashboardProfileApplyAsync(DashboardProfileTileView? tile)
+    {
+        if (tile is null || tile.IsApplying)
+            return;
+        await ApplyDashboardProfileAsync(tile.ProfileId, tile.InstanceId);
+    }
+
+    /// <summary>Открепить плитку профиля: элемент раскладки удаляется, сам профиль не удаляется.</summary>
+    private void UnpinDashboardProfile(DashboardProfileTileView? tile)
+    {
+        if (tile is null)
+            return;
+        var layout = DashboardLayoutOps.EnsureEditable(_clientSettings.Dashboard, ActiveLayoutId);
+        var separator = tile.InstanceId.IndexOf(':');
+        if (separator > 0 && DashboardLayoutOps.FindItem(layout, tile.InstanceId[..separator]) is { } groupItem)
+        {
+            // Член группы «Избранные профили»: удалить profileId из списка группы.
+            var ids = DashboardOptions.GetStringList(groupItem, "profileIds").ToList();
+            ids.Remove(tile.ProfileId);
+            groupItem.Options["profileIds"] = new JsonArray([.. ids.Select(id => (JsonNode)id)]);
         }
         else
         {
-            _clientSettings.Dashboard.Enabled.Remove(id);
+            DashboardLayoutOps.RemoveItem(layout, tile.InstanceId);
         }
+        RebuildDashboard();
+        ShowToast("Плитка откреплена; профиль не удалён.", ToastKind.Info);
+    }
+
+    /// <summary>Меню плитки: редактировать — открыть конструктор с этой плиткой.</summary>
+    private void EditDashboardProfile(DashboardProfileTileView? tile)
+    {
+        if (tile is null)
+            return;
+        OpenDashboardBuilder();
+        _dashboardBuilder?.SelectItem(tile.InstanceId);
+    }
+
+    /// <summary>Экран «Профили»: «Закрепить на главной» — плитка профиля в выбранном виде.</summary>
+    private void RunPinProfileToHome()
+    {
+        if (SelectedProfile is not { } profile)
+            return;
+        var layoutId = SelectedPinLayoutId ?? ActiveLayoutId;
+        var layout = DashboardLayoutOps.EnsureEditable(_clientSettings.Dashboard, layoutId);
+        if (layout.Items.Any(i => i.Kind == DashboardKindCatalog.ProfileKind
+                && DashboardOptions.GetString(i, "profileId") == profile.Id))
+        {
+            ShowToast($"Профиль «{profile.Name}» уже закреплён в виде «{layout.Name}».", ToastKind.Info);
+            return;
+        }
+        var item = DashboardLayoutOps.AddItem(layout, DashboardKindCatalog.ProfileKind, DashboardSpan.Half);
+        DashboardOptions.SetString(item, "profileId", profile.Id);
+        _clientSettings.Dashboard.ActiveLayoutId = layout.Id;
+        RebuildDashboard();
+        ShowToast($"Профиль «{profile.Name}» закреплён в виде «{layout.Name}».", ToastKind.Success);
+    }
+
+    /// <summary>Открыть конструктор главной («Настроить главную»): окно показывается App по событию.</summary>
+    public event Action? OpenDashboardBuilderRequested;
+
+    public RelayCommand OpenDashboardBuilderCommand { get; }
+
+    private void OpenDashboardBuilder()
+    {
+        _dashboardBuilder = new DashboardBuilderViewModel(this);
+        OpenDashboardBuilderRequested?.Invoke();
+    }
+
+    /// <summary>VM открытого конструктора (создаётся <see cref="OpenDashboardBuilderCommand"/>).</summary>
+    public DashboardBuilderViewModel? DashboardBuilder => _dashboardBuilder;
+
+    /// <summary>Активный вид для черновика редактора (копия — правки не затрагивают сохранённое до «Готово»).</summary>
+    public DashboardLayoutDef GetActiveLayoutForBuilder() => ResolveActiveLayout();
+
+    /// <summary>Каталог действий (для пикера плитки action в редакторе).</summary>
+    public IReadOnlyList<DashboardAction> DashboardActions => _dashboardActions;
+
+    /// <summary>Сохранить готовый вид под своим именем (копия в пользовательские раскладки).</summary>
+    public void CopyPresetToNewLayout(string presetId, string name)
+    {
+        var section = _clientSettings.Dashboard;
+        EnsureDashboardLayouts();
+        section.Layouts ??= [];
+        var preset = DashboardPresets.Find(presetId);
+        var copy = preset is not null
+            ? DashboardLayoutOps.CopyLayout(preset.Build(), "layout-" + Guid.NewGuid().ToString("N"), name)
+            : DashboardLayoutOps.CopyLayout(ResolveActiveLayout(), "layout-" + Guid.NewGuid().ToString("N"), name);
+        section.Layouts.Add(copy);
+        section.ActiveLayoutId = copy.Id;
+        RebuildDashboard();
+        SettingsChanged?.Invoke();
+    }
+
+    /// <summary>Конструктор: «Готово» — атомарная замена элементов активной раскладки локальным снимком.</summary>
+    public void ApplyBuilderDraft(DashboardLayoutDef draft)
+    {
+        try
+        {
+            var section = _clientSettings.Dashboard;
+            EnsureDashboardLayouts();
+            section.Layouts ??= [];
+            var existing = DashboardLayoutOps.FindLayout(section, draft.Id);
+            if (existing is not null)
+            {
+                existing.Items = [.. draft.Items.Select(i => i.Clone())];
+                existing.Name = draft.Name;
+                section.ActiveLayoutId = existing.Id;
+            }
+            else
+            {
+                // Черновик готового вида или новой раскладки: материализуется под новым id.
+                var id = DashboardPresets.IsPresetId(draft.Id) ? "layout-" + Guid.NewGuid().ToString("N") : draft.Id;
+                var copy = DashboardLayoutOps.CopyLayout(draft, id, draft.Name);
+                section.Layouts.Add(copy);
+                section.ActiveLayoutId = id;
+            }
+            section.SchemaVersion = DashboardMigrator.CurrentSchemaVersion;
+            _builderDraftFallback = null;
+            HasBuilderDraftFallback = false;
+            RebuildDashboard();
+            SettingsChanged?.Invoke();
+            ShowToast("Главная настроена", ToastKind.Success);
+        }
+        catch (IOException ex)
+        {
+            // Ошибка записи: черновик сохраняется и предлагается повтор.
+            _builderDraftFallback = draft.Clone();
+            HasBuilderDraftFallback = true;
+            ShowToast("Не удалось сохранить: " + ex.Message + " — черновик сохранён, повторите.", ToastKind.Error);
+        }
+    }
+
+    /// <summary>Есть несохранённый черновик конструктора (ошибка записи — предлагается повтор).</summary>
+    public bool HasBuilderDraftFallback
+    {
+        get => _hasBuilderDraftFallback;
+        private set => SetField(ref _hasBuilderDraftFallback, value);
+    }
+
+    private void RetryBuilderSave()
+    {
+        if (_builderDraftFallback is { } draft)
+            ApplyBuilderDraft(draft);
+    }
+
+    /// <summary>Смена активного вида: только локальный интерфейс — сеанс и профиль не трогаются.</summary>
+    public void SetActiveLayout(string layoutId)
+    {
+        var section = _clientSettings.Dashboard;
+        EnsureDashboardLayouts();
+        if (DashboardLayoutOps.FindLayout(section, layoutId) is null && !DashboardPresets.IsPresetId(layoutId))
+            return;
+        section.ActiveLayoutId = layoutId;
+        RebuildDashboard();
+        SettingsChanged?.Invoke();
+    }
+
+    public void CopyActiveLayout(string newName)
+    {
+        var section = _clientSettings.Dashboard;
+        EnsureDashboardLayouts();
+        var source = ResolveActiveLayout();
+        section.Layouts ??= [];
+        var copy = DashboardLayoutOps.CopyLayout(source, "layout-" + Guid.NewGuid().ToString("N"), newName);
+        section.Layouts.Add(copy);
+        section.ActiveLayoutId = copy.Id;
+        RebuildDashboard();
+        SettingsChanged?.Invoke();
+    }
+
+    public void RenameActiveLayout(string newName)
+    {
+        var section = _clientSettings.Dashboard;
+        var layout = DashboardLayoutOps.FindLayout(section, ActiveLayoutId);
+        if (layout is null)
+            return; // готовый вид — шаблон, переименование только у пользовательских раскладок
+        DashboardLayoutOps.RenameLayout(layout, newName);
+        RebuildDashboard();
+        SettingsChanged?.Invoke();
+    }
+
+    public void DeleteActiveLayout()
+    {
+        var section = _clientSettings.Dashboard;
+        DashboardLayoutOps.DeleteLayout(section, ActiveLayoutId);
+        RebuildDashboard();
+        SettingsChanged?.Invoke();
+    }
+
+    /// <summary>Сброс вида затрагивает только выбранную раскладку.</summary>
+    public void ResetActiveLayout()
+    {
+        var section = _clientSettings.Dashboard;
+        DashboardLayoutOps.ResetLayout(section, ActiveLayoutId);
+        RebuildDashboard();
+        SettingsChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Чекбокс элемента активной раскладки: показать/скрыть (Visible элемента; готовый вид
+    /// материализуется копией — шаблон пресета не меняется).
+    /// </summary>
+    public void SetWidgetEnabled(string instanceId, bool enabled)
+    {
+        var layout = DashboardLayoutOps.EnsureEditable(_clientSettings.Dashboard, ActiveLayoutId);
+        var item = DashboardLayoutOps.FindItem(layout, instanceId);
+        if (item is null)
+            return;
+        item.Visible = enabled;
         RebuildDashboard();
     }
 
-    /// <summary>Порядок виджета ↑↓ (сохраняется в Dashboard.Order).</summary>
-    public void MoveWidget(string id, int delta)
+    /// <summary>Порядок элемента ↑↓ в активной раскладке.</summary>
+    public void MoveWidget(string instanceId, int delta)
     {
-        var options = WidgetOptions.ToList();
-        var index = options.FindIndex(o => o.Id == id);
-        var target = index + delta;
-        if (index < 0 || target < 0 || target >= options.Count)
+        var layout = DashboardLayoutOps.EnsureEditable(_clientSettings.Dashboard, ActiveLayoutId);
+        if (!DashboardLayoutOps.MoveItem(layout, instanceId, delta))
             return;
-        (options[index], options[target]) = (options[target], options[index]);
-        _clientSettings.Dashboard.Order = [.. options.Select(o => o.Id)];
         RebuildDashboard();
     }
 
@@ -2556,20 +3137,46 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _clientSettings.Theme = Theme;
         _clientSettings.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
         _clientSettings.StartMinimizedToTray = StartMinimizedToTray;
-        _clientSettings.Dashboard.Enabled = [.. WidgetOptions.Where(o => o.IsEnabled).Select(o => o.Id)];
-        _clientSettings.Dashboard.Order = [.. WidgetOptions.Select(o => o.Id)];
+        // Этап 3А: главная хранится в раскладках; Enabled/Order — старая схема, не перезаписывается.
+        EnsureLayoutsPersisted();
         _clientSettings.Navigation.Hidden = [.. SectionOptions.Where(o => !o.IsVisible).Select(o => o.Id)];
         _aboutText = $"клиент: Bypass Tray {ClientVersion}\nкаталог ядра: {CoreDirText}\nтестовый каталог: {TestDirText}";
         AboutText = _aboutText;
-        SettingsChanged?.Invoke();
+        try
+        {
+            SettingsChanged?.Invoke();
+        }
+        catch (IOException ex)
+        {
+            SettingsErrorText = "Не удалось записать настройки: " + ex.Message;
+            return;
+        }
         ShowToast("Настройки сохранены", ToastKind.Success);
     }
 
-    /// <summary>Сброс к стандартным: тема, виджеты, разделы, поведение. Пути не сбрасываются (привязаны к машине).</summary>
+    /// <summary>
+    /// Материализация виртуального вида перед сохранением: новая установка (раскладок нет) —
+    /// «Простой» записывается раскладкой; активный вид сохраняется в ActiveLayoutId.
+    /// </summary>
+    private void EnsureLayoutsPersisted()
+    {
+        var section = _clientSettings.Dashboard;
+        if (section.Layouts is not null)
+            return;
+        EnsureDashboardLayouts(); // старые Enabled/Order (если были) уже развернуты в RebuildDashboard
+        section.Layouts ??= [];
+        var active = ResolveActiveLayout();
+        var copy = DashboardLayoutOps.CopyLayout(active, active.Id, active.Name);
+        section.Layouts.Add(copy);
+        section.ActiveLayoutId = active.Id;
+        section.SchemaVersion = DashboardMigrator.CurrentSchemaVersion;
+    }
+
+    /// <summary>Сброс к стандартным: тема, разделы, поведение; сброс вида — только выбранная раскладка. Пути не сбрасываются (привязаны к машине).</summary>
     private void ResetSettings()
     {
-        _clientSettings.Dashboard.Enabled.Clear();
-        _clientSettings.Dashboard.Order.Clear();
+        EnsureDashboardLayouts();
+        DashboardLayoutOps.ResetLayout(_clientSettings.Dashboard, ActiveLayoutId);
         _clientSettings.Navigation.Hidden.Clear();
         _clientSettings.MinimizeToTrayOnClose = true;
         _clientSettings.StartMinimizedToTray = false;
@@ -3005,9 +3612,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
             ProfilesStatusText = $"Активный профиль: {(data.Active.Length > 0 ? data.Active : "не выбран (стандартная политика)")}; "
                 + $"config_rev: {data.ConfigRev}; routing_active: {JsonNodeHelpers.GetString(routing?["routing_active"]) ?? "нет данных"}.";
+            // Этап 3А: список профилей загружен — плитки переходят из «ожидания» в состояния
+            // («Активен»/«Профиль недоступен»); каталог действий дополняется применением профилей.
+            _profilesLoaded = true;
+            BuildDashboardActionSources();
             RebuildPreview();
             RevalidateRules();
             CheckActionExpiry();
+            RefreshDashboardTiles();
         }
         catch (CoreCallException ex)
         {
@@ -3263,6 +3875,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ApplyProfileChange(RoutingProfilesEditor.DeleteProfilePatch(profile.Id, replacement),
             $"Удалён профиль {profile.Id}");
         DeleteReplacementText = string.Empty;
+        // Этап 3А: показать, в каких видах есть ссылки на удаляемый профиль (плитки покажут «Профиль недоступен»).
+        var references = DashboardLayoutOps.FindLayoutsReferencing(_clientSettings.Dashboard, profile.Id);
+        if (references.Count > 0)
+        {
+            ProfilesStatusText += "\nПрофиль есть в видах: "
+                + string.Join(", ", references.Select(r => r.Name))
+                + " — плитки покажут «Профиль недоступен» (замена или открепление)."
+                + " Одноимённый профиль не подставляется автоматически.";
+        }
     }
 
     private void RunActivateProfile()

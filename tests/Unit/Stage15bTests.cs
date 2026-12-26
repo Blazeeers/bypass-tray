@@ -26,9 +26,12 @@ public class Stage15bTests
         var settings = new ClientSettings(); // Dashboard.Enabled/Order — пустые списки
         var gateway = new FakeGateway { IsConnected = false, State = CoreConnectionState.Disconnected };
         var vm = new MainViewModel(gateway, @"C:\data", @"C:\data", clientSettings: settings);
+        // Старый список виджетов (совместимость): пустые Enabled/Order — все восемь.
         Assert.Equal(DashboardLayout.Catalog.Select(w => w.Id), vm.DashboardWidgets.Select(w => w.Id));
+        // Этап 3А: дефолтный вид — «Простой»; список виджетов — элементы активной раскладки.
+        Assert.Equal(["graph"], vm.DashboardTiles.Select(t => t.Kind));
         Assert.All(vm.WidgetOptions, o => Assert.True(o.IsEnabled));
-        Assert.Equal(DashboardLayout.Catalog.Count, vm.WidgetOptions.Count);
+        Assert.Single(vm.WidgetOptions);
     }
 
     [Fact]

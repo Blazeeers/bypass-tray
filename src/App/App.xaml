@@ -15,6 +15,9 @@
             <app:GraphScrollConverter x:Key="GraphScroll"/>
             <app:GraphDetailsColumnConverter x:Key="GraphDetailsColumn"/>
             <app:DashboardGraphHeightConverter x:Key="DashboardGraphHeight"/>
+            <app:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
+            <app:BoolToCollapsedConverter x:Key="BoolToCollapsed"/>
+            <app:BoolToVisibleCollapsedConverter x:Key="BoolToVisibleCollapsed"/>
             <!-- Спиннер: общий сторибoard для BeginStoryboard спиннеров (DRY, этап 15e).
                  StopStoryboard не используется: у него нет свойства Storyboard в XAML-атрибуте,
                  а пустой <StopStoryboard/> бросает InvalidOperationException («только чтение»). -->
