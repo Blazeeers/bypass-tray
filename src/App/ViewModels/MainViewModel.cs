@@ -97,6 +97,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private SessionPrimaryAction _renderedPrimaryAction = SessionPrimaryAction.None;
     private bool _isBusy;
     private bool _isCardExpanded = false; // «Главная» по умолчанию: карточка свёрнута (узкая полоса)
+    private NavMode _navMode = NavMode.Overlay; // стартовая ширина 1000 DIP — оверлейная карточка
+    private bool _navCollapsed; // видимость свёрнутой навигации (режим Collapsed)
+    private readonly Dictionary<NavSectionId, Screen> _lastInSection = [];
     private bool _isWindowVisible;
     private bool _isGraphVisible;
     private string _systemInfoText = "нет данных";
@@ -272,6 +275,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OpenErrorObjectCommand = new RelayCommand(OpenErrorObject, () => LastErrorScreen is not null);
         ToggleCardCommand = new RelayCommand(() => IsCardExpanded = !IsCardExpanded);
         DeselectCommand = new RelayCommand(Deselect);
+        NavigateSectionCommand = new RelayCommandParam<NavGroup>(g => NavigateToSection(ScreenSections.SectionById(g.SectionId)));
+        ToggleNavCommand = new RelayCommand(() => NavCollapsed = !NavCollapsed);
 
         // --- этап 11: тема и тосты ---
         NavGroups = BuildNavGroups();
@@ -755,8 +760,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsCardExpanded
     {
         get => _isCardExpanded;
-        set => SetField(ref _isCardExpanded, value);
+        set
+        {
+            if (SetField(ref _isCardExpanded, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardColumnWidth)));
+        }
     }
+
+    /// <summary>Ширина колонки карточки: в режиме Full — 264/40 по развороту, иначе 0 (карточка — оверлей).</summary>
+    public double CardColumnWidth => NavMode == NavMode.Full ? (IsCardExpanded ? 264 : 40) : 0;
 
     /// <summary>Окно видимо; при скрытии в трей опрос графа останавливается (этап 5).</summary>
     public bool IsWindowVisible
@@ -1054,6 +1066,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         CurrentScreen = screen;
         SelectedScreen = screen;
+        // Возврат к последнему выбранному в разделе (Настройки и т.п.).
+        if (ScreenSections.SectionOf(screen.Id) is { } section)
+            _lastInSection[section.Id] = screen;
+        // Выбор вложенного экрана раскрывает свёрнутую навигацию: раздел/вкладка видны.
+        if (NavMode == NavMode.Collapsed)
+            NavCollapsed = false;
         RaiseNavSelectionChanged();
         RaiseScreenSubtitle();
         // «Главная»: карточка объекта по умолчанию свёрнута; опрос графа — по видимости виджета.
@@ -1887,18 +1905,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     // --- этап 11: навигационный рейл, тема, тосты ---
 
-    /// <summary>Пункт рейла: экран + признак выбора (уведомление при смене экрана).</summary>
+    /// <summary>Пункт рейла: экран + подпись пункта раздела + признак выбора (уведомление при смене экрана).</summary>
     public sealed class NavEntry : INotifyPropertyChanged
     {
         private readonly MainViewModel _vm;
 
-        public NavEntry(MainViewModel vm, Screen screen)
+        public NavEntry(MainViewModel vm, Screen screen, string title)
         {
             _vm = vm;
             Screen = screen;
+            Title = title;
         }
 
         public Screen Screen { get; }
+
+        /// <summary>Подпись пункта раздела (у вкладок может отличаться от заголовка экрана).</summary>
+        public string Title { get; }
 
         public bool IsSelected => _vm.CurrentScreen.Id == Screen.Id;
 
@@ -1908,7 +1930,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
     }
 
-    public sealed record NavGroup(string Header, List<NavEntry> Items);
+    public sealed record NavGroup(NavSectionId SectionId, string Header, List<NavEntry> Items);
 
     /// <summary>Чекбокс виджета главной («Что показывать»): переключение живое, сохранение — кнопкой.</summary>
     public sealed class WidgetOption : INotifyPropertyChanged
@@ -1976,7 +1998,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
-    /// <summary>Группы рейла навигации (смысловые разделы; скрытые — не показываются).</summary>
+    /// <summary>Группы рейла навигации: 5 разделов <see cref="ScreenSections"/> (скрытые экраны не показываются).</summary>
     public IReadOnlyList<NavGroup> NavGroups { get; private set; }
 
     private readonly List<NavEntry> _navEntries = [];
@@ -1985,18 +2007,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         _navEntries.Clear();
         var groups = new List<NavGroup>();
-        foreach (var (header, screens) in ScreenCatalog.Grouped)
+        foreach (var section in ScreenSections.All)
         {
-            var visible = screens.Where(s => NavigationVisibility.IsVisible(s.Id, _clientSettings.Navigation)).ToList();
+            var visible = section.Items
+                .Where(i => NavigationVisibility.IsVisible(i.Screen, _clientSettings.Navigation))
+                .Select(i => new NavEntry(this, ScreenCatalog.ById(i.Screen), i.Title))
+                .ToList();
             if (visible.Count == 0)
                 continue;
-            var group = new NavGroup(header, []);
-            foreach (var screen in visible)
-            {
-                var entry = new NavEntry(this, screen);
+            var group = new NavGroup(section.Id, section.Title, visible);
+            foreach (var entry in visible)
                 _navEntries.Add(entry);
-                group.Items.Add(entry);
-            }
             groups.Add(group);
         }
         return groups;
@@ -2009,6 +2030,65 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>Переключение экранов по порядку (Alt/Ctrl+стрелки).</summary>
     public void CycleScreens(bool forward) =>
         Navigate(ScreenCatalog.Cycle(VisibleNavScreens, CurrentScreen, forward));
+
+    // --- этап 2а: адаптивная оболочка (пороги по ширине, свёрнутая навигация, возврат в раздел) ---
+
+    /// <summary>Режим навигации по фактической ширине окна (≥1150 Full, 900–1149 Overlay, &lt;900 Collapsed).</summary>
+    public NavMode NavMode
+    {
+        get => _navMode;
+        private set
+        {
+            if (SetField(ref _navMode, value))
+            {
+                // Узкое окно: навигация свёрнута в кнопку «Разделы» по умолчанию;
+                // при возврате в Full/Overlay — развёрнута.
+                _navCollapsed = value == NavMode.Collapsed;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardColumnWidth)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NavCollapsed)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NavOverlayOpen)));
+            }
+        }
+    }
+
+    /// <summary>Навигация свёрнута в кнопку «Разделы» (имеет смысл только в режиме Collapsed).</summary>
+    public bool NavCollapsed
+    {
+        get => _navCollapsed;
+        set
+        {
+            if (SetField(ref _navCollapsed, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NavOverlayOpen)));
+        }
+    }
+
+    /// <summary>Раскрытая оверлейная навигация (режим Collapsed) — для приоритета Esc.</summary>
+    public bool NavOverlayOpen => NavMode == NavMode.Collapsed && !NavCollapsed;
+
+    /// <summary>Команда перехода в раздел: последний выбранный экран раздела, иначе основной.</summary>
+    public ICommand NavigateSectionCommand { get; }
+
+    /// <summary>Команда кнопки «Разделы»: свернуть/развернуть навигацию.</summary>
+    public ICommand ToggleNavCommand { get; }
+
+    /// <summary>Ширина окна изменилась: пересчитать режим навигации (DIP).</summary>
+    public void SetWindowWidth(double width) => NavMode = ShellLayout.ModeForWidth(width);
+
+    public void NavigateToSection(NavSection section)
+    {
+        var target = ScreenCatalog.ById(
+            ScreenSections.ResolveSectionScreen(section.Id, _lastInSection.TryGetValue(section.Id, out var last) ? last.Id : null));
+        Navigate(target);
+        // После выбора раздела свёрнутая навигация сворачивается обратно.
+        if (NavMode == NavMode.Collapsed)
+            NavCollapsed = true;
+    }
+
+    /// <summary>Esc: свернуть оверлейную навигацию (фокус — кнопке, открывшей навигацию).</summary>
+    public void CollapseNav() => NavCollapsed = true;
+
+    /// <summary>Esc: свернуть карточку объекта.</summary>
+    public void CollapseCard() => IsCardExpanded = false;
 
     // --- этап 12: виджеты главной, видимость разделов, сохранение настроек ---
 

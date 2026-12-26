@@ -5,8 +5,10 @@
         xmlns:vm="clr-namespace:BypassTray.App.ViewModels"
         xmlns:app="clr-namespace:BypassTray.App"
         Title="Bypass Tray"
-        Width="1000" Height="680" MinWidth="1000" MinHeight="680"
+        Width="1000" Height="680" MinWidth="760" MinHeight="480"
         WindowStartupLocation="CenterScreen"
+        SizeChanged="OnWindowSizeChanged"
+        Loaded="OnWindowLoaded"
         Background="{DynamicResource Window.Background}"
         TextElement.FontFamily="{DynamicResource Font.Primary}"
         TextElement.FontSize="{DynamicResource Size.Body}"
@@ -25,644 +27,12 @@
             <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
                              From="0" To="360" Duration="0:0:1.1"/>
         </Storyboard>
-    </Window.Resources>
-    <Grid Margin="16,12,16,10">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-
-        <!-- Шапка: логотип, статусные пилюли, тема, главное действие (F2) -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
-            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center"
-                        ToolTip="F2 — подключение/сеанс; Alt/Ctrl+1..9,0,-,= — экраны по порядку рейла; Alt/Ctrl+←/→ — переключение экранов по кругу; Esc — снять выбор">
-                <Border Width="30" Height="30" CornerRadius="8" Background="{DynamicResource Accent}">
-                    <TextBlock Text="B" Foreground="{DynamicResource Accent.Text}" FontWeight="Bold" FontSize="15"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </Border>
-                <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="Bypass Tray" FontSize="{DynamicResource Size.Title}" FontWeight="SemiBold"/>
-                    <TextBlock Text="клиент ядра маршрутизации" FontSize="11"
-                               Foreground="{DynamicResource Text.Tertiary}"/>
-                </StackPanel>
-            </StackPanel>
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Style="{StaticResource GhostButton}" Width="34" Height="30"
-                        Command="{Binding ToggleThemeCommand}"
-                        ToolTip="Тема: тёмная/светлая (сохраняется в настройках)">
-                    <TextBlock FontFamily="Segoe UI Symbol" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Text" Value="&#x263E;"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Theme}" Value="light">
-                                        <Setter Property="Text" Value="&#x2600;"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                </Button>
-                <Button Style="{StaticResource PrimaryButton}" Command="{Binding ToggleConnectCommand}"
-                        MinWidth="150" Height="34" Margin="8,0,0,0"
-                        ToolTip="F2: подключиться к ядру или запустить/остановить сеанс по состоянию">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding ConnectButtonText}" VerticalAlignment="Center"/>
-                        <Ellipse Width="12" Height="12" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <Ellipse.Style>
-                                <Style TargetType="Ellipse" BasedOn="{StaticResource SpinnerRing}">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsBusy}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <DataTrigger.EnterActions>
-                                                <BeginStoryboard Storyboard="{StaticResource SpinnerSpin}"/>
-                                            </DataTrigger.EnterActions>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Ellipse.Style>
-                        </Ellipse>
-                    </StackPanel>
-                </Button>
-            </StackPanel>
-            <!-- Статусные пилюли: цвет дублируется символом; пульс в промежуточных состояниях.
-                 Компактные (12 px, padding 8,3); при нехватке ширины — перенос на вторую
-                 строку (WrapPanel), горизонтального скроллбара нет. -->
-            <ItemsControl Margin="16,0" VerticalAlignment="Center" ItemsSource="{Binding Badges}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel/>
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border CornerRadius="13" Background="{DynamicResource Surface.2}"
-                                    BorderThickness="1" Padding="8,3" Margin="0,0,6,0">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="BorderBrush" Value="{DynamicResource Status.Unknown.Border}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Kind}" Value="Ok">
-                                                <Setter Property="BorderBrush" Value="{DynamicResource Status.Ok.Border}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Kind}" Value="Warn">
-                                                <Setter Property="BorderBrush" Value="{DynamicResource Status.Warn.Border}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Kind}" Value="Error">
-                                                <Setter Property="BorderBrush" Value="{DynamicResource Status.Error.Border}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Kind}" Value="Off">
-                                                <Setter Property="BorderBrush" Value="{DynamicResource Status.Off.Border}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <StackPanel Orientation="Horizontal" TextElement.FontSize="12">
-                                    <TextBlock Text="{Binding Symbol}" FontWeight="Bold" Margin="0,0,5,0" VerticalAlignment="Center">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{DynamicResource Status.Unknown}"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Kind}" Value="Ok">
-                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Ok}"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding Kind}" Value="Warn">
-                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Warn}"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding Kind}" Value="Error">
-                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Error}"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding Kind}" Value="Off">
-                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Off}"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Text.Secondary}"
-                                               Margin="0,0,5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding Value}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </DockPanel>
-
-        <!-- Центр: рейл навигации слева, экран в центре, карточка справа -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="208"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="{Binding IsCardExpanded, Converter={StaticResource BoolToCardWidth}}"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- Рейл: иконки+подписи, сгруппированы по смыслу -->
-            <ScrollViewer Grid.Column="0" Margin="0,0,10,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding NavGroups}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel>
-                                <TextBlock Text="{Binding Header}" Style="{StaticResource NavGroupHeader}"/>
-                                <ItemsControl ItemsSource="{Binding Items}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <RadioButton GroupName="Nav" Style="{StaticResource NavItem}"
-                                                         Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                         CommandParameter="{Binding Screen}"
-                                                         IsChecked="{Binding IsSelected, Mode=OneWay}"
-                                                         Background="{Binding IsSelected, Converter={StaticResource SelectedToBrush}}">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="*"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0" Width="3" CornerRadius="2"
-                                                            Background="{DynamicResource Nav.Selected.Bar}"
-                                                            Margin="5,9"
-                                                            Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibility}}"/>
-                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="9,0,0,0">
-                                                        <TextBlock Text="{Binding Screen, Converter={StaticResource ScreenIcon}}"
-                                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                                                                   Width="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                        <TextBlock Text="{Binding Screen.Title}" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                                                    </StackPanel>
-                                                </Grid>
-                                            </RadioButton>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
-
-            <Border Grid.Column="1" x:Name="ScreenHost" Margin="0,0,10,0">
-                <Border.RenderTransform>
-                    <TranslateTransform X="0"/>
-                </Border.RenderTransform>
-                <!-- Вертикальный скроллбар всегда зарезервирован (Visible): иначе его появление/исчезновение
-                     меняет ширину dashboard-ячеек → пере-перенос текста → осцилляция высоты (busy-loop). -->
-                <ScrollViewer VerticalScrollBarVisibility="Visible">
-                    <ContentControl Content="{Binding CurrentScreen}">
-                        <ContentControl.ContentTemplate>
-                            <DataTemplate>
+        <DataTemplate x:Key="LegacyScreenTemplate">
                                 <Border Style="{StaticResource Card}">
                                     <StackPanel>
                                         <TextBlock Text="{Binding Title}" FontSize="{DynamicResource Size.Hero}" FontWeight="SemiBold" Margin="0,0,0,4"/>
                                         <TextBlock Text="{Binding DataContext.ScreenSubtitle, RelativeSource={RelativeSource AncestorType=Window}}"
                                                    TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"/>
-
-                                <!-- ================= ГЛАВНАЯ (модульная главная, этап 12) ================= -->
-                                <StackPanel Margin="0,16,0,0">
-                                    <StackPanel.Style>
-                                        <Style TargetType="StackPanel">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Id}" Value="Dashboard">
-                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </StackPanel.Style>
-                                    <DockPanel LastChildFill="False" Margin="0,0,0,8">
-                                        <TextBlock DockPanel.Dock="Left" Text="Виджеты" FontWeight="SemiBold"/>
-                                        <Button DockPanel.Dock="Right" Content="Настроить главную" Padding="10,4"
-                                                Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{Binding DataContext.SettingsScreen, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                ToolTip="Состав и порядок виджетов, видимость разделов рейла — экран «Настройки»"/>
-                                    </DockPanel>
-                                    <ItemsControl ItemsSource="{Binding DataContext.DashboardWidgets, RelativeSource={RelativeSource AncestorType=Window}}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <UniformGrid Columns="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource DashboardColumnsConverter}}"/>
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border Style="{StaticResource Card}" Margin="0,0,8,8" Padding="10">
-                                                    <StackPanel>
-                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Margin="0,0,0,6"/>
-
-                                                        <!-- Виджет: статус и подключение (крупная кнопка, профиль/режим/узел) -->
-                                                        <StackPanel>
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Id}" Value="status">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <Button Style="{StaticResource PrimaryButton}" Height="46"
-                                                                    Command="{Binding DataContext.ToggleConnectCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    Content="{Binding DataContext.ConnectButtonText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    FontSize="15"
-                                                                    ToolTip="F2: подключиться к ядру (предложение запуска, если демон не отвечает) или запустить/остановить сеанс"/>
-                                                            <TextBlock Text="{Binding DataContext.DashboardProfileText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="12" Margin="0,8,0,0"/>
-                                                            <TextBlock Text="{Binding DataContext.DashboardModeText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="12" Margin="0,2,0,0"/>
-                                                            <TextBlock Text="{Binding DataContext.DashboardNodeText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="12" Margin="0,2,0,0"/>
-                                                            <TextBlock Text="{Binding DataContext.SessionStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="11" Margin="0,6,0,0"
-                                                                       Foreground="{DynamicResource Text.Tertiary}"/>
-                                                        </StackPanel>
-
-                <!-- Виджет: граф сети (живой: потоки «куда» и «через что»; полностью — экран «Сеанс») -->
-                                                        <StackPanel>
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Id}" Value="graph">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <!-- Граф: высота 300; вершины читаемого размера (clamp 0.85),
-                                                                 горизонтальной прокрутки нет — иначе «танец» скроллбара. -->
-                                                            <Border BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Margin="0,0,0,6">
-                                                                <ScrollViewer Height="300" VerticalScrollBarVisibility="Disabled"
-                                                                              HorizontalScrollBarVisibility="Disabled">
-                                                                    <gv:GraphCanvas Model="{Binding DataContext.GraphModel, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                                                </ScrollViewer>
-                                                            </Border>
-                                                            <ItemsControl ItemsSource="{Binding DataContext.DashboardFlows, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,4">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate>
-                                                                        <TextBlock TextWrapping="Wrap" FontSize="11" Margin="0,1">
-                                                                            <Run Text="{Binding Target, Mode=OneWay}" FontWeight="SemiBold"/>
-                                                                            <Run Text=" — "/><Run Text="{Binding Via, Mode=OneWay}"/>
-                                                                            <LineBreak/>
-                                                                            <Run Text="{Binding Rate, Mode=OneWay}" Foreground="#8A93A5"/>
-                                                                            <Run Text=" · "/><Run Text="{Binding Volume, Mode=OneWay}" Foreground="#8A93A5"/>
-                                                                            <Run Text=" · "/><Run Text="{Binding Age, Mode=OneWay}" Foreground="#8A93A5"/>
-                                                                        </TextBlock>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                            <TextBlock Text="{Binding DataContext.DashboardGraphEmptyText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" FontSize="11" Margin="0,0,0,4">
-                                                                <TextBlock.Style>
-                                                                    <Style TargetType="TextBlock">
-                                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding DataContext.DashboardGraphEmptyText, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
-                                                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </TextBlock.Style>
-                                                            </TextBlock>
-                                                            <DockPanel LastChildFill="False">
-                                                                <Button DockPanel.Dock="Left" Content="Открыть полностью" Padding="10,4"
-                                                                        Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                        CommandParameter="{Binding DataContext.SessionScreen, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                        ToolTip="Полный граф и график трафика — экран «Сеанс»"/>
-                                                                <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11"
-                                                                           Foreground="{DynamicResource Text.Tertiary}"
-                                                                           Text="{Binding DataContext.DashboardGraphUpdatedText, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                                            </DockPanel>
-                                                        </StackPanel>
-
-                                                        <!-- Виджет: готовность -->
-                                                        <StackPanel>
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Id}" Value="readiness">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <ItemsControl ItemsSource="{Binding DataContext.ReadinessItems, RelativeSource={RelativeSource AncestorType=Window}}">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate>
-                                                                        <TextBlock Text="{Binding Display}" Foreground="{Binding Color}" Margin="0,1,0,1" TextWrapping="Wrap" FontSize="11"/>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Text.Secondary}">
-                                                                <Run Text="Дальше: "/><Run Text="{Binding DataContext.NextActionText, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}"/>
-                                                            </TextBlock>
-                                                        </StackPanel>
-
-                                                        <!-- Виджет: что идёт через ядро -->
-                                                        <StackPanel>
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Id}" Value="capture">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <TextBlock Text="{Binding DataContext.CaptureText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="11"/>
-                                                            <TextBlock Text="{Binding DataContext.ProxyNote, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" Foreground="{DynamicResource Warning}" FontSize="11" Margin="0,4,0,0"/>
-                                                            <TextBlock Text="{Binding DataContext.CaptureWarning, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" Foreground="{DynamicResource Error}" FontWeight="SemiBold" FontSize="11" Margin="0,4,0,0"/>
-                                                        </StackPanel>
-
-                                                        <!-- Виджет: узлы и качество -->
-                                                        <StackPanel>
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Id}" Value="nodes">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <TextBlock Text="{Binding DataContext.NodesSummaryText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="11"/>
-                                                        </StackPanel>
-
-                                                        <!-- Виджет: последние события -->
-                                                        <StackPanel>
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Id}" Value="events">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <TextBlock Text="{Binding DataContext.RecentEventsText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="11" FontFamily="{DynamicResource Font.Mono}"/>
-                                                        </StackPanel>
-
-                                                        <!-- Виджет: паника / аварийное отключение -->
-                                                        <StackPanel>
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Id}" Value="panic">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <TextBlock Text="«Стоп всего» — panic.disable_all с подтверждением; только собственные объекты ядра."
-                                                                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
-                                                            <StackPanel Orientation="Horizontal">
-                                                                <Button Content="Стоп всего" Padding="10,4" Margin="0,0,8,0" Foreground="{DynamicResource Error}"
-                                                                        Command="{Binding DataContext.PanicDisableCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                                                <Button Content="Возобновить" Padding="10,4"
-                                                                        Command="{Binding DataContext.PanicResumeCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                                            </StackPanel>
-                                                            <TextBlock Text="{Binding DataContext.PanicStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="11" Margin="0,6,0,0"/>
-                                                        </StackPanel>
-
-                                                        <!-- Виджет: автоматика сейчас -->
-                                                        <StackPanel>
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Id}" Value="automation">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <TextBlock Text="{Binding DataContext.AutomationText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                       TextWrapping="Wrap" FontSize="11"/>
-                                                        </StackPanel>
-                                                    </StackPanel>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-
-                                <!-- ================= СЕАНС (бывший «Обзор») ================= -->
-                                <StackPanel Margin="0,16,0,0">
-                                    <StackPanel.Style>
-                                        <Style TargetType="StackPanel">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Id}" Value="Session">
-                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </StackPanel.Style>
-
-                                    <!-- ================= ГРАФ (этап 5) ================= -->
-                                    <DockPanel LastChildFill="False" Margin="0,0,0,4">
-                                        <TextBlock Text="Граф соединений" FontWeight="SemiBold" DockPanel.Dock="Left"/>
-                                        <Button DockPanel.Dock="Right" Content="Экспорт снимка…" Padding="8,2" Margin="4,0,0,0"
-                                                Click="OnExportSnapshotClick"
-                                                ToolTip="Обезличенный снимок: без токенов, путей с именем пользователя, доменов/URL и IP (стабильные псевдонимы)"/>
-                                        <Button DockPanel.Dock="Right" Content="Сравнить до/после" Padding="8,2" Margin="4,0,0,0"
-                                                Command="{Binding DataContext.CompareViewCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                ToolTip="Снимок до/после действия: разница по вершинам, связям и наблюдениям"/>
-                                        <Button DockPanel.Dock="Right" Content="{Binding DataContext.PauseViewText, RelativeSource={RelativeSource AncestorType=Window}}" Padding="8,2" Margin="4,0,0,0"
-                                                Command="{Binding DataContext.PauseViewCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                ToolTip="Пауза вида: визуализация остановлена, подписка на события работает; при возврате — свежий снимок"/>
-                                    </DockPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <Button Content="Схема путей" Padding="10,2" Margin="0,0,4,0"
-                                                Command="{Binding DataContext.SetGraphViewModeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{x:Static vm:GraphViewMode.Paths}">
-                                            <Button.Style>
-                                                <Style TargetType="Button">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding DataContext.GraphViewMode, RelativeSource={RelativeSource AncestorType=Window}}" Value="Paths">
-                                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                                            <Setter Property="Background" Value="{DynamicResource Accent.Subtle}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
-                                        <Button Content="График трафика" Padding="10,2"
-                                                Command="{Binding DataContext.SetGraphViewModeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{x:Static vm:GraphViewMode.Traffic}">
-                                            <Button.Style>
-                                                <Style TargetType="Button">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding DataContext.GraphViewMode, RelativeSource={RelativeSource AncestorType=Window}}" Value="Traffic">
-                                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                                            <Setter Property="Background" Value="{DynamicResource Accent.Subtle}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
-                                        <TextBlock Text="Фильтры:" VerticalAlignment="Center" Margin="12,0,4,0" FontSize="11" Foreground="{DynamicResource Text.Tertiary}"/>
-                                        <ComboBox Width="80" FontSize="11" Margin="0,0,4,0" SelectedValuePath="Content"
-                                                  ToolTip="TCP/UDP (connections.list protocol)"
-                                                  SelectedValue="{Binding DataContext.FilterProtocol, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
-                                            <ComboBoxItem Content=""/>
-                                            <ComboBoxItem Content="tcp"/>
-                                            <ComboBoxItem Content="udp"/>
-                                        </ComboBox>
-                                        <ComboBox Width="95" FontSize="11" Margin="0,0,4,0" SelectedValuePath="Content"
-                                                  ToolTip="путь: direct/vpn/proxy/block (тег upstream relay)"
-                                                  SelectedValue="{Binding DataContext.FilterPath, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
-                                            <ComboBoxItem Content=""/>
-                                            <ComboBoxItem Content="direct"/>
-                                            <ComboBoxItem Content="vpn"/>
-                                            <ComboBoxItem Content="proxy"/>
-                                            <ComboBoxItem Content="block"/>
-                                        </ComboBox>
-                                        <TextBox Width="50" FontSize="11" Margin="0,0,4,0" ToolTip="последние N минут (age_ms)"
-                                                 Text="{Binding DataContext.FilterTimeMinutesText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
-                                        <CheckBox Content="только ошибки" FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
-                                                  IsChecked="{Binding DataContext.FilterErrorsOnly, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
-                                    </WrapPanel>
-                                    <TextBlock Text="Список — только активные потоки relay (не все сокеты процесса); target маскируется ядром. Фильтр «приложение» не показан: имя процесса ядро не отдаёт."
-                                               TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="10" Margin="0,0,0,4"/>
-                                    <Border BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Margin="0,0,0,4">
-                                        <Grid>
-                                            <!-- Граф: высота ≥420; при нехватке ширины — прокрутка,
-                                                 а не микро-масштаб. График трафика — без прокрутки. -->
-                                            <ScrollViewer Height="420" VerticalScrollBarVisibility="Disabled"
-                                                          HorizontalScrollBarVisibility="{Binding DataContext.GraphModel, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource GraphScroll}}">
-                                                <gv:GraphCanvas x:Name="GraphViewCanvas"
-                                                                Model="{Binding DataContext.GraphModel, RelativeSource={RelativeSource AncestorType=Window}}">
-                                                    <gv:GraphCanvas.Style>
-                                                        <Style TargetType="gv:GraphCanvas">
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding DataContext.GraphViewMode, RelativeSource={RelativeSource AncestorType=Window}}" Value="Traffic">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </gv:GraphCanvas.Style>
-                                                </gv:GraphCanvas>
-                                            </ScrollViewer>
-                                            <gv:TrafficChart x:Name="TrafficChartView" Height="420"
-                                                             Points="{Binding DataContext.TrafficPoints, RelativeSource={RelativeSource AncestorType=Window}}">
-                                                <gv:TrafficChart.Style>
-                                                    <Style TargetType="gv:TrafficChart">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding DataContext.GraphViewMode, RelativeSource={RelativeSource AncestorType=Window}}" Value="Traffic">
-                                                                <Setter Property="Visibility" Value="Visible"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </gv:TrafficChart.Style>
-                                            </gv:TrafficChart>
-                                        </Grid>
-                                    </Border>
-                                    <TextBlock Text="{Binding DataContext.GraphDiffText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" FontSize="11" Margin="0,0,0,4"/>
-                                    <Border BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,8">
-                                        <StackPanel>
-                                            <DockPanel LastChildFill="False">
-                                                <TextBlock Text="Карточка вершины/связи" FontWeight="SemiBold" DockPanel.Dock="Left"/>
-                                                <Button DockPanel.Dock="Right" Content="Объяснить" Padding="8,2"
-                                                        Command="{Binding DataContext.ExplainGraphVertexCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                        ToolTip="reachability.explain для цели потока; reachability.status для решения ядра"/>
-                                            </DockPanel>
-                                            <TextBlock Text="{Binding DataContext.GraphDetailText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                       TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <Grid Margin="0,4,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                            <TextBlock Text="Готовность (раздельно)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                            <ItemsControl ItemsSource="{Binding DataContext.ReadinessItems, RelativeSource={RelativeSource AncestorType=Window}}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <TextBlock Text="{Binding Display}" Foreground="{Binding Color}" Margin="0,1,0,1"/>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                            <TextBlock Text="{Binding DataContext.ExecutorDetail, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,0"/>
-                                            <TextBlock Text="{Binding DataContext.SessionDetail, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                                            <TextBlock Text="Захват трафика" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                            <TextBlock Text="{Binding DataContext.CaptureText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                       TextWrapping="Wrap"/>
-                                            <TextBlock Text="{Binding DataContext.ProxyNote, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                       TextWrapping="Wrap" Foreground="{DynamicResource Warning}" Margin="0,4,0,0"/>
-                                            <TextBlock Text="{Binding DataContext.CaptureWarning, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                       TextWrapping="Wrap" Foreground="{DynamicResource Error}" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Сеанс" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                            <TextBlock Text="{Binding DataContext.SessionStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                       TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                    </Grid>
-                                    <WrapPanel Margin="0,6,0,0">
-                                        <Button Content="Запустить" Padding="10,4" Margin="0,0,8,0"
-                                                Command="{Binding DataContext.StartSessionCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                        <Button Content="Остановить" Padding="10,4" Margin="0,0,8,0"
-                                                Command="{Binding DataContext.StopSessionCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                        <Button Content="Перезапустить" Padding="10,4" Margin="0,0,8,0"
-                                                Command="{Binding DataContext.RestartSessionCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                        <Button Content="Обновить данные" Padding="10,4"
-                                                Command="{Binding DataContext.RefreshDataCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                    </WrapPanel>
-                                    <TextBlock Text="{Binding DataContext.StatusMessage, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource Text.Secondary}"/>
-                                    <Button Content="Повторить (ревизия устарела)" Padding="10,4" Margin="0,4,0,0" HorizontalAlignment="Left"
-                                            Command="{Binding DataContext.RetryStaleCommand, RelativeSource={RelativeSource AncestorType=Window}}">
-                                        <Button.Style>
-                                            <Style TargetType="Button">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding DataContext.HasStaleDraft, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
-                                    </Button>
-                                    <TextBlock Text="{Binding DataContext.DiagnosticsHint, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               TextWrapping="Wrap" Foreground="{DynamicResource Warning}" Margin="0,8,0,0"/>
-
-                                    <StackPanel Margin="0,8,0,0">
-                                        <TextBlock Margin="0,0,0,4">
-                                            <Run Text="Каталог ядра: "/><Run Text="{Binding DataContext.CoreDirText, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}" FontWeight="SemiBold"/>
-                                        </TextBlock>
-                                        <TextBlock Margin="0,0,0,6">
-                                            <Run Text="Тестовый каталог: "/><Run Text="{Binding DataContext.TestDirText, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}" FontWeight="SemiBold"/>
-                                        </TextBlock>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Button Content="К профилям" Margin="0,0,8,0" Padding="10,4"
-                                                    Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    CommandParameter="{Binding DataContext.ProfilesScreen, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                            <Button Content="К модулям" Padding="10,4"
-                                                    Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    CommandParameter="{Binding DataContext.ModulesScreen, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                                </StackPanel>
 
                                 <!-- ================= УЗЛЫ VPN ================= -->
                                 <StackPanel Margin="0,16,0,0">
@@ -2200,13 +1570,256 @@
 
                                     </StackPanel>
                                 </Border>
-                            </DataTemplate>
-                        </ContentControl.ContentTemplate>
-                    </ContentControl>
+        </DataTemplate>
+        <!-- Карта представлений: Dashboard/Session — Views, остальные 16 — инлайн-шаблон (этап 2а). -->
+        <app:ScreenTemplateSelector x:Key="ScreenTemplateSelector" LegacyTemplate="{StaticResource LegacyScreenTemplate}"/>
+    </Window.Resources>
+    <Grid Margin="16,12,16,10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Шапка: логотип, статусные пилюли, тема, главное действие (F2) -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center"
+                        ToolTip="F2 — подключение/сеанс; Alt/Ctrl+1..9,0,-,= — экраны по порядку рейла; Alt/Ctrl+←/→ — переключение экранов по кругу; Esc — снять выбор">
+                <Border Width="30" Height="30" CornerRadius="8" Background="{DynamicResource Accent}">
+                    <TextBlock Text="B" Foreground="{DynamicResource Accent.Text}" FontWeight="Bold" FontSize="15"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="Bypass Tray" FontSize="{DynamicResource Size.Title}" FontWeight="SemiBold"/>
+                    <TextBlock Text="клиент ядра маршрутизации" FontSize="11"
+                               Foreground="{DynamicResource Text.Tertiary}"/>
+                </StackPanel>
+            </StackPanel>
+            <!-- Узкое окно (<900 DIP): навигация свёрнута в кнопку «Разделы» (оверлей поверх). -->
+            <Button DockPanel.Dock="Left" Content="Разделы" Margin="12,0,0,0" Padding="10,4"
+                    x:Name="NavToggleButton"
+                    Command="{Binding ToggleNavCommand}"
+                    ToolTip="Показать/скрыть разделы навигации">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding NavMode}" Value="Full">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding NavMode}" Value="Overlay">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource GhostButton}" Width="34" Height="30"
+                        Command="{Binding ToggleThemeCommand}"
+                        ToolTip="Тема: тёмная/светлая (сохраняется в настройках)">
+                    <TextBlock FontFamily="Segoe UI Symbol" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="&#x263E;"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Theme}" Value="light">
+                                        <Setter Property="Text" Value="&#x2600;"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Button>
+                <Button Style="{StaticResource PrimaryButton}" Command="{Binding ToggleConnectCommand}"
+                        MinWidth="150" Height="34" Margin="8,0,0,0"
+                        ToolTip="F2: подключиться к ядру или запустить/остановить сеанс по состоянию">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ConnectButtonText}" VerticalAlignment="Center"/>
+                        <Ellipse Width="12" Height="12" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse" BasedOn="{StaticResource SpinnerRing}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <DataTrigger.EnterActions>
+                                                <BeginStoryboard Storyboard="{StaticResource SpinnerSpin}"/>
+                                            </DataTrigger.EnterActions>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <!-- Статусные пилюли: цвет дублируется символом; пульс в промежуточных состояниях.
+                 Компактные (12 px, padding 8,3); при нехватке ширины — перенос на вторую
+                 строку (WrapPanel), горизонтального скроллбара нет. -->
+            <ItemsControl Margin="16,0" VerticalAlignment="Center" ItemsSource="{Binding Badges}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border CornerRadius="13" Background="{DynamicResource Surface.2}"
+                                    BorderThickness="1" Padding="8,3" Margin="0,0,6,0">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource Status.Unknown.Border}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Kind}" Value="Ok">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource Status.Ok.Border}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="Warn">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource Status.Warn.Border}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="Error">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource Status.Error.Border}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="Off">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource Status.Off.Border}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel Orientation="Horizontal" TextElement.FontSize="12">
+                                    <TextBlock Text="{Binding Symbol}" FontWeight="Bold" Margin="0,0,5,0" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource Status.Unknown}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Kind}" Value="Ok">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Ok}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Kind}" Value="Warn">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Warn}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Kind}" Value="Error">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Error}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Kind}" Value="Off">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Status.Off}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Text.Secondary}"
+                                               Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Value}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DockPanel>
+
+        <!-- Центр: рейл навигации слева, экран в центре, карточка справа -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="208"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="{Binding CardColumnWidth}"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Рейл: 5 разделов (иконки+подписи); в узком окне — оверлей по кнопке «Разделы» -->
+            <ScrollViewer Grid.Column="0" Margin="0,0,10,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer.Style>
+                    <Style TargetType="ScrollViewer">
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding NavMode}" Value="Collapsed"/>
+                                    <Condition Binding="{Binding NavCollapsed}" Value="False"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Panel.ZIndex" Value="5"/>
+                                <Setter Property="Background" Value="{DynamicResource Window.Background}"/>
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding NavMode}" Value="Collapsed"/>
+                                    <Condition Binding="{Binding NavCollapsed}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ScrollViewer.Style>
+                <ItemsControl ItemsSource="{Binding NavGroups}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel>
+                                <Button Content="{Binding Header}" Style="{StaticResource NavSectionHeaderButton}"
+                                        Command="{Binding DataContext.NavigateSectionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip="Перейти к последнему выбранному экрану раздела"/>
+                                <ItemsControl ItemsSource="{Binding Items}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <RadioButton GroupName="Nav" Style="{StaticResource NavItem}"
+                                                         Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                         CommandParameter="{Binding Screen}"
+                                                         IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                                         Background="{Binding IsSelected, Converter={StaticResource SelectedToBrush}}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="3" CornerRadius="2"
+                                                            Background="{DynamicResource Nav.Selected.Bar}"
+                                                            Margin="5,9"
+                                                            Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibility}}"/>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="9,0,0,0">
+                                                        <TextBlock Text="{Binding Screen, Converter={StaticResource ScreenIcon}}"
+                                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                                                                   Width="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding Title}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </RadioButton>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <Border Grid.Column="1" x:Name="ScreenHost" Margin="0,0,10,0">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <!-- Overlay: рабочая область на всю ширину без колонки карточки;
+                             Collapsed: рейл скрыт, рабочая область на все три колонки. -->
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding NavMode}" Value="Overlay">
+                                <Setter Property="Grid.ColumnSpan" Value="2"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding NavMode}" Value="Collapsed">
+                                <Setter Property="Grid.Column" Value="0"/>
+                                <Setter Property="Grid.ColumnSpan" Value="3"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Border.RenderTransform>
+                    <TranslateTransform X="0"/>
+                </Border.RenderTransform>
+                <!-- Вертикальный скроллбар всегда зарезервирован (Visible): иначе его появление/исчезновение
+                     меняет ширину dashboard-ячеек → пере-перенос текста → осцилляция высоты (busy-loop).
+                     Горизонтальной прокрутки страницы нет (этап 2а). -->
+                <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
+                    <ContentControl Content="{Binding CurrentScreen}"
+                                    ContentTemplateSelector="{StaticResource ScreenTemplateSelector}"/>
                 </ScrollViewer>
             </Border>
 
-            <!-- Сворачиваемая карточка выбранного объекта: развёрнутая ~264 px, свёрнутая — полоса 40 px -->
+            <!-- Сворачиваемая карточка выбранного объекта: развёрнутая ~264 px, свёрнутая — полоса 40 px.
+                 В режимах Overlay/Collapsed — оверлей поверх рабочей области (контент не сжимает). -->
             <Border Grid.Column="2">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource Card}">
@@ -2214,6 +1827,38 @@
                             <DataTrigger Binding="{Binding IsCardExpanded}" Value="False">
                                 <Setter Property="Padding" Value="2"/>
                             </DataTrigger>
+                            <DataTrigger Binding="{Binding NavMode}" Value="Overlay">
+                                <Setter Property="Grid.Column" Value="1"/>
+                                <Setter Property="Grid.ColumnSpan" Value="2"/>
+                                <Setter Property="HorizontalAlignment" Value="Right"/>
+                                <Setter Property="VerticalAlignment" Value="Top"/>
+                                <Setter Property="MaxWidth" Value="264"/>
+                                <Setter Property="Margin" Value="0,0,12,0"/>
+                                <Setter Property="Panel.ZIndex" Value="10"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding NavMode}" Value="Collapsed">
+                                <Setter Property="Grid.Column" Value="0"/>
+                                <Setter Property="Grid.ColumnSpan" Value="3"/>
+                                <Setter Property="HorizontalAlignment" Value="Right"/>
+                                <Setter Property="VerticalAlignment" Value="Top"/>
+                                <Setter Property="MaxWidth" Value="264"/>
+                                <Setter Property="Margin" Value="0,0,12,0"/>
+                                <Setter Property="Panel.ZIndex" Value="10"/>
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding NavMode}" Value="Overlay"/>
+                                    <Condition Binding="{Binding IsCardExpanded}" Value="False"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding NavMode}" Value="Collapsed"/>
+                                    <Condition Binding="{Binding IsCardExpanded}" Value="False"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </MultiDataTrigger>
                         </Style.Triggers>
                     </Style>
                 </Border.Style>

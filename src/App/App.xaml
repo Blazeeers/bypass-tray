@@ -1,12 +1,18 @@
 <Application x:Class="BypassTray.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:BypassTray.App">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Theme/Controls.xaml"/>
                 <ResourceDictionary Source="Theme/Theme.Dark.xaml"/>
+                <ResourceDictionary Source="Theme/Widgets.xaml"/>
             </ResourceDictionary.MergedDictionaries>
+            <!-- Конвертеры, общие для окна и вынесенных Views (StaticResource в UserControl
+                 не видит Window.Resources — этап 2а). -->
+            <app:DashboardColumnsConverter x:Key="DashboardColumnsConverter"/>
+            <app:GraphScrollConverter x:Key="GraphScroll"/>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

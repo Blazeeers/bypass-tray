@@ -10,7 +10,7 @@
 |---|---|
 | 0. Фиксация исходной сборки | выполнено (этот файл) |
 | 1. Управление сеансом | выполнено |
-| 2. Перестройка оболочки | не начат |
+| 2. Перестройка оболочки | 2а выполнено, 2б не начат |
 | 3. Главная, граф, первый запуск | не начат |
 | 3А. Конструктор главной | не начат |
 | 4. Маршруты и профили | не начат |
@@ -116,3 +116,28 @@ git restore -- docs/report-sample   # метки времени после пр�
 ### Остаток этапа 1
 
 Нет. Этапы 2–6 не начаты.
+
+## Этап 2
+
+### 2а: оболочка, навигация из 5 разделов, адаптивность, первые View
+
+Сделано:
+
+- Модель навигации отдельно от ID: `src\Application\Navigation\ScreenSections.cs` — 5 разделов (Главная, Маршруты, Подключения, Диагностика, Настройки) поверх тех же 18 ScreenId; покрытие «каждый ID ровно один раз» — чистая проверка `CoversAllScreens` + тесты. `ScreenCatalog` (ID, заголовки, горячие клавиши) не тронут.
+- Рейл перестроен на разделы: `MainViewModel.BuildNavGroups` строит группы из `ScreenSections`; заголовок раздела — кнопка `NavigateSectionCommand` (возврат к последнему выбранному экрану раздела, память `_lastInSection`); выбор вложенного экрана раскрывает свёрнутую навигацию.
+- Адаптивность: `ShellLayout.ModeForWidth` (≥1150 Full, 900–1149 Overlay, <900 Collapsed), `ClampToWorkArea`, `ResolveEsc` — чистые функции с тестами. MinWidth 760/MinHeight 480; стартовый размер ограничивается WorkArea (`OnWindowLoaded`). В Overlay/Collapsed карточка деталей — оверлей (column width 0, `CardColumnWidth`); в Collapsed рейл сворачивается в кнопку «Разделы» (состояние `NavCollapsed` в VM). `ScreenHost`: `HorizontalScrollBarVisibility=Disabled`.
+- Общие стили: `src\App\Theme\Widgets.xaml` (InputField, TabButton, ErrorBanner, EmptyStateText, NavSectionHeaderButton), подключён в App.xaml; конвертеры `DashboardColumnsConverter`/`GraphScroll` перенесены в App.xaml (StaticResource в UserControl не видит Window.Resources).
+- Esc и фокус: единый порядок `ResolveEsc` (навигация → карточка → выбор) в `OnPreviewKeyDown`; `IsTextInput` (TextBox/PasswordBox/редактируемый ComboBox) — горячие клавиши не срабатывают при вводе; Esc работает всегда. Анимации (fade+slide, GraphCanvas appearances) гейтятся `SystemParameters.ClientAreaAnimation`.
+- Вынос экранов: `src\App\Views\DashboardView.xaml(+cs)`, `SessionView.xaml(+cs)`; `ScreenTemplateSelector` (Dashboard/Session → Views, остальные 16 → инлайн-шаблон `LegacyScreenTemplate`). DataContext View — Screen из ContentControl (привязки перенесены без изменений); `OnExportSnapshotClick` переехал в SessionView.
+
+Команды и коды выхода:
+
+```pwsh
+dotnet build BypassTray.slnx -c Release   # код 0; 0 ошибок, 0 предупреждений
+pwsh -NoProfile -File scripts\test.ps1 -Configuration Release   # код 0; 542 теста: Contract 2 + Integration 10 + Unit 530, 0 проваленных
+git restore -- docs/report-sample   # метки времени после прогона откачены
+```
+
+Живая проверка (свой экземпляр, остановлен по PID): `docs\ui-baseline\07-stage2-nav.png` (1000×680, рейл из 5 разделов; правая часть перекрывается IDE-панелями среды), `07b-stage2-session.png` (Сеанс: граф, вкладки «Схема путей/График трафика», фильтры — привязки работают), `08-stage2-narrow.png` (800×600: кнопка «Разделы», одна колонка виджетов, без горизонтальной прокрутки).
+
+Остаток этапа 2а: нет. На 2б: вынос остальных 16 экранов из `LegacyScreenTemplate` в Views; перестроение фиксированных боковых колонки внутри экранов в одну колонку при <900 (сейчас перестраиваются только виджеты главной через `DashboardColumnsConverter`).

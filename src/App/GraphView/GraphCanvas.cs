@@ -63,6 +63,12 @@ public sealed class GraphCanvas : FrameworkElement
     private const double MinColumnWidth = 140;
     private const double MaxColumnWidth = 190;
 
+    /// <summary>
+    /// Анимации appearances включены (SystemParameters.ClientAreaAnimation). При выключенной
+    /// системной настройке анимации не запускаются (этап 2а).
+    /// </summary>
+    public static bool AnimationsEnabled = true;
+
     private static readonly Typeface TitleTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface RegularTypeface =
         new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
@@ -197,7 +203,7 @@ public sealed class GraphCanvas : FrameworkElement
         {
             if (!_positions.ContainsKey(vertex.Id))
                 _positions[vertex.Id] = AssignPosition(vertex, columnWidth, height);
-            if (_anim.MarkAppeared(vertex.Id))
+            if (AnimationsEnabled && _anim.MarkAppeared(vertex.Id))
                 EnsureRenderLoop();
         }
         // Вершины, покинувшие модель: забыть (анимация исчезновения не рисуется —
@@ -329,7 +335,7 @@ public sealed class GraphCanvas : FrameworkElement
     private double AnimationAlpha(string id, out double scale)
     {
         scale = 1;
-        if (!_anim.TryGetAppearance(id, out var alpha, out var vertexScale))
+        if (!AnimationsEnabled || !_anim.TryGetAppearance(id, out var alpha, out var vertexScale))
             return 1;
         scale = vertexScale;
         return alpha;

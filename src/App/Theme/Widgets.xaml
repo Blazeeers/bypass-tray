@@ -1,0 +1,65 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Общие стили виджетов оболочки (этап 2а): используются Views (Dashboard/Session).
+         Ключи темы (DynamicResource) из Theme.Dark/Theme.Light не дублируются. -->
+
+    <!-- Поле ввода: единая обводка и фокус (фокус — акцентная рамка). -->
+    <Style x:Key="InputField" TargetType="TextBox">
+        <Setter Property="Background" Value="{DynamicResource Surface.2}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="6,3"/>
+        <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
+        <Style.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Кнопка вкладки (переключатель вида графа и т.п.): активная — акцентная подложка. -->
+    <Style x:Key="TabButton" TargetType="Button">
+        <Setter Property="Padding" Value="10,2"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Accent.Subtle}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Баннер ошибки: красный только для ошибок/опасных; цвет сопровождается текстом. -->
+    <Style x:Key="ErrorBanner" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Surface.2}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Error}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Padding" Value="10,6"/>
+    </Style>
+
+    <!-- Пустое состояние: приглушённый текст по центру. -->
+    <Style x:Key="EmptyStateText" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="0,8"/>
+    </Style>
+
+    <!-- Заголовок раздела рейла как кнопка: переход к последнему выбранному экрану раздела. -->
+    <Style x:Key="NavSectionHeaderButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="FontSize" Value="{DynamicResource Size.Small}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Margin" Value="4,10,0,2"/>
+        <Setter Property="Padding" Value="8,2"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+</ResourceDictionary>

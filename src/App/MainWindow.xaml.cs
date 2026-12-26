@@ -15,6 +15,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
+        // Анимации (граф и переходы) — только при включённой системной настройке (этап 2а).
+        GraphCanvas.AnimationsEnabled = SystemParameters.ClientAreaAnimation;
+
         // Клики по графу → ViewModel (UI не обращается к сокету напрямую).
         // Канвас внутри DataTemplate: обработчик ставится на уровне окна (маршрутные события всплывают).
         AddHandler(GraphCanvas.VertexClickedEvent, new RoutedEventHandler((_, e) =>
@@ -68,6 +71,8 @@ public partial class MainWindow : Window
     {
         if (e.PropertyName != nameof(MainViewModel.CurrentScreen))
             return;
+        if (!SystemParameters.ClientAreaAnimation)
+            return; // анимации выключены системной настройкой — переход без fade+slide
         var host = ScreenHost;
         if (host is null)
             return;
@@ -130,22 +135,6 @@ public partial class MainWindow : Window
             vm.SetUpdaterExePath(dialog.FileName);
     }
 
-    /// <summary>Экспорт обезличенного снимка: выбор файла (JSON/MD) в ViewModel.</summary>
-    private void OnExportSnapshotClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel vm)
-            return;
-        var dialog = new Microsoft.Win32.SaveFileDialog
-        {
-            Title = "Экспорт обезличенного снимка графа",
-            Filter = "JSON|*.json|Markdown|*.md",
-            FileName = "graph-snapshot",
-            DefaultExt = ".json",
-        };
-        if (dialog.ShowDialog(this) == true)
-            vm.ExportSnapshotCommand.Execute(dialog.FileName);
-    }
-
     /// <summary>
     /// Номер экрана по горячим клавишам: Ctrl/Alt+1..9 → 1..9, 0 → 10, - → 11, = → 12.
     /// Без модификаторов — null (ввод в поля не перехватываем). Чистая функция для тестов.
@@ -164,6 +153,18 @@ public partial class MainWindow : Window
         };
     }
 
+    /// <summary>
+    /// Фокус в поле ввода/редактирования (TextBox, PasswordBox, редактируемый ComboBox):
+    /// горячие клавиши не срабатывают, чтобы не перехватывать ввод (этап 2а). IME-композиция
+    /// идёт внутри TextBox — покрыта тем же случаем.
+    /// </summary>
+    public static bool IsTextInput(DependencyObject? element) => element switch
+    {
+        System.Windows.Controls.TextBox or System.Windows.Controls.PasswordBox => true,
+        System.Windows.Controls.ComboBox combo => combo.IsEditable,
+        _ => false,
+    };
+
     // Обработчик на уровне окна (PreviewKeyDown — всплывает из любого фокуса):
     // Ctrl/Alt+цифры переключают экраны, F2 — подключение/сеанс; обычный ввод в поля не трогаем.
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -171,8 +172,12 @@ public partial class MainWindow : Window
         if (DataContext is not MainViewModel vm)
             return;
 
+        // Ввод в поле не перехватываем (кроме Esc: он закрывает панели и оверлеи).
+        if (e.Key != Key.Escape && IsTextInput(Keyboard.FocusedElement as DependencyObject))
+            return;
+
         // Alt/Ctrl+1..9 — экраны 1..9; 0 — 10; - — 11; = — 12 (порядок рейла).
-        // Alt/Ctrl+стрелка вправо/влево — переключение экранов по порядку; Esc — снять выбор.
+        // Alt/Ctrl+стрелка вправо/влево — переключение экранов по порядку.
         if (ParseScreenNumber(Keyboard.Modifiers, e.Key) is { } number)
         {
             var screen = ScreenCatalog.ByKey(number);
@@ -199,7 +204,21 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
-            vm.Deselect();
+            // Единый порядок: сначала закрывается открытое (навигация → карточка),
+            // и только если закрывать нечего — Esc снимает выбор (этап 2а).
+            switch (ShellLayout.ResolveEsc(vm.NavOverlayOpen, vm.IsCardExpanded, vm.SelectedScreen is not null))
+            {
+                case EscOutcome.CloseNav:
+                    vm.CollapseNav();
+                    NavToggleButton.Focus(); // фокус — кнопке, открывшей навигацию
+                    break;
+                case EscOutcome.CloseCard:
+                    vm.CollapseCard();
+                    break;
+                case EscOutcome.Deselect:
+                    vm.Deselect();
+                    break;
+            }
             e.Handled = true;
             return;
         }
@@ -209,6 +228,24 @@ public partial class MainWindow : Window
             vm.ToggleConnectCommand.Execute(null);
             e.Handled = true;
         }
+    }
+
+    /// <summary>Ширина окна изменилась: пересчёт режима навигации (пороги — ShellLayout.ModeForWidth).</summary>
+    private void OnWindowSizeChanged(object sender, System.Windows.SizeChangedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+            vm.SetWindowWidth(e.NewSize.Width);
+    }
+
+    /// <summary>Стартовый размер ограничиваем рабочей областью текущего монитора.</summary>
+    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        var area = SystemParameters.WorkArea;
+        var (w, h) = ShellLayout.ClampToWorkArea(Width, Height, area.Width, area.Height);
+        Width = Math.Max(w, MinWidth);
+        Height = Math.Max(h, MinHeight);
+        if (DataContext is MainViewModel vm)
+            vm.SetWindowWidth(Width);
     }
 
     /// <summary>Диалог выбора файла пакета service_catalog.import (путь передаётся в ViewModel).</summary>
