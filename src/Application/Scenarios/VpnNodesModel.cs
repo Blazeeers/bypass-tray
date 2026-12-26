@@ -411,6 +411,9 @@ public sealed class QualityTestController
         var confidence = JsonNodeHelpers.GetString(result?["confidence"]);
         if (confidence is not null)
             details.Add($"достоверность: {confidence}");
+        // Время результата (этап 5): finished_at_ms ядра (unix ms) → локальное время.
+        if (result?["finished_at_ms"] is JsonValue fv && fv.TryGetValue(out long finishedMs) && finishedMs > 0)
+            details.Add($"время результата: {DateTimeOffset.FromUnixTimeMilliseconds(finishedMs).ToLocalTime():HH:mm:ss}");
         var error = JsonNodeHelpers.GetString(result?["error"]);
         if (error is not null)
             details.Add($"ошибка: {error}");

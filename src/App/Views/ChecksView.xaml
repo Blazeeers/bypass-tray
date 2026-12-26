@@ -18,6 +18,67 @@
                     </Style.Triggers>
                 </Style>
             </StackPanel.Style>
+            <!-- Главный план (этап 5): цель · время · результат · причина · доступное действие.
+                 Четыре состояния различаются текстом и цветом (высокий контраст). -->
+            <DockPanel LastChildFill="False" Margin="0,0,0,4">
+                <TextBlock Text="Результаты проверок" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                <Button DockPanel.Dock="Right" Content="Обновить отчёт" Padding="8,2" Margin="4,0,0,0"
+                        Command="{Binding DataContext.RefreshHealthCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="health.get — только чтение"/>
+            </DockPanel>
+            <TextBlock Text="Цель · время · результат · причина · действие. Состояния: «Не проверено» (серым), «Не поддерживается» (вторичный), «Ошибка» (красным), «Успешно» (зелёным) — текст сопровождает цвет."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <ListBox Height="200" ItemsSource="{Binding DataContext.CheckResultRows, RelativeSource={RelativeSource AncestorType=Window}}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,1">
+                            <TextBlock TextWrapping="Wrap" FontSize="11">
+                                <Run Text="{Binding Target, Mode=OneWay}" FontWeight="SemiBold"/>
+                                <Run Text=" — "/>
+                                <Run Text="{Binding StateText, Mode=OneWay}">
+                                    <Run.Style>
+                                        <Style TargetType="Run">
+                                            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding State}" Value="Ok">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Success}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding State}" Value="Error">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Error}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding State}" Value="NotTested">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding State}" Value="NotSupported">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Run.Style>
+                                </Run>
+                                <Run Text="{Binding Time, StringFormat=' ({0})', Mode=OneWay}" Foreground="{DynamicResource Text.Tertiary}"/>
+                            </TextBlock>
+                            <TextBlock Text="{Binding Reason}" TextWrapping="Wrap" FontSize="10"
+                                       Foreground="{DynamicResource Text.Secondary}" Margin="0,1,0,0"/>
+                            <TextBlock Text="{Binding Action, StringFormat='Действие: {0}'}" TextWrapping="Wrap" FontSize="10"
+                                       Foreground="{DynamicResource Text.Tertiary}" Margin="0,1,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Action}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <!-- Технические поля, RPC, матрица, правила — в раскрываемой области, не на первом плане. -->
+            <Expander Header="Подробности: задания, готовность, достижимость, матрица, правила" Margin="0,8,0,0" IsExpanded="False">
             <TabControl Height="460">
                 <TabItem Header="Задания">
                     <StackPanel Margin="4">
@@ -148,6 +209,7 @@
                     </StackPanel>
                 </TabItem>
             </TabControl>
+            </Expander>
         </StackPanel>
         </StackPanel>
     </Border>

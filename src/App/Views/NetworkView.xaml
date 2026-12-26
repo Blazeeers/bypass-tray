@@ -52,16 +52,27 @@
             </ListBox>
             <TextBlock Text="{Binding DataContext.AuditText, RelativeSource={RelativeSource AncestorType=Window}}"
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
-            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                <Button Content="Применить" Padding="10,4" Margin="0,0,8,0"
-                        Command="{Binding DataContext.ApplyRoutesCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        ToolTip="routes.apply — отдельное подтверждение; после — обновление маршрутов и предпросмотра"/>
-                <Button Content="Откатить" Padding="10,4"
-                        Command="{Binding DataContext.RollbackRoutesCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        ToolTip="routes.rollback — откат применённых изменений"/>
-            </StackPanel>
-            <TextBlock Text="{Binding DataContext.NetworkStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
-                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+            <!-- Опасные операции вынесены из обычной последовательности (этап 5):
+                 отдельный блок с предупреждением; подтверждение называет объект и последствия. -->
+            <Border Background="{DynamicResource Surface.2}" BorderBrush="{DynamicResource Warning}"
+                    BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,10,0,0">
+                <StackPanel>
+                    <TextBlock Text="Опасные операции: применение и откат маршрутов" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Warning}" Margin="0,0,0,2"/>
+                    <TextBlock Text="Применение меняет слои маршрутизации ядра; откат восстанавливает последнее зафиксированное состояние. Каждое действие — отдельное подтверждение с объектом и последствиями."
+                               TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Применить" Padding="10,4" Margin="0,0,8,0"
+                                Command="{Binding DataContext.ApplyRoutesCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="routes.apply — отдельное подтверждение; после — обновление маршрутов и предпросмотра"/>
+                        <Button Content="Откатить" Padding="10,4"
+                                Command="{Binding DataContext.RollbackRoutesCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="routes.rollback — откат применённых изменений"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding DataContext.NetworkStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                               TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Border>
             <TextBlock Text="Проверка прав администратора" FontWeight="SemiBold" Margin="0,10,0,2"
                        ToolTip="system.elevated: операции TUN и служб выполняются через помощник UAC; без прав ядро ответит отказом"/>
             <TextBlock Text="Операции TUN и системных служб выполняются с повышенными правами (помощник UAC). Права всего окна не повышаются."

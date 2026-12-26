@@ -80,14 +80,25 @@
                 <Run Text="kit_dir: "/><Run Text="{Binding DataContext.KitDirText, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}"/>
                 <Run Text=" · candidate_dir: "/><Run Text="{Binding DataContext.CandidateDirText, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}"/>
             </TextBlock>
-            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                <Button Content="Установить" Padding="10,4" Margin="0,0,8,0"
-                        Command="{Binding DataContext.InstallUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        ToolTip="updater.install — с подтверждением; без кандидата — пропуск"/>
-                <Button Content="Откат комплекта" Padding="10,4"
-                        Command="{Binding DataContext.RollbackUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        ToolTip="updater.rollback (kit_dir; transaction_id — при наличии)"/>
-            </StackPanel>
+            <!-- Опасные операции вынесены из обычной последовательности (этап 5):
+                 установка и откат комплекта — отдельный блок; подтверждение называет объект и последствия. -->
+            <Border Background="{DynamicResource Surface.2}" BorderBrush="{DynamicResource Warning}"
+                    BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,8,0,0">
+                <StackPanel>
+                    <TextBlock Text="Опасные операции: установка и откат комплекта ядра" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Warning}" Margin="0,0,0,2"/>
+                    <TextBlock Text="Установка требует остановленного демона (блокировка профиля), прерывает состояние сеанса; откат возвращает предыдущее зафиксированное состояние комплекта. Каждое действие — отдельное подтверждение с объектом и последствиями."
+                               TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Установить" Padding="10,4" Margin="0,0,8,0"
+                                Command="{Binding DataContext.InstallUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="updater.install — с подтверждением; без кандидата — пропуск"/>
+                        <Button Content="Откат комплекта" Padding="10,4"
+                                Command="{Binding DataContext.RollbackUpdateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="updater.rollback (kit_dir; transaction_id — при наличии)"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
             <TextBlock Text="Модули" FontWeight="SemiBold" Margin="0,8,0,2"
                        ToolTip="updater.modules: состояние модулей обхода в апдейтере"/>
             <WrapPanel>

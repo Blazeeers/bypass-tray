@@ -22,9 +22,28 @@
                 <TextBlock Text="Узлы каталога" FontWeight="SemiBold" DockPanel.Dock="Left"/>
                 <Button DockPanel.Dock="Right" Content="Выбрать узел" Padding="10,4"
                         Command="{Binding DataContext.SelectNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button DockPanel.Dock="Right" Content="Перечитать" Padding="10,4" Margin="0,0,8,0"
+                        ToolTip="Перечитать каталог узлов (connection.nodes). Запись узла из UI недоступна: метод записи отсутствует в контракте — каталог готовится локальным файлом (см. инструкцию ниже)."
+                        Command="{Binding DataContext.RefreshNodesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
             </DockPanel>
-            <TextBlock Text="Список берётся из каталога ядра (connection.nodes). Публичный контракт не даёт метода записи узла: подготовка узла — nodes.json/data-dir ядра, затем catalog.update; см. docs/api.md и docs/DEVELOPERS.md."
+            <TextBlock Text="{Binding DataContext.NodesGuideText, RelativeSource={RelativeSource AncestorType=Window}}"
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <!-- Пустое состояние «нет серверов»: объяснение + инструкция, без чтения JSON (этап 5). -->
+            <Border Background="{DynamicResource Surface.2}" BorderBrush="{DynamicResource Border}"
+                    BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.Nodes.Count, RelativeSource={RelativeSource AncestorType=Window}}" Value="0">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="{Binding DataContext.NodesEmptyText, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" FontSize="11"/>
+            </Border>
             <ListBox Height="180" ItemsSource="{Binding DataContext.Nodes, RelativeSource={RelativeSource AncestorType=Window}}"
                      SelectedItem="{Binding DataContext.SelectedNode, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
                 <ListBox.ItemTemplate>

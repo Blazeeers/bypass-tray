@@ -57,6 +57,20 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <Border Style="{StaticResource Card}" Padding="10" Margin="0,0,0,6">
+                            <Border.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Убрать"
+                                              Command="{Binding DataContext.ComponentsRemoveCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              CommandParameter="{Binding PlacementTarget.DataContext.Id, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                    <MenuItem Header="Указать файл…"
+                                              Command="{Binding DataContext.ComponentsPickFileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              CommandParameter="{Binding PlacementTarget.DataContext.Id, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                    <MenuItem Header="Открыть «Модули»"
+                                              Command="{Binding DataContext.ComponentsOpenModulesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                    <MenuItem Header="Найти компоненты"
+                                              Command="{Binding DataContext.ComponentsSearchCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                </ContextMenu>
+                            </Border.ContextMenu>
                             <DockPanel LastChildFill="True">
                                 <StackPanel DockPanel.Dock="Left" Margin="0,0,10,0" MinWidth="130">
                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
@@ -80,75 +94,108 @@
                                         </TextBlock.Style>
                                     </TextBlock>
                                 </StackPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="Использовать" Padding="8,2" Margin="0,0,4,0"
-                                            Command="{Binding DataContext.ComponentsAdoptCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding Id}">
-                                        <Button.Style>
-                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Found}" Value="False">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding IsInstalled}" Value="True">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
-                                    </Button>
-                                    <Button Content="Загрузить" Padding="8,2" Margin="0,0,4,0"
-                                            Command="{Binding DataContext.ComponentsDownloadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding Id}">
-                                        <Button.Style>
-                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Found}" Value="True">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding HasDownloadSource}" Value="False">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
-                                    </Button>
-                                    <Button Content="Убрать" Padding="8,2" Margin="0,0,4,0" Foreground="{DynamicResource Error}"
-                                            Command="{Binding DataContext.ComponentsRemoveCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding Id}">
-                                        <Button.Style>
-                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsInstalled}" Value="False">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
-                                    </Button>
-                                    <Button Content="Указать файл…" Padding="8,2"
-                                            Command="{Binding DataContext.ComponentsPickFileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding Id}"/>
-                                </StackPanel>
+                                <!-- Одно основное действие (этап 5): видима только кнопка нужного действия;
+                                     остальные — в контекстном меню карточки. -->
+                                <Button DockPanel.Dock="Right" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center"
+                                        Content="Использовать" CommandParameter="{Binding Id}"
+                                        Command="{Binding DataContext.ComponentsAdoptCommand, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding PrimaryAction}" Value="Adopt">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button DockPanel.Dock="Right" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center"
+                                        Content="Загрузить" CommandParameter="{Binding Id}"
+                                        Command="{Binding DataContext.ComponentsDownloadCommand, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding PrimaryAction}" Value="Download">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button DockPanel.Dock="Right" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center"
+                                        Content="Указать файл…" CommandParameter="{Binding Id}"
+                                        Command="{Binding DataContext.ComponentsPickFileCommand, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding PrimaryAction}" Value="PickFile">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                                 <StackPanel>
-                                    <TextBlock Text="{Binding DetailText}" TextWrapping="Wrap" FontSize="11"
-                                               Foreground="{DynamicResource Text.Secondary}"/>
-                                    <WrapPanel Margin="0,4,0,0">
-                                        <WrapPanel.Style>
-                                            <Style TargetType="WrapPanel">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                    <!-- Три РАЗДЕЛЬНЫХ факта: файлы / процесс / доступность (да/нет/нет данных). -->
+                                    <TextBlock Text="{Binding Facts.Files.Text, StringFormat='файлы: {0}'}" TextWrapping="Wrap" FontSize="11">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}"/>
                                                 <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsServiceModule}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    <DataTrigger Binding="{Binding Facts.Files.State}" Value="Yes">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Success}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Facts.Files.State}" Value="No">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Error}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Facts.Files.State}" Value="NoData">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
-                                        </WrapPanel.Style>
-                                        <TextBlock Text="Сервисный модуль: включается на экране «Модули»."
-                                                   TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Text.Tertiary}" Margin="0,0,8,0"/>
-                                        <Button Content="Открыть «Модули»" Padding="8,2"
-                                                Command="{Binding DataContext.ComponentsOpenModulesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                                    </WrapPanel>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding Facts.Process.Text, StringFormat='процесс: {0}'}" TextWrapping="Wrap" FontSize="11">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Facts.Process.State}" Value="Yes">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Success}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Facts.Process.State}" Value="No">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Error}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Facts.Process.State}" Value="NoData">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding Facts.Availability.Text, StringFormat='доступность: {0}'}" TextWrapping="Wrap" FontSize="11">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Facts.Availability.State}" Value="Yes">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Success}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Facts.Availability.State}" Value="No">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Error}"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Facts.Availability.State}" Value="NoData">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding DetailText}" TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0"
+                                               Foreground="{DynamicResource Text.Tertiary}"/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>

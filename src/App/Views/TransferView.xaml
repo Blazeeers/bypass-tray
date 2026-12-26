@@ -31,28 +31,41 @@
             <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                 <Button Content="Резервная копия (transfer.export)…" Padding="10,4" Margin="0,0,8,0" Click="OnExportBackupClick"
                         ToolTip="Перед apply; по умолчанию без секретов"/>
-                <Button Content="Применить перенос" Padding="10,4"
-                        Command="{Binding DataContext.ApplyMigrationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        ToolTip="migration.tray.apply — только после плана и подтверждения"/>
             </StackPanel>
             <CheckBox Content="включить секреты в экспорт (include_secrets=true) — конфиденциальный файл" Margin="0,6,0,0"
                       IsChecked="{Binding DataContext.MigrationWithSecrets, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
             <TextBlock Text="{Binding DataContext.MigrationStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
-            <TextBlock Text="Файл переноса (transfer.analyze/import/restore)" FontWeight="SemiBold" Margin="0,10,0,2"/>
+            <TextBlock Text="Файл переноса (transfer.analyze/import)" FontWeight="SemiBold" Margin="0,10,0,2"/>
             <StackPanel Orientation="Horizontal">
                 <Button Content="Анализ…" Padding="10,4" Margin="0,0,8,0" Click="OnAnalyzeTransferClick"
                         ToolTip="transfer.analyze — предпросмотр до импорта"/>
                 <Button Content="Импорт…" Padding="10,4" Click="OnImportTransferClick"
                         ToolTip="transfer.import — после анализа; sha256 привязывается автоматически"/>
-                <Button Content="Откатить импорт" Padding="10,4" Margin="8,0,0,0"
-                        Command="{Binding DataContext.RestoreTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        ToolTip="transfer.restore по import_id последнего импорта"/>
             </StackPanel>
             <TextBlock Text="{Binding DataContext.TransferAnalyzeText, RelativeSource={RelativeSource AncestorType=Window}}"
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
             <TextBlock Text="{Binding LastImportIdText, FallbackValue=''}" TextWrapping="Wrap"
                        Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,2,0,0"/>
+            <!-- Опасные операции вынесены из обычной последовательности (этап 5):
+                 применение переноса и откат импорта — отдельный блок; подтверждение называет объект и последствия. -->
+            <Border Background="{DynamicResource Surface.2}" BorderBrush="{DynamicResource Warning}"
+                    BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,10,0,0">
+                <StackPanel>
+                    <TextBlock Text="Опасные операции: применение переноса и откат импорта" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Warning}" Margin="0,0,0,2"/>
+                    <TextBlock Text="Применение переноса меняет настройки ядра; откат импорта отменяет последний импорт. Каждое действие — отдельное подтверждение с объектом и последствиями."
+                               TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Применить перенос" Padding="10,4" Margin="0,0,8,0"
+                                Command="{Binding DataContext.ApplyMigrationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="migration.tray.apply — только после плана и подтверждения"/>
+                        <Button Content="Откатить импорт" Padding="10,4"
+                                Command="{Binding DataContext.RestoreTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                ToolTip="transfer.restore по import_id последнего импорта"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
         </StackPanel>
         </StackPanel>
     </Border>

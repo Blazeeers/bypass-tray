@@ -19,10 +19,54 @@
                 </Style>
             </StackPanel.Style>
             <TextBlock Text="Журнал событий (подписка events.subscribe)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-            <TextBlock Text="Последние события ядра (seq, тема). Дубликаты не повторяются, пропуск seq → resync (EventStore). Событий потоков в контракте нет — имена не выдумываются."
+            <TextBlock Text="События ядра (seq, тема, важность). Дубликаты не повторяются, пропуск seq → resync (EventStore). Событий потоков в контракте нет — имена не выдумываются."
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <!-- Фильтр по времени и важности (этап 5). -->
+            <WrapPanel Margin="0,0,0,6">
+                <TextBlock Text="Время:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <ComboBox Width="110" Margin="0,0,12,0"
+                          ItemsSource="{Binding DataContext.EventTimeRangeLabels, RelativeSource={RelativeSource AncestorType=Window}}"
+                          SelectedItem="{Binding DataContext.EventTimeRangeLabel, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
+                <TextBlock Text="Важность:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <ComboBox Width="150"
+                          ItemsSource="{Binding DataContext.EventSeverityLabels, RelativeSource={RelativeSource AncestorType=Window}}"
+                          SelectedItem="{Binding DataContext.EventSeverityLabel, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
+                <TextBlock Text="{Binding DataContext.EventsCountText, RelativeSource={RelativeSource AncestorType=Window}}"
+                           VerticalAlignment="Center" Margin="12,0,0,0"
+                           Foreground="{DynamicResource Text.Tertiary}" FontSize="11"/>
+            </WrapPanel>
+            <ListBox Height="280" ItemsSource="{Binding DataContext.EventRows, RelativeSource={RelativeSource AncestorType=Window}}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,1">
+                            <TextBlock TextWrapping="Wrap" FontSize="11">
+                                <Run Text="{Binding TimeText, Mode=OneWay}" Foreground="{DynamicResource Text.Tertiary}"/>
+                                <Run Text=" · "/>
+                                <Run Text="{Binding Topic, Mode=OneWay}" FontWeight="SemiBold"/>
+                                <Run Text=" · "/>
+                                <Run Text="{Binding SeverityText, Mode=OneWay}">
+                                    <Run.Style>
+                                        <Style TargetType="Run">
+                                            <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Severity}" Value="Error">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Error}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Severity}" Value="Warning">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Warning}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Run.Style>
+                                </Run>
+                            </TextBlock>
+                            <TextBlock Text="{Binding Message}" FontSize="10" Foreground="{DynamicResource Text.Tertiary}" Margin="0,1,0,0"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
             <TextBlock Text="{Binding DataContext.RecentEventsText, RelativeSource={RelativeSource AncestorType=Window}}"
-                       TextWrapping="Wrap" FontFamily="{DynamicResource Font.Mono}" FontSize="11"/>
+                       TextWrapping="Wrap" FontFamily="{DynamicResource Font.Mono}" FontSize="11" Margin="0,4,0,0"/>
         </StackPanel>
         </StackPanel>
     </Border>

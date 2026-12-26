@@ -157,6 +157,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private CancellationTokenSource? _componentsSearchCts;
     private CancellationTokenSource? _componentsDownloadCts;
     private IReadOnlyList<ComponentHit> _componentHits = [];
+    private bool _componentsSearchPerformed;
+    private IReadOnlyDictionary<string, string> _moduleObservedById = new Dictionary<string, string>();
+    private bool _moduleRuntimeAvailable;
     private IReadOnlyList<DashboardFlowRow> _dashboardFlows = [];
     private string _dashboardGraphUpdatedText = string.Empty;
     private string _dashboardGraphEmptyText = string.Empty;
@@ -194,7 +197,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     // --- этап 5: граф и инспектор маркеров ---
     private readonly BypassTray.Application.Graph.GraphProvider _graph;
     private readonly MarkerInspector _markers = new();
-    private readonly List<CoreEvent> _eventJournal = [];
+    private readonly List<(CoreEvent Event, DateTimeOffset ReceivedAt)> _eventJournal = [];
     private BypassTray.Application.Graph.GraphModel? _graphModel;
     private IReadOnlyList<BypassTray.Application.Graph.TrafficPoint> _trafficPoints = [];
     private GraphViewMode _graphViewMode = GraphViewMode.Paths;
@@ -277,8 +280,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             _actionRequired.OnCoreEvent(coreEvent);
             // Журнал событий: связанные события карточки графа и инспектор маркеров.
-            _eventJournal.Add(coreEvent);
-            if (_eventJournal.Count > 50)
+            // Метка времени получения — для фильтра по времени (этап 5).
+            _eventJournal.Add((coreEvent, DateTimeOffset.Now));
+            if (_eventJournal.Count > EventFilterModel.JournalCapacity)
                 _eventJournal.RemoveAt(0);
             UpdateRecentEvents();
             _markers.OnCoreEvent(coreEvent);
@@ -315,6 +319,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RetryStaleCommand = new RelayCommand(RunRetryStaleAsync, () => HasStaleDraft && !IsBusy);
         RefreshDataCommand = new RelayCommand(async () => await RefreshDataAsync(), () => !IsBusy);
         SelectNodeCommand = new RelayCommand(RunSelectNodeAsync, () => SelectedNode is not null && !IsBusy);
+        RefreshNodesCommand = new RelayCommand(async () => await RunRefreshNodesAsync(), () => _gateway.IsConnected && !IsBusy);
         RunQualityTestCommand = new RelayCommand(RunQualityTestAsync, () => _gateway.IsConnected && !IsBusy);
         CancelQualityTestCommand = new RelayCommand(RunCancelQualityTestAsync, () => _gateway.IsConnected && !IsBusy);
         ShowQualityHistoryCommand = new RelayCommand(RunQualityHistoryAsync, () => _gateway.IsConnected && !IsBusy);
@@ -460,6 +465,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _pollTimer.Tick += (_, _) => _ = RefreshDataAsync();
         _pollTimer.Start();
+        // Карточки компонентов строятся сразу: три факта с «нет данных» до поиска/обновления модулей (этап 5).
+        RebuildComponentCards();
         RaiseScreenSubtitle();
     }
 
@@ -808,6 +815,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _nodes;
         private set => SetField(ref _nodes, value);
     }
+
+    /// <summary>
+    /// Инструкция подготовки каталога узлов (этап 5): метод записи узла в контракте отсутствует,
+    /// каталог готовится локальным файлом. Показывается на экране «Узлы VPN» вместо кнопки «Добавить».
+    /// </summary>
+    public string NodesGuideText => VpnNodesGuide.CatalogInstructions(CoreDirText);
+
+    /// <summary>Пустое состояние «нет серверов»: объяснение + инструкция (без чтения JSON).</summary>
+    public string NodesEmptyText => VpnNodesGuide.EmptyStateText(_gateway.IsConnected, CoreDirText);
 
     public VpnNodeView? SelectedNode
     {
@@ -1402,6 +1418,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand RetryStaleCommand { get; }
     public RelayCommand RefreshDataCommand { get; }
     public RelayCommand SelectNodeCommand { get; }
+    public RelayCommand RefreshNodesCommand { get; }
     public RelayCommand RunQualityTestCommand { get; }
     public RelayCommand CancelQualityTestCommand { get; }
     public RelayCommand ShowQualityHistoryCommand { get; }
@@ -1562,6 +1579,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         MatrixText = MatrixRows.All(r => r.Cells.All(c => c.State == MatrixCellState.NotTested))
             ? "Не проверено: пробы не выполнялись. Выберите строку и нажмите «Проба строки»."
             : $"Строк: {MatrixRows.Count}.";
+        RebuildCheckResultRows();
     }
 
     /// <summary>Esc: снять выбор (карточка объекта и навигация).</summary>
@@ -1849,6 +1867,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     // --- узлы и тест скорости ---
 
+    /// <summary>
+    /// «Перечитать» список узлов (этап 5): каталог обновляется оператором (catalog.update),
+    /// экран перечитывает connection.nodes через монитор. Запись узла из UI недоступна —
+    /// метод записи отсутствует в контракте (см. NodesGuideText).
+    /// </summary>
+    private async Task RunRefreshNodesAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            await _monitor.RefreshAsync(CancellationToken.None);
+            StatusMessage = "Список узлов перечитан (connection.nodes).";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     private async void RunSelectNodeAsync()
     {
         if (IsBusy || SelectedNode is not { } node)
@@ -2051,8 +2090,77 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RecentEventsText = _eventJournal.Count == 0
             ? "Нет данных: события ещё не приходили (подписка events.subscribe)."
             : string.Join("\n", _eventJournal.TakeLast(10).Reverse()
-                .Select(e => $"seq {e.Seq} — {e.Topic}"));
+                .Select(e => $"seq {e.Event.Seq} — {e.Event.Topic}"));
+        RebuildEventRows();
         RaiseScreenSubtitle();
+    }
+
+    // --- экран «События» (этап 5): журнал с меткой времени + фильтр по времени и важности ---
+
+    private IReadOnlyList<EventRow> _eventRows = [];
+    private string _eventTimeRangeLabel = EventFilterLabels.TimeRange(EventTimeRange.Last15Minutes);
+    private string _eventSeverityLabel = EventFilterLabels.Severity(null);
+
+    /// <summary>Строки журнала событий (тема, важность, время получения, сообщение).</summary>
+    public IReadOnlyList<EventRow> EventRows
+    {
+        get => _eventRows;
+        private set => SetField(ref _eventRows, value);
+    }
+
+    /// <summary>Метка фильтра по времени (ComboBox): «5 минут» / «15 минут» / «час» / «все».</summary>
+    public string EventTimeRangeLabel
+    {
+        get => _eventTimeRangeLabel;
+        set { if (SetField(ref _eventTimeRangeLabel, value)) RebuildEventRows(); }
+    }
+
+    /// <summary>Метка фильтра по важности (ComboBox): «все» / «ошибки» / «важные» / «информационные».</summary>
+    public string EventSeverityLabel
+    {
+        get => _eventSeverityLabel;
+        set { if (SetField(ref _eventSeverityLabel, value)) RebuildEventRows(); }
+    }
+
+    /// <summary>Подписи фильтров для ComboBox.</summary>
+    public IReadOnlyList<string> EventTimeRangeLabels =>
+        [.. EventFilterLabels.TimeRanges.Select(EventFilterLabels.TimeRange)];
+
+    public IReadOnlyList<string> EventSeverityLabels =>
+        [.. EventFilterLabels.Severities.Select(EventFilterLabels.Severity)];
+
+    /// <summary>Событий после фильтра / всего в журнале (для подписи).</summary>
+    public string EventsCountText =>
+        _eventJournal.Count == 0
+            ? "Событий ещё не приходили (подписка events.subscribe)."
+            : $"Показано {EventRows.Count} из {_eventJournal.Count} (журнал до {EventFilterModel.JournalCapacity}).";
+
+    private EventTimeRange ParseTimeRange(string label) => label switch
+    {
+        "5 минут" => EventTimeRange.Last5Minutes,
+        "15 минут" => EventTimeRange.Last15Minutes,
+        "час" => EventTimeRange.LastHour,
+        _ => EventTimeRange.All,
+    };
+
+    private EventSeverity? ParseSeverity(string label) => label switch
+    {
+        "ошибки" => EventSeverity.Error,
+        "важные" => EventSeverity.Warning,
+        "информационные" => EventSeverity.Info,
+        _ => null,
+    };
+
+    /// <summary>Пересобрать строки журнала и применить фильтр времени/важности.</summary>
+    private void RebuildEventRows()
+    {
+        var all = _eventJournal.Select(e => new EventRow(
+            e.Event.Topic,
+            EventSeverityClassifier.FromTopic(e.Event.Topic),
+            e.ReceivedAt,
+            $"seq {e.Event.Seq}")).ToList();
+        EventRows = EventFilterModel.Filter(all, ParseTimeRange(_eventTimeRangeLabel), ParseSeverity(_eventSeverityLabel), DateTimeOffset.Now);
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EventsCountText)));
     }
 
     private void UpdateDiagnosticsHint() => SetField(ref _diagnosticsHint,
@@ -3246,6 +3354,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             var progress = new Progress<ComponentSearchProgress>(p => ComponentsStatusText = $"Поиск: {p.ComponentId} — {p.Stage}");
             var hits = await Task.Run(() => _locator.SearchAsync(options, progress, cts.Token));
             _componentHits = hits;
+            _componentsSearchPerformed = true;
             RebuildComponentCards();
             ComponentsStatusText = "Поиск завершён.";
         }
@@ -3267,14 +3376,41 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private void RebuildComponentCards()
     {
         var rows = new List<WizardComponentRow>();
+        var cards = new List<ComponentCardView>();
         foreach (var spec in ComponentCatalog.Primary.Concat(ComponentCatalog.Auxiliary))
         {
             var hit = _componentHits.FirstOrDefault(h => h.ComponentId == spec.Id)
                 ?? ComponentHit.NotFound(spec.Id);
-            rows.Add(WizardComponentRows.FromHit(spec, hit, _clientSettings));
+            var row = WizardComponentRows.FromHit(spec, hit, _clientSettings);
+            rows.Add(row);
+            cards.Add(ComponentCardView.FromRow(row, BuildComponentFacts(spec, hit, row)));
         }
-        ComponentCards = [.. rows.Select(r => ComponentCardView.FromRow(r))];
+        ComponentCards = cards;
         ComponentsSummaryText = WizardComponentRows.BuildSummaryText(rows);
+    }
+
+    /// <summary>
+    /// Три РАЗДЕЛЬНЫХ факта компонента (этап 5): файлы (поиск), процесс (runtime сервисных модулей),
+    /// доступность (проверка). Отсутствие данных — «нет данных», а не «нет».
+    /// </summary>
+    private ComponentFacts BuildComponentFacts(ComponentSpec spec, ComponentHit hit, WizardComponentRow row)
+    {
+        // Файлы: поиск выполнялся → найдено/не найдено; иначе «нет данных» (учитывает установку приложением).
+        var files = ComponentFactsBuilder.BuildFiles(row.Found, _componentsSearchPerformed, row.Path, row.SourceText);
+
+        // Процесс: только для сервисных модулей из modules.runtime.status; файловым компонентам контракт не даёт.
+        var isService = spec.IsServiceModule;
+        var observed = isService && _moduleRuntimeAvailable
+            ? _moduleObservedById.GetValueOrDefault(spec.Id)
+            : null;
+        var process = ComponentFactsBuilder.BuildProcess(observed, isService && _moduleRuntimeAvailable);
+
+        // Доступность: проверка не выполнялась — «нет данных» с пояснением (сценарий «проверка не проводилась»).
+        var availability = isService
+            ? ComponentFact.NoData("проверка доступности не выполнялась; запустите её на экране «Модули»")
+            : ComponentFact.NoData("контракт не предоставляет проверку доступности компонента");
+
+        return new ComponentFacts(files, process, availability);
     }
 
     private async Task RunAdoptComponentAsync(string componentId)
@@ -3363,7 +3499,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
         await RunAdoptComponentAsync(componentId);
     }
 
-    /// <summary>Карточка компонента для экрана «Компоненты».</summary>
+    /// <summary>Основное действие карточки компонента (одно на карточку; остальные — в меню).</summary>
+    public enum ComponentPrimaryAction
+    {
+        /// <summary>Найден и не установлен — «Использовать».</summary>
+        Adopt,
+
+        /// <summary>Не найден, есть источник загрузки — «Загрузить».</summary>
+        Download,
+
+        /// <summary>Не найден, загрузки нет — «Указать файл…».</summary>
+        PickFile,
+
+        /// <summary>Установлен — основного действия нет (оставшиеся — в меню).</summary>
+        None,
+    }
+
+    /// <summary>
+    /// Карточка компонента для экрана «Компоненты» (этап 5): три РАЗДЕЛЬНЫХ факта
+    /// (файлы / процесс / доступность; каждый — да/нет/нет данных) и одно основное действие;
+    /// остальные действия — в контекстном меню карточки.
+    /// </summary>
     public sealed record ComponentCardView(
         string Id,
         string Title,
@@ -3373,9 +3529,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         bool IsServiceModule,
         bool HasDownloadSource,
         bool IsInstalled,
-        bool Found)
+        bool Found,
+        ComponentFacts Facts,
+        ComponentPrimaryAction PrimaryAction)
     {
-        public static ComponentCardView FromRow(WizardComponentRow row) => new(
+        public static ComponentCardView FromRow(WizardComponentRow row, ComponentFacts facts) => new(
             row.ComponentId,
             row.Title,
             row.StateText,
@@ -3384,7 +3542,27 @@ public sealed class MainViewModel : INotifyPropertyChanged
             row.IsServiceModule,
             row.HasDownloadSource,
             row.IsInstalled,
-            row.Found);
+            row.Found,
+            facts,
+            ResolvePrimaryAction(row));
+
+        /// <summary>Основное действие — следующий шаг установки (по возможностям ядра/загрузки).</summary>
+        private static ComponentPrimaryAction ResolvePrimaryAction(WizardComponentRow row)
+        {
+            if (row.IsInstalled)
+                return ComponentPrimaryAction.None;
+            if (row.Found)
+                return ComponentPrimaryAction.Adopt;
+            return row.HasDownloadSource ? ComponentPrimaryAction.Download : ComponentPrimaryAction.PickFile;
+        }
+
+        public string PrimaryActionText => PrimaryAction switch
+        {
+            ComponentPrimaryAction.Adopt => "Использовать",
+            ComponentPrimaryAction.Download => "Загрузить",
+            ComponentPrimaryAction.PickFile => "Указать файл…",
+            _ => string.Empty,
+        };
     }
 
     /// <summary>Строка потока живого виджета «Граф сети».</summary>
@@ -3642,11 +3820,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         // Связанные события из журнала.
         var related = _eventJournal.Where(e =>
-            (vertex.Kind is BypassTray.Application.Graph.VertexKind.CoreDecision && e.Topic == "routing.action_required")
-            || (vertex.Kind is BypassTray.Application.Graph.VertexKind.VpnNode && e.Topic == "node.changed"))
+            (vertex.Kind is BypassTray.Application.Graph.VertexKind.CoreDecision && e.Event.Topic == "routing.action_required")
+            || (vertex.Kind is BypassTray.Application.Graph.VertexKind.VpnNode && e.Event.Topic == "node.changed"))
             .TakeLast(5).ToList();
         if (related.Count > 0)
-            lines.Add("Связанные события: " + string.Join("; ", related.Select(e => $"{e.Topic} (seq {e.Seq})")));
+            lines.Add("Связанные события: " + string.Join("; ", related.Select(e => $"{e.Event.Topic} (seq {e.Event.Seq})")));
 
         GraphDetailText = string.Join("\n", lines);
     }
@@ -4844,6 +5022,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (SelectedModule is not null && ModuleCards.All(c => c.Id != SelectedModule.Id))
                 SelectedModule = null;
 
+            // Факт «процесс» для карточек сервисных модулей (этап 5): observed из modules.runtime.status.
+            _moduleRuntimeAvailable = true;
+            var observedById = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in (runtime?["modules"] as JsonArray)?.OfType<JsonObject>() ?? [])
+            {
+                var id = JsonNodeHelpers.GetString(item["module_id"]);
+                var observed = JsonNodeHelpers.GetString(item["observed"]);
+                if (id is not null && observed is not null)
+                    observedById[id] = observed;
+            }
+            _moduleObservedById = observedById;
+            RebuildComponentCards();
+
             var candidates = TgwsModel.FindCandidates(list);
             TgwsCandidates = [.. candidates.Select(c => JsonNodeHelpers.GetString(c["id"]) ?? "?")];
             await RefreshTgwsCardAsync(candidates.Count > 0 ? candidates[0] : null, runtime);
@@ -5290,6 +5481,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             var updated = row with { Cells = [.. cells] };
             MatrixRows = [.. MatrixRows.Select(r => r.Id == row.Id ? updated : r)];
             MatrixText = $"{row.Scenario}: {detail}";
+            RebuildCheckResultRows();
         }
         catch (Exception ex)
         {
@@ -5536,6 +5728,38 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         get => _healthText;
         private set => SetField(ref _healthText, value);
+    }
+
+    // --- экран «Проверки» (этап 5): цель · время · результат · причина · действие ---
+
+    private IReadOnlyList<CheckResultRow> _checkResultRows = [];
+
+    /// <summary>
+    /// Строки результатов проверок: цель, время, результат (4 состояния), причина, доступное действие.
+    /// Источник — health.get (готовность) и матрица VPN (пробы). Технические поля — в подробностях.
+    /// </summary>
+    public IReadOnlyList<CheckResultRow> CheckResultRows
+    {
+        get => _checkResultRows;
+        private set => SetField(ref _checkResultRows, value);
+    }
+
+    /// <summary>Пересобрать строки результатов из health-отчёта и матрицы.</summary>
+    private void RebuildCheckResultRows()
+    {
+        var rows = new List<CheckResultRow>();
+        foreach (var item in HealthItems)
+            rows.Add(CheckStateClassifier.FromHealth(item.Id, item.Status, item.Detail, null));
+        foreach (var row in MatrixRows)
+        {
+            var first = row.Cells.FirstOrDefault();
+            rows.Add(CheckStateClassifier.FromMatrix(
+                first?.State ?? MatrixCellState.NotTested,
+                row.Scenario,
+                first?.Detail,
+                null));
+        }
+        CheckResultRows = rows;
     }
 
     public string ReachabilityText
@@ -5811,6 +6035,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             HealthText = items.Count > 0
                 ? $"health.get: {items.Count} проверок."
                 : "health.get: отчёт пуст (проверок нет).";
+            RebuildCheckResultRows();
         }
         finally
         {
@@ -6130,7 +6355,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (LastImportIdText is not { } importId)
             return;
         var answer = MessageBox.Show(
-            $"Откатить импорт {importId}? (transfer.restore)\n\nПродолжить?",
+            $"Откатить импорт {importId}? (transfer.restore)\n\n"
+            + "Объект: настройки ядра, изменённые импортом файла переноса.\n"
+            + "Последствия: импорт будет отменён, ядро вернётся к состоянию до импорта; "
+            + "резервная копия импорта ограничена сроком хранения ядра.\n\n"
+            + "Продолжить?",
             "Bypass Tray — подтверждение отката", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer != MessageBoxResult.Yes)
             return;
@@ -6252,7 +6481,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private async Task RunRollbackUpdateAsync()
     {
         var answer = MessageBox.Show(
-            $"Откатить комплект? (updater.rollback)\nkit_dir: {KitDirText}\ntransaction_id: {(string.IsNullOrWhiteSpace(TransactionIdText) ? "нет" : TransactionIdText)}\n\nПродолжить?",
+            $"Откатить комплект ядра? (updater.rollback)\n"
+            + $"kit_dir: {KitDirText}\ntransaction_id: {(string.IsNullOrWhiteSpace(TransactionIdText) ? "нет" : TransactionIdText)}\n\n"
+            + "Объект: активный комплект ядра в kit_dir.\n"
+            + "Последствия: ядро вернётся к предыдущему зафиксированному состоянию комплекта; "
+            + "незафиксированные изменения текущей транзакции будут потеряны. Требуется остановленный демон.\n\n"
+            + "Продолжить?",
             "Bypass Tray — подтверждение отката", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer != MessageBoxResult.Yes)
             return;
