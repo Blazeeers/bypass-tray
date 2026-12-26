@@ -233,3 +233,29 @@ public sealed record SessionStatusPresentation
     private readonly record struct StateRowState(
         string Text, SessionPrimaryAction Action, string ActionText, bool Available, bool Blocked, string? Reason);
 }
+
+/// <summary>
+/// Баннер проблемы главной: одна причина + одно действие (этап 3 ТЗ). Показывается
+/// только при проблеме связи с ядром; остальные ошибки остаются в журнале.
+/// </summary>
+public sealed record ProblemBanner(string Text, string ActionText, SessionPrimaryAction Action);
+
+/// <summary>Чистая сборка баннера проблемы из представления состояния (null — проблемы нет).</summary>
+public static class ProblemBannerModel
+{
+    public static ProblemBanner? Build(SessionStatusPresentation presentation) => presentation.Action switch
+    {
+        SessionPrimaryAction.ConnectCore => new ProblemBanner(
+            "Нет связи с ядром. Состояние сеанса неизвестно.",
+            "Повторить подключение",
+            SessionPrimaryAction.ConnectCore),
+        SessionPrimaryAction.RefreshConnection => new ProblemBanner(
+            "Связь потеряна. Состояние сеанса неизвестно."
+            + (presentation.LastDataAt is { } at
+                ? $" Последние достоверные данные: {at.ToLocalTime():HH:mm:ss}."
+                : string.Empty),
+            "Обновить связь",
+            SessionPrimaryAction.RefreshConnection),
+        _ => null,
+    };
+}

@@ -69,6 +69,33 @@ public sealed class BoolToCardWidthConverter : IValueConverter
         throw new NotSupportedException();
 }
 
+/// <summary>
+/// Колонка панели подробностей главной (этап 3): при достаточной ширине (NavMode Full)
+/// и открытом выборе — 300 DIP, иначе 0 (панель — оверлей поверх содержимого).
+/// </summary>
+public sealed class GraphDetailsColumnConverter : System.Windows.Data.IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture) =>
+        values.Length == 2 && values[0] is NavMode.Full && values[1] is true ? 300.0 : 0.0;
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>
+/// Высота графа главной по остатку окна: высота окна минус шапка/баннер/каркас/подпись (~380 DIP),
+/// минимум 240 DIP (читаемые вершины). 330/360 не хватало с баннером проблемы: подпись под
+/// графом уходила под статус-строку окна (живая проверка 13-stage3-dashboard.png).
+/// </summary>
+public sealed class DashboardGraphHeightConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is double windowHeight ? Math.Max(windowHeight - 380, 240) : 320.0;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 /// <summary>Кисть индикатора шагов мастера: активный шаг — акцент, остальное — приглушённый текст.</summary>
 public sealed class StepActiveBrushConverter : System.Windows.Data.IMultiValueConverter
 {

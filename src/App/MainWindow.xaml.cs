@@ -157,9 +157,9 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
-            // Единый порядок: сначала закрывается открытое (навигация → карточка),
-            // и только если закрывать нечего — Esc снимает выбор (этап 2а).
-            switch (ShellLayout.ResolveEsc(vm.NavOverlayOpen, vm.IsCardExpanded, vm.SelectedScreen is not null))
+            // Единый порядок: сначала закрывается открытое (навигация → карточка →
+            // подробности графа), и только если закрывать нечего — Esc снимает выбор (этапы 2а, 3).
+            switch (ShellLayout.ResolveEsc(vm.NavOverlayOpen, vm.IsCardExpanded, vm.IsGraphDetailsOpen, vm.SelectedScreen is not null))
             {
                 case EscOutcome.CloseNav:
                     vm.CollapseNav();
@@ -172,6 +172,11 @@ public partial class MainWindow : Window
                     Dispatcher.BeginInvoke(
                         () => CardExpandButton.Focus(),
                         System.Windows.Threading.DispatcherPriority.Loaded);
+                    break;
+                case EscOutcome.CloseGraphDetails:
+                    // Панель подробностей закрывается; фокус возвращает сама главная
+                    // (событие GraphDetailsClosed — фокус корню DashboardView).
+                    vm.CloseGraphDetails();
                     break;
                 case EscOutcome.Deselect:
                     vm.Deselect();

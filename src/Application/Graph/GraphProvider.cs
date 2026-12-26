@@ -32,6 +32,8 @@ public sealed class GraphProvider : IGraphProvider
     private int _inFlight;
     private bool _visible;
     private bool _paused;
+    private bool _stale;
+    private DateTimeOffset? _lastSuccessAt;
     private CancellationTokenSource? _loopCts;
     private Task? _loopTask;
 
@@ -60,6 +62,24 @@ public sealed class GraphProvider : IGraphProvider
 
     public bool IsPaused => _paused;
 
+    /// <summary>Видимость графа (флаги ставит UI: окно видно и граф реально показывается).</summary>
+    public bool IsVisible => _visible;
+
+    /// <summary>Фактический интервал опроса: не короче 2 с (меньший параметр поднимается до границы).</summary>
+    public TimeSpan Interval => _interval;
+
+    /// <summary>Данные устарели: последний опрос не принёс свежего снимка (нет связи/ошибка).</summary>
+    public bool IsStale
+    {
+        get { lock (_gate) return _stale; }
+    }
+
+    /// <summary>Время последнего успешного опроса (null — ещё не было).</summary>
+    public DateTimeOffset? LastSuccessAt
+    {
+        get { lock (_gate) return _lastSuccessAt; }
+    }
+
     /// <summary>Активный фильтр (применяется к модели при публикации).</summary>
     public GraphFilter Filter
     {
@@ -80,11 +100,28 @@ public sealed class GraphProvider : IGraphProvider
 
     public void SetVisible(bool visible)
     {
+        var wasVisible = _visible;
         _visible = visible;
         if (visible)
+        {
             StartLoop();
+            // Восстановление видимости: устаревшие данные обновляются сразу,
+            // не дожидаясь первого тика цикла опроса.
+            if (!wasVisible && IsDataStaleForRefresh())
+                _ = Task.Run(() => RefreshAsync(CancellationToken.None));
+        }
         else
+        {
             StopLoop();
+        }
+    }
+
+    /// <summary>Данные устарели для немедленного обновления: снимка нет, опроса не было
+    /// или с последнего успешного опроса прошла не меньше чем интервал.</summary>
+    private bool IsDataStaleForRefresh()
+    {
+        lock (_gate)
+            return _current is null || _lastSuccessAt is null || _clock.UtcNow - _lastSuccessAt.Value >= _interval;
     }
 
     public void SetPaused(bool paused)
@@ -105,39 +142,76 @@ public sealed class GraphProvider : IGraphProvider
         try
         {
             if (!_gateway.IsConnected)
-                return;
-
-            var flows = await FetchFlowsAsync(cancellationToken).ConfigureAwait(false);
-            var routing = await SafeInvokeAsync("routing.state", null, cancellationToken).ConfigureAwait(false);
-            var reachability = await SafeInvokeAsync("reachability.status", null, cancellationToken).ConfigureAwait(false);
-            var stateResult = await SafeInvokeAsync("state.get", null, cancellationToken).ConfigureAwait(false);
-            var quality = await SafeInvokeAsync("quality.nodes", null, cancellationToken).ConfigureAwait(false);
-
-            var instanceId = _gateway.CurrentSnapshot.InstanceId;
-            var stateData = stateResult?["data"] as JsonObject;
-
-            lock (_gate)
             {
-                _lastFlows = flows;
-                _lastRouting = routing;
-                _lastReachability = reachability;
-                _lastStateData = stateData;
-                _lastQuality = quality;
-                // Смена instance_id: старые наблюдения не смешиваются с новыми
-                // (сброс ряда выполняет TrafficSeries по instanceId).
-                _lastInstanceId = instanceId;
+                // Нет связи: последний снимок помечается устаревшим, новый не строится.
+                MarkStale();
+                return;
             }
 
-            _traffic.Update(flows, instanceId, _clock.UtcNow);
-            GraphModel model;
-            lock (_gate)
-                model = PublishCore();
-            ModelUpdated?.Invoke(model);
+            try
+            {
+                var flows = await FetchFlowsAsync(cancellationToken).ConfigureAwait(false);
+                var routing = await SafeInvokeAsync("routing.state", null, cancellationToken).ConfigureAwait(false);
+                var reachability = await SafeInvokeAsync("reachability.status", null, cancellationToken).ConfigureAwait(false);
+                var stateResult = await SafeInvokeAsync("state.get", null, cancellationToken).ConfigureAwait(false);
+                var quality = await SafeInvokeAsync("quality.nodes", null, cancellationToken).ConfigureAwait(false);
+
+                var instanceId = _gateway.CurrentSnapshot.InstanceId;
+                var stateData = stateResult?["data"] as JsonObject;
+
+                lock (_gate)
+                {
+                    _lastFlows = flows;
+                    _lastRouting = routing;
+                    _lastReachability = reachability;
+                    _lastStateData = stateData;
+                    _lastQuality = quality;
+                    // Смена instance_id: старые наблюдения не смешиваются с новыми
+                    // (сброс ряда выполняет TrafficSeries по instanceId).
+                    _lastInstanceId = instanceId;
+                }
+
+                _traffic.Update(flows, instanceId, _clock.UtcNow);
+                GraphModel model;
+                lock (_gate)
+                {
+                    model = PublishCore();
+                    _lastSuccessAt = _clock.UtcNow;
+                    _stale = false;
+                }
+                ModelUpdated?.Invoke(model);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Ошибка опроса: последний успешный снимок помечается устаревшим.
+                MarkStale();
+            }
         }
         finally
         {
             Volatile.Write(ref _inFlight, 0);
         }
+    }
+
+    /// <summary>Пометить данные устаревшими: опубликовать текущий снимок с IsStale=true (один раз).</summary>
+    private void MarkStale()
+    {
+        GraphModel? stale = null;
+        lock (_gate)
+        {
+            _stale = true;
+            if (_current is { } current && !current.IsStale)
+            {
+                stale = current with { IsStale = true };
+                _current = stale;
+            }
+        }
+        if (stale is not null)
+            ModelUpdated?.Invoke(stale);
     }
 
     public GraphModel? CaptureForCompare() => Current;

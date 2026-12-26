@@ -141,9 +141,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private IReadOnlyList<DashboardFlowRow> _dashboardFlows = [];
     private string _dashboardGraphUpdatedText = string.Empty;
     private string _dashboardGraphEmptyText = string.Empty;
-    private string _dashboardProfileText = "нет данных";
-    private string _dashboardModeText = "нет данных";
+    private string _dashboardProfileText = "Профиль · нет данных";
+    private string _dashboardModeText = "Режим · нет данных";
     private string _dashboardNodeText = "нет данных";
+
+    // --- этап 3: главная — заголовок, баннер проблемы, граф/таблица, подробности линии ---
+    private string _dashboardHeadlineText = "Уточняем состояние";
+    private ProblemBanner? _dashboardProblemBanner;
+    private DashboardDisplayMode _dashboardDisplayMode = DashboardDisplayMode.Graph;
+    private DashboardFlowRow? _selectedFlowRow;
 
     // --- этап 5: граф и инспектор маркеров ---
     private readonly BypassTray.Application.Graph.GraphProvider _graph;
@@ -275,6 +281,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OpenErrorObjectCommand = new RelayCommand(OpenErrorObject, () => LastErrorScreen is not null);
         ToggleCardCommand = new RelayCommand(() => IsCardExpanded = !IsCardExpanded);
         DeselectCommand = new RelayCommand(Deselect);
+        // --- этап 3: главная — баннер проблемы, граф/таблица, подробности линии ---
+        DashboardProblemActionCommand = new RelayCommand(RunDashboardProblemAction, () => _dashboardProblemBanner is not null);
+        SetDashboardDisplayModeCommand = new RelayCommandParam<DashboardDisplayMode>(mode => DashboardDisplayMode = mode);
+        CloseGraphDetailsCommand = new RelayCommand(CloseGraphDetails, () => IsGraphDetailsOpen);
         NavigateSectionCommand = new RelayCommandParam<NavGroup>(g => NavigateToSection(ScreenSections.SectionById(g.SectionId)));
         ToggleNavCommand = new RelayCommand(() => NavCollapsed = !NavCollapsed);
 
@@ -1642,6 +1652,35 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var presentation = BuildSessionPresentation();
         _renderedPrimaryAction = presentation.Action;
         ConnectButtonText = presentation.ActionText;
+        // Этап 3: крупная строка состояния и баннер проблемы главной — из того же представления.
+        SetField(ref _dashboardHeadlineText, presentation.StatusText, nameof(DashboardHeadlineText));
+        var banner = ProblemBannerModel.Build(presentation);
+        if (!Equals(banner, _dashboardProblemBanner))
+        {
+            _dashboardProblemBanner = banner;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DashboardProblemBanner)));
+            DashboardProblemActionCommand.RaiseCanExecuteChanged();
+        }
+        // Состояние графа обновляется и без снимка (нет ядра — «Данные недоступны»):
+        // ApplySnapshot без соединения не вызывается, а пустое состояние обязано показаться.
+        RefreshDashboardGraphState();
+    }
+
+    /// <summary>
+    /// Баннер проблемы главной: одна причина + одно действие. Действие — из представления
+    /// состояния (подключиться к ядру / обновить связь); остальные ошибки остаются в журнале.
+    /// </summary>
+    private void RunDashboardProblemAction()
+    {
+        switch (_dashboardProblemBanner?.Action)
+        {
+            case SessionPrimaryAction.ConnectCore:
+                _ = ConnectCoreAsync();
+                break;
+            case SessionPrimaryAction.RefreshConnection:
+                _ = RefreshDataAsync();
+                break;
+        }
     }
 
     /// <summary>
@@ -1730,17 +1769,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         LastErrorScreen = snapshot.LastErrorScreen;
         LastUpdatedText = snapshot.UpdatedAt.ToLocalTime().ToString("HH:mm:ss");
         SystemInfoText = BuildSystemInfo(snapshot);
-        // Виджет «Статус и подключение»: профиль и режим из пилюль (после дополнения данными monitor).
-        DashboardProfileText = "профиль: " + badges[3].Value;
-        DashboardModeText = "режим: " + badges[4].Value;
-        // Живой граф: без ядра потоков нет — честное пустое состояние с действием.
-        if (!_gateway.IsConnected)
-        {
-            DashboardFlows = [];
-            DashboardGraphEmptyText = "Подключитесь, чтобы видеть трафик.";
-            DashboardGraphUpdatedText = string.Empty;
-        }
-        UpdateConnectButtonText();
+        // Главная: «Профиль · <имя>», «Режим · <значение>» из пилюль (после дополнения данными monitor).
+        DashboardProfileText = "Профиль · " + badges[3].Value;
+        DashboardModeText = "Режим · " + badges[4].Value;
+        UpdateConnectButtonText(); // состояние графа главной обновляется внутри
         UpdateDiagnosticsHint();
         UpdateGraphVisibility();
         RaiseScreenSubtitle();
@@ -2233,6 +2265,84 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => SetField(ref _dashboardGraphEmptyText, value);
     }
 
+    // --- этап 3: главная — заголовок, баннер, граф/таблица, подробности ---
+
+    /// <summary>Крупная строка состояния главной («Сеанс работает» / «Сеанс остановлен» / переходные).</summary>
+    public string DashboardHeadlineText
+    {
+        get => _dashboardHeadlineText;
+        private set => SetField(ref _dashboardHeadlineText, value);
+    }
+
+    /// <summary>Баннер проблемы (одна причина + одно действие); null — проблемы нет.</summary>
+    public ProblemBanner? DashboardProblemBanner => _dashboardProblemBanner;
+
+    public RelayCommand DashboardProblemActionCommand { get; }
+
+    /// <summary>Вид графа главной: схема или таблица потоков (тот же выбор строки/подробности).</summary>
+    public DashboardDisplayMode DashboardDisplayMode
+    {
+        get => _dashboardDisplayMode;
+        set => SetField(ref _dashboardDisplayMode, value);
+    }
+
+    public RelayCommandParam<DashboardDisplayMode> SetDashboardDisplayModeCommand { get; }
+
+    public RelayCommand CloseGraphDetailsCommand { get; }
+
+    /// <summary>Выбранная строка таблицы потоков (подробности линии).</summary>
+    public DashboardFlowRow? SelectedFlowRow
+    {
+        get => _selectedFlowRow;
+        set
+        {
+            if (SetField(ref _selectedFlowRow, value))
+            {
+                SelectedGraphVertexId = null;
+                GraphDetailText = value is null
+                    ? _graphDetailText
+                    : BuildFlowDetails(value);
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsGraphDetailsOpen)));
+            }
+        }
+    }
+
+    /// <summary>Панель подробностей открыта (выбрана вершина графа или строка таблицы).</summary>
+    public bool IsGraphDetailsOpen => SelectedGraphVertexId is not null || _selectedFlowRow is not null;
+
+    /// <summary>Панель подробностей закрыта (Esc): выбор снят, фокус — графу главной.</summary>
+    public event Action? GraphDetailsClosed;
+
+    public void CloseGraphDetails()
+    {
+        var wasOpen = IsGraphDetailsOpen;
+        SelectedGraphVertexId = null;
+        _selectedFlowRow = null;
+        if (wasOpen)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsGraphDetailsOpen)));
+            GraphDetailsClosed?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Подробности выбранной линии: путь, источник данных, время наблюдения.
+    /// Неизвестный путь — «Путь неизвестен», исходный тег relay — в тексте.
+    /// </summary>
+    public static string BuildFlowDetails(DashboardFlowRow row)
+    {
+        var path = row.UpstreamTag.Length == 0 ? "Путь неизвестен" : ViaLabel(row.UpstreamTag);
+        return $"цель: {row.Target}:{row.Port} ({row.Protocol})\n"
+            + $"путь: {path}"
+            + (row.UpstreamTag.Length == 0 ? string.Empty : ", тег relay: " + row.UpstreamTag) + "\n"
+            + $"источник данных: {BypassTray.Application.Graph.GraphBuilder.SourcesConnections}\n"
+            + $"время наблюдения: {(row.AgeMs > 0 ? row.AgeMs + " мс (age_ms)" : "нет данных")}\n"
+            + $"скорость: {row.Rate}; объём: {row.Volume}";
+    }
+
+    /// <summary>Для Unit-тестов: поставщик графа VM (условия опроса, видимость).</summary>
+    internal BypassTray.Application.Graph.GraphProvider TestGraphProvider => _graph;
+
     /// <summary>Виджет «Статус и подключение»: профиль, режим, узел.</summary>
     public string DashboardProfileText
     {
@@ -2417,7 +2527,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     /// <summary>Строка потока живого виджета «Граф сети».</summary>
-    public sealed record DashboardFlowRow(string Target, string Via, string Rate, string Volume, string Age);
+    /// <summary>Строка таблицы потоков главной (этап 3): та же выборка, что у графа.</summary>
+    public sealed record DashboardFlowRow(
+        string FlowId, string Target, int Port, string Protocol,
+        string Via, string UpstreamTag, string Rate, string Volume, string Age, long AgeMs);
 
     /// <summary>Выбор каталога ядра (диалог в code-behind).</summary>
     public void SetCoreDir(string path) => CoreDirText = path;
@@ -2554,28 +2667,38 @@ public sealed class MainViewModel : INotifyPropertyChanged
         TrafficPoints = _graph.Traffic;
         if (SelectedGraphVertexId is { } id && model.Vertices.All(v => v.Id != id))
             SelectedGraphVertexId = null;
-        UpdateDashboardGraph(model);
+        RefreshDashboardGraphState();
     }
 
-    /// <summary>Живой виджет «Граф сети» на главной: потоки, подписи «куда» и «через что», скорость, объём.</summary>
-    private void UpdateDashboardGraph(BypassTray.Application.Graph.GraphModel model)
+    /// <summary>
+    /// Состояние графа главной (этап 3): строки таблицы потоков, текст пустого состояния
+    /// (явно различимые случаи), время последнего ответа, метка устаревшего снимка.
+    /// </summary>
+    private void RefreshDashboardGraphState()
     {
         var flows = _graph.CurrentFlows;
         DashboardFlows =
         [
-            .. flows.Take(12).Select(f => new DashboardFlowRow(
-                $"{f.Target}:{f.Port}",
-                ViaLabel(f.Upstream),
-                FormatRate(f.RxRate, f.TxRate),
-                FormatBytes(f.RxBytes + f.TxBytes),
-                f.AgeMs > 0 ? $"{f.AgeMs / 1000.0:F0} с" : "—")),
+            .. flows.Select(f => new DashboardFlowRow(
+                f.FlowId, f.Target, f.Port, f.Protocol,
+                ViaLabel(f.Upstream), f.Upstream,
+                FormatRate(f.RxRate, f.TxRate), FormatBytes(f.RxBytes + f.TxBytes),
+                f.AgeMs > 0 ? $"{f.AgeMs / 1000.0:F0} с" : "—", f.AgeMs)),
         ];
-        DashboardGraphUpdatedText = "обновлено " + model.BuiltAt.ToLocalTime().ToString("HH:mm:ss");
-        DashboardGraphEmptyText = !_gateway.IsConnected
-            ? "Подключитесь, чтобы видеть трафик."
-            : flows.Count == 0
-                ? "Нет активных потоков через ядро. Напрямую (вне ядра) трафик не отображается — ядро видит только потоки через себя."
-                : string.Empty;
+        if (SelectedFlowRow is { } selected)
+        {
+            // Строка могла измениться (скорость/давность); выбор линии сохранён, данные свежие.
+            SelectedFlowRow = DashboardFlows.FirstOrDefault(r => r.FlowId == selected.FlowId);
+        }
+        var sessionRunning = _gateway.CurrentSnapshot.SessionState is "running" or "degraded";
+        var state = BypassTray.Application.Graph.GraphDisplayStateModel.Resolve(
+            _gateway.IsConnected, sessionRunning, flows.Count, IsViewPaused);
+        DashboardGraphEmptyText = BypassTray.Application.Graph.GraphDisplayStateModel.EmptyText(
+            state, _graph.IsStale, _graph.LastSuccessAt);
+        DashboardGraphUpdatedText = _graph.Current is { } model
+            ? "последний ответ: " + model.BuiltAt.ToLocalTime().ToString("HH:mm:ss")
+              + (_graph.IsStale ? " · устарел" : string.Empty)
+            : "последний ответ: нет данных";
     }
 
     /// <summary>«Через что»: только подтверждаемые теги relay ядра; неизвестный — «неизвестно».</summary>
@@ -2604,6 +2727,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public void OnGraphVertexClicked(string vertexId)
     {
         SelectedGraphVertexId = vertexId;
+        _selectedFlowRow = null; // выбор вершины графа снимает выбор строки таблицы
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsGraphDetailsOpen)));
         var vertex = GraphModel?.Vertices.FirstOrDefault(v => v.Id == vertexId);
         if (vertex is null)
         {
@@ -2666,6 +2791,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         GraphDiffText = IsViewPaused
             ? "Вид на паузе: визуализация остановлена, подписка на события работает; при возврате — свежий снимок."
             : string.Empty;
+        RefreshDashboardGraphState(); // «Отображение приостановлено» — различимое состояние графа
     }
 
     private async Task RunCompareViewAsync()
@@ -5115,6 +5241,13 @@ public enum GraphViewMode
 {
     Paths,
     Traffic,
+}
+
+/// <summary>Вид графа главной (этап 3): схема или таблица потоков — один выбор строки/подробности.</summary>
+public enum DashboardDisplayMode
+{
+    Graph,
+    Table,
 }
 
 /// <summary>Строка экрана «Испытания»: сценарий T01..T19 (каталог Application.Testing).</summary>

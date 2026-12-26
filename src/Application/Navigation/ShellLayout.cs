@@ -18,6 +18,10 @@ public enum EscOutcome
 {
     CloseNav,
     CloseCard,
+
+    /// <summary>Закрыть панель подробностей выбранной линии графа (этап 3).</summary>
+    CloseGraphDetails,
+
     Deselect,
 }
 
@@ -56,12 +60,20 @@ public static class ShellLayout
     /// <summary>
     /// Приоритет Esc: раскрытая навигация → карточка деталей → выбор; закрывать нечего — null.
     /// </summary>
-    public static EscOutcome? ResolveEsc(bool navExpanded, bool cardExpanded, bool hasSelection)
+    public static EscOutcome? ResolveEsc(bool navExpanded, bool cardExpanded, bool hasSelection) =>
+        ResolveEsc(navExpanded, cardExpanded, false, hasSelection);
+
+    /// <summary>
+    /// Приоритет Esc: раскрытая навигация → карточка деталей → панель подробностей графа → выбор.
+    /// </summary>
+    public static EscOutcome? ResolveEsc(bool navExpanded, bool cardExpanded, bool graphDetailsOpen, bool hasSelection)
     {
         if (navExpanded)
             return EscOutcome.CloseNav;
         if (cardExpanded)
             return EscOutcome.CloseCard;
+        if (graphDetailsOpen)
+            return EscOutcome.CloseGraphDetails;
         if (hasSelection)
             return EscOutcome.Deselect;
         return null;

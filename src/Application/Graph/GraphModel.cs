@@ -63,7 +63,14 @@ public sealed record GraphModel(
     IReadOnlyList<GraphObservation> Observations,
     IReadOnlyList<string> Sources,
     string? InstanceId,
-    DateTimeOffset BuiltAt);
+    DateTimeOffset BuiltAt)
+{
+    /// <summary>
+    /// Снимок устарел: последний опрос завершился без свежих данных (нет связи с ядром, ошибка).
+    /// Последний успешный снимок при ошибке помечается устаревшим (текст/метка в UI).
+    /// </summary>
+    public bool IsStale { get; init; }
+}
 
 /// <summary>
 /// Поток из connections.list. Контракт (docs/api.md, пассивная аналитика):

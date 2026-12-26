@@ -28,6 +28,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
     private string _coreVersionText = "версия: нет данных";
     private string _coreStatusText = "Поиск ядра не выполнялся.";
     private string _dataDirText = string.Empty;
+    private string _dataDirCheckText = string.Empty;
     private string _coreRunningText = string.Empty;
     private IReadOnlyList<WizardComponentRow> _componentRows = [];
     private IReadOnlyList<WizardCheckRow> _checkRows = [];
@@ -108,7 +109,31 @@ public sealed class WizardViewModel : INotifyPropertyChanged
     public string DataDirText
     {
         get => _dataDirText;
-        set => SetField(ref _dataDirText, value);
+        set
+        {
+            if (SetField(ref _dataDirText, value))
+                _ = ProbeDataDirAsync();
+        }
+    }
+
+    /// <summary>Результат проверки доступности каталога данных (папка/права) и следующий шаг.</summary>
+    public string DataDirCheckText
+    {
+        get => _dataDirCheckText;
+        private set => SetField(ref _dataDirCheckText, value);
+    }
+
+    /// <summary>Проверка доступности каталога: существует/создаётся, права на запись.</summary>
+    private async Task ProbeDataDirAsync()
+    {
+        var path = DataDirText;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            DataDirCheckText = string.Empty;
+            return;
+        }
+        var result = await Task.Run(() => DataDirProbe.Probe(path));
+        DataDirCheckText = DataDirProbe.Describe(result);
     }
 
     public string CoreRunningText
@@ -195,6 +220,9 @@ public sealed class WizardViewModel : INotifyPropertyChanged
     {
         _controller.Next();
         RaiseStepChanged();
+        // Шаг «Ядро»: сразу проверяем доступность каталога данных (папка/права).
+        if (CurrentStep == OnboardingStep.Core)
+            await ProbeDataDirAsync();
         if (CurrentStep == OnboardingStep.Components && ComponentRows.Count == 0)
             await ScanComponentsAsync();
         if (CurrentStep == OnboardingStep.Done)
@@ -338,7 +366,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
             var tunUp = tunState is "up" or "running" or "ok";
             rows.Add(new WizardCheckRow("TUN",
                 tunUp ? WizardCheckSeverity.Ok : WizardCheckSeverity.Warn,
-                tunUp ? "TUN доступен" : "необязательно: TUN требует прав администратора (права GUI не повышаются)"));
+                tunUp ? "TUN доступен" : "необязательно: " + UacNotice.TunUnavailable));
 
             var modules = await _gateway.InvokeAsync("modules.list", null, CancellationToken.None);
             var moduleCount = (modules?["modules"] as System.Text.Json.Nodes.JsonArray)?.Count ?? 0;

@@ -131,6 +131,19 @@
                         <Button DockPanel.Dock="Right" Content="Изменить…" Padding="10,4" Margin="8,0,0,0" Command="{Binding ChangeDataDirCommand}"/>
                         <TextBox Text="{Binding DataDirText, UpdateSourceTrigger=PropertyChanged}"/>
                     </DockPanel>
+                    <!-- Результат проверки доступности каталога (папка/права) и следующий шаг -->
+                    <TextBlock Text="{Binding DataDirCheckText}" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="11">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Visible"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DataDirCheckText}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                     <TextBlock Text="По умолчанию — %LOCALAPPDATA%\BypassTray\data (создаётся при необходимости)."
                                TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,0"/>
                 </StackPanel>
