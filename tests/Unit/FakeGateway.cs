@@ -40,7 +40,6 @@ public sealed class FakeGateway : ICoreGateway
     public CoreConnectionState State { get; set; } = CoreConnectionState.Connected;
     public AppSnapshot CurrentSnapshot => Snapshot;
     public event Action<AppSnapshot>? SnapshotChanged { add { } remove { } }
-    public event Action<CoreEvent>? CoreEventReceived { add { } remove { } }
     public StaleDraft? Draft { get; set; }
     public DaemonLaunchProposal? LaunchProposal => null;
 
@@ -49,6 +48,17 @@ public sealed class FakeGateway : ICoreGateway
         if (SnapshotSequence.Count > 0)
             Snapshot = SnapshotSequence.Dequeue();
         return Task.FromResult(Snapshot);
+    }
+
+    /// <summary>Счётчики подписок на события ядра (этап 6: подписки не должны расти при циклах видимости).</summary>
+    public int CoreEventReceivedAdds { get; private set; }
+    public int CoreEventReceivedRemoves { get; private set; }
+    private Action<CoreEvent>? _coreEventReceived;
+
+    public event Action<CoreEvent>? CoreEventReceived
+    {
+        add { CoreEventReceivedAdds++; _coreEventReceived += value; }
+        remove { CoreEventReceivedRemoves++; _coreEventReceived -= value; }
     }
 
     public Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken) =>

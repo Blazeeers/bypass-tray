@@ -74,12 +74,18 @@ public sealed class GraphCanvas : FrameworkElement
         new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
     private readonly Dictionary<string, Point> _positions = [];
-    private readonly GraphAnimationState _anim = new();
+    private readonly GraphAnimationState _anim;
     private double _scale = 1;
     private bool _renderLoop;
 
-    public GraphCanvas()
+    public GraphCanvas() : this(null)
     {
+    }
+
+    /// <summary>Для Unit-тестов: внедрённые часы анимаций (детерминированный тайминг).</summary>
+    internal GraphCanvas(Func<DateTime>? clock)
+    {
+        _anim = new GraphAnimationState(clock);
         // Подписки на CompositionTarget.Rendering НЕТ в покое: рендер-цикл включается
         // только пока есть активные анимации (EnsureRenderLoop) и выключается по завершении.
         Unloaded += (_, _) => StopRenderLoop();

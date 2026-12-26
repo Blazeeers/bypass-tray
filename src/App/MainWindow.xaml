@@ -213,7 +213,8 @@
                                                          Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                          CommandParameter="{Binding Screen}"
                                                          IsChecked="{Binding IsSelected, Mode=OneWay}"
-                                                         Background="{Binding IsSelected, Converter={StaticResource SelectedToBrush}}">
+                                                         Background="{Binding IsSelected, Converter={StaticResource SelectedToBrush}}"
+                                                         AutomationProperties.Name="{Binding Title}">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>

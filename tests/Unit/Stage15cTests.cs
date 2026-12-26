@@ -89,7 +89,14 @@ public class Stage15cTests
     {
         RunOnSta(() =>
         {
-            var canvas = new GraphCanvas();
+            // Детерминированный тайминг: внедрённые часы вместо Thread.Sleep + реального
+            // DateTime.UtcNow. Реальные часы не монотонны (шаг системных часов назад во
+            // время Sleep), и зазор Sleep(400) против AppearMs=350 был бы хрупким —
+            // причина флакаемости этапа 4. Проверки те же: цикл включается на время
+            // анимаций, завершившаяся анимация даёт финальный кадр и стоп, покой не
+            // перерисовывается и не перезапускает цикл.
+            var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var canvas = new GraphCanvas(() => now);
             Assert.False(canvas.IsRenderLoopRunning);
 
             canvas.Animations.MarkAppeared("v1");
@@ -97,11 +104,11 @@ public class Stage15cTests
             Assert.True(canvas.IsRenderLoopRunning);
 
             var invalidations = 0;
-            canvas.StepAnimations(() => invalidations++); // анимация ещё идёт
+            canvas.StepAnimations(() => invalidations++); // анимация ещё идёт (часы не продвинуты)
             Assert.Equal(1, invalidations);
             Assert.True(canvas.IsRenderLoopRunning);
 
-            Thread.Sleep(400); // > AppearMs (реальные часы)
+            now = now.AddMilliseconds(GraphAnimationState.AppearMs + 50); // анимация завершена
             canvas.StepAnimations(() => invalidations++); // завершившаяся: финальный кадр, затем стоп
             Assert.Equal(2, invalidations);
             Assert.False(canvas.IsRenderLoopRunning);

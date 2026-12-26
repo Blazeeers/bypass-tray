@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -3533,18 +3534,33 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ComponentFacts Facts,
         ComponentPrimaryAction PrimaryAction)
     {
-        public static ComponentCardView FromRow(WizardComponentRow row, ComponentFacts facts) => new(
-            row.ComponentId,
-            row.Title,
-            row.StateText,
-            row.Found ? (row.IsInstalled ? "Ok" : "Warn") : "Error",
-            row.DetailText,
-            row.IsServiceModule,
-            row.HasDownloadSource,
-            row.IsInstalled,
-            row.Found,
-            facts,
-            ResolvePrimaryAction(row));
+        public static ComponentCardView FromRow(WizardComponentRow row, ComponentFacts facts)
+        {
+            // Статус-подпись не противоречит факту «файлы» (этап 5): до поиска факт —
+            // «нет данных», а не «не найден» (легаси-подпись row.StateText молча
+            // писала «не найден» до выполнения поиска). После поиска — как раньше.
+            var (stateText, stateKind) = facts.Files.State switch
+            {
+                FactState.Yes => (row.IsInstalled ? "установлен" : "найден", row.IsInstalled ? "Ok" : "Warn"),
+                FactState.No => ("не найден", "Error"),
+                _ => ("нет данных", "Info"),
+            };
+            var detailText = facts.Files.State == FactState.NoData
+                ? "поиск компонентов не выполнялся — нажмите «Найти»"
+                : row.DetailText;
+            return new ComponentCardView(
+                row.ComponentId,
+                row.Title,
+                stateText,
+                stateKind,
+                detailText,
+                row.IsServiceModule,
+                row.HasDownloadSource,
+                row.IsInstalled,
+                row.Found,
+                facts,
+                ResolvePrimaryAction(row));
+        }
 
         /// <summary>Основное действие — следующий шаг установки (по возможностям ядра/загрузки).</summary>
         private static ComponentPrimaryAction ResolvePrimaryAction(WizardComponentRow row)
@@ -4371,9 +4387,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         // Форма создания: пользователь даёт название, идентификатор составляется и проверяется валидатором.
         var name = NewProfileName.Trim();
-        if (name.Length == 0 || name.Length > 128)
+        // Ядро проверяет длину имени в БАЙТАХ UTF-8 (128): кириллица — 2 байта на символ.
+        // Проверка по символам пропускала бы имена, которые ядро отклоняет как INVALID_PARAMS.
+        if (name.Length == 0 || Encoding.UTF8.GetByteCount(name) > 128)
         {
-            ActionErrorText = "Название профиля: непустая строка до 128 символов.";
+            ActionErrorText = "Название профиля: непустая строка до 128 байтов UTF-8 "
+                + "(латиница — 128 символов, кириллица — 64).";
             return;
         }
         var id = RoutingProfileIds.Generate(name, _profilesData.Profiles.Keys);
@@ -4409,9 +4428,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (SelectedProfile is not { } profile)
             return;
         var newName = RenameNameText.Trim();
-        if (newName.Length == 0 || newName.Length > 128)
+        if (newName.Length == 0 || Encoding.UTF8.GetByteCount(newName) > 128)
         {
-            ActionErrorText = "Имя профиля: непустая строка до 128 символов.";
+            ActionErrorText = "Имя профиля: непустая строка до 128 байтов UTF-8 "
+                + "(латиница — 128 символов, кириллица — 64).";
             return;
         }
         ActionErrorText = string.Empty;
