@@ -175,6 +175,36 @@
                             <Button Content="Обновить профили" Padding="8,2" Margin="8,0,0,0"
                                     Command="{Binding RefreshProfilesCommand}"/>
                         </DockPanel>
+                        <!-- P2-6: состав группы «Избранные профили» — правки идут в черновик конструктора. -->
+                        <StackPanel Margin="0,4,0,0"
+                                    Visibility="{Binding SelectedItem.IsProfilesKind, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="Профили в группе" FontWeight="SemiBold" Margin="0,2,0,2"/>
+                            <TextBlock Text="Отмеченные профили показываются группой на главной в этом порядке; снятая отметка убирает профиль из группы, сам профиль не удаляется."
+                                       FontSize="11" Foreground="{DynamicResource Text.Tertiary}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                            <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding SelectedItem.GroupMembers}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel LastChildFill="True" Margin="0,1">
+                                                <Button DockPanel.Dock="Right" Content="↓" Padding="6,0" Margin="4,0,0,0"
+                                                        Command="{Binding DataContext.MoveGroupMemberDownCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Visibility="{Binding CanMoveDown, Converter={StaticResource BoolToVisibleCollapsed}}"
+                                                        ToolTip="Вниз в порядке группы"/>
+                                                <Button DockPanel.Dock="Right" Content="↑" Padding="6,0" Margin="4,0,0,0"
+                                                        Command="{Binding DataContext.MoveGroupMemberUpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Visibility="{Binding CanMoveUp, Converter={StaticResource BoolToVisibleCollapsed}}"
+                                                        ToolTip="Вверх в порядке группы"/>
+                                                <CheckBox IsChecked="{Binding IsIncluded, Mode=TwoWay}" Margin="0,2">
+                                                    <TextBlock Text="{Binding Name}"/>
+                                                </CheckBox>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </StackPanel>
                         <DockPanel LastChildFill="True" Margin="0,4,0,0"
                                    Visibility="{Binding SelectedItem.IsActionKind, Converter={StaticResource BoolToVisibility}}">
                             <TextBlock DockPanel.Dock="Left" Text="Действие:" VerticalAlignment="Center" Width="120"/>

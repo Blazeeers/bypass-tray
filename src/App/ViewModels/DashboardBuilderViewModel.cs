@@ -61,6 +61,14 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
         RenameActiveLayoutCommand = new RelayCommand(() => RenameActiveLayout(RenameName()));
         DeleteActiveLayoutCommand = new RelayCommand(DeleteActiveLayout);
         ResetActiveLayoutCommand = new RelayCommand(ResetActiveLayout);
+        MoveGroupMemberUpCommand = new RelayCommandParam<BuilderGroupMemberView>(m => MoveGroupMember(m.InstanceId, m.ProfileId, -1), _ => true);
+        MoveGroupMemberDownCommand = new RelayCommandParam<BuilderGroupMemberView>(m => MoveGroupMember(m.InstanceId, m.ProfileId, +1), _ => true);
+        // P2-6: список состава группы пересобирается после обновления профилей (кнопка «Обновить профили»).
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.Profiles))
+                Raise(nameof(SelectedItem));
+        };
     }
 
     private string CopyName() =>
@@ -149,6 +157,8 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
     public RelayCommand RenameActiveLayoutCommand { get; }
     public RelayCommand DeleteActiveLayoutCommand { get; }
     public RelayCommand ResetActiveLayoutCommand { get; }
+    public RelayCommandParam<BuilderGroupMemberView> MoveGroupMemberUpCommand { get; }
+    public RelayCommandParam<BuilderGroupMemberView> MoveGroupMemberDownCommand { get; }
 
     /// <summary>«Готово»: атомарное применение копии конструктора (MainViewModel.ApplyBuilderDraft); неуспех — ошибка записи.</summary>
     public event Func<IReadOnlyList<DashboardLayoutDef>, string, DashboardLayoutDef, MainViewModel.BuilderApplyResult>? SaveRequested;
@@ -390,6 +400,48 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
     {
         var item = DashboardLayoutOps.FindItem(_draft, instanceId);
         return item is null ? string.Empty : string.Join(", ", DashboardOptions.GetStringList(item, "actionIds"));
+    }
+
+    // --- P2-6: состав группы «Избранные профили» (правки — в копию черновика) ---
+
+    /// <summary>
+    /// Отметка профиля в группе: profileIds черновика (добавление в конец / удаление).
+    /// При добавлении первого профиля элемент без «source» получает текущий каталог данных.
+    /// </summary>
+    public void SetGroupMemberIncluded(string instanceId, string profileId, bool include)
+    {
+        var item = DashboardLayoutOps.FindItem(_draft, instanceId);
+        if (item is null)
+            return;
+        var ids = DashboardOptions.GetStringList(item, "profileIds").ToList();
+        if (include ? ids.Contains(profileId) : !ids.Contains(profileId))
+            return; // состояние уже такое — правки нет
+        if (include)
+            ids.Add(profileId);
+        else
+            ids.Remove(profileId);
+        PushUndo();
+        item.Options["profileIds"] = new System.Text.Json.Nodes.JsonArray([.. ids.Select(id => (System.Text.Json.Nodes.JsonNode)id)]);
+        if (include && ids.Count == 1 && DashboardOptions.GetString(item, "source") is null)
+            DashboardOptions.SetString(item, "source", _vm.CurrentProfileSource);
+        RaiseAll();
+    }
+
+    /// <summary>Переставить профиль в порядке группы черновика (в пределах списка).</summary>
+    public void MoveGroupMember(string instanceId, string profileId, int delta)
+    {
+        var item = DashboardLayoutOps.FindItem(_draft, instanceId);
+        if (item is null)
+            return;
+        var ids = DashboardOptions.GetStringList(item, "profileIds").ToList();
+        var index = ids.IndexOf(profileId);
+        var target = index + delta;
+        if (index < 0 || target < 0 || target >= ids.Count)
+            return;
+        PushUndo();
+        (ids[index], ids[target]) = (ids[target], ids[index]);
+        item.Options["profileIds"] = new System.Text.Json.Nodes.JsonArray([.. ids.Select(id => (System.Text.Json.Nodes.JsonNode)id)]);
+        RaiseAll();
     }
 
     // --- пикер профилей и действий ---
@@ -690,6 +742,28 @@ public sealed class BuilderItemView
         set => _owner.SetActionIds(InstanceId, value);
     }
 
+    /// <summary>
+    /// P2-6: состав группы «Избранные профили»: отмеченные в порядке profileIds черновика,
+    /// затем остальные в порядке списка профилей. Список пересобирается после каждой правки.
+    /// </summary>
+    public IReadOnlyList<BuilderGroupMemberView> GroupMembers
+    {
+        get
+        {
+            var ids = DashboardOptions.GetStringList(_item, "profileIds");
+            var result = new List<BuilderGroupMemberView>();
+            for (var i = 0; i < ids.Count; i++)
+            {
+                if (_owner.ProfileOptions.FirstOrDefault(p => p.Id == ids[i]) is { } profile)
+                    result.Add(new BuilderGroupMemberView(_owner, InstanceId, profile.Id, profile.Name,
+                        true, i > 0, i < ids.Count - 1));
+            }
+            foreach (var profile in _owner.ProfileOptions.Where(p => !ids.Contains(p.Id)))
+                result.Add(new BuilderGroupMemberView(_owner, InstanceId, profile.Id, profile.Name, false, false, false));
+            return result;
+        }
+    }
+
     public IReadOnlyList<RoutingProfileView> ProfileOptions => _owner.ProfileOptions;
     public IReadOnlyList<DashboardAction> ActionOptions => _owner.ActionOptions;
 
@@ -697,4 +771,45 @@ public sealed class BuilderItemView
     public void Remove() => _owner.RemoveSelected();
     public void Move(int delta) { _owner.SelectItem(InstanceId); _owner.MoveSelected(delta); }
     public void SetSpan(DashboardSpan span) => _owner.SetSpan(InstanceId, span);
+}
+
+/// <summary>
+/// P2-6: строка состава группы «Избранные профили» в конструкторе: отметка членства
+/// и позиция в её порядке. Отметка и стрелки — правки черновика (PushUndo до изменения);
+/// список пересобирается после каждой правки (RaiseAll → SelectedItem).
+/// </summary>
+public sealed class BuilderGroupMemberView
+{
+    private readonly DashboardBuilderViewModel _owner;
+    private bool _isIncluded;
+
+    public BuilderGroupMemberView(DashboardBuilderViewModel owner, string instanceId, string profileId,
+        string name, bool isIncluded, bool canMoveUp, bool canMoveDown)
+    {
+        _owner = owner;
+        InstanceId = instanceId;
+        ProfileId = profileId;
+        Name = name;
+        _isIncluded = isIncluded;
+        CanMoveUp = canMoveUp;
+        CanMoveDown = canMoveDown;
+    }
+
+    public string InstanceId { get; }
+    public string ProfileId { get; }
+    public string Name { get; }
+    public bool CanMoveUp { get; }
+    public bool CanMoveDown { get; }
+
+    public bool IsIncluded
+    {
+        get => _isIncluded;
+        set
+        {
+            if (_isIncluded == value)
+                return;
+            _isIncluded = value;
+            _owner.SetGroupMemberIncluded(InstanceId, ProfileId, value);
+        }
+    }
 }

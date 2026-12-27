@@ -552,7 +552,7 @@
                                                                     Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                     CommandParameter="{Binding DataContext.ProfilesScreen, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                     Visibility="{Binding ProfilesGroup.HasSelection, Converter={StaticResource BoolToCollapsed}}"
-                                                                    ToolTip="Нет избранного — экран «Профили»: «Закрепить на главной»"/>
+                                                                    ToolTip="Нет избранного — экран «Профили»: блок «Избранные профили»"/>
                                                         </StackPanel>
 
                                                         <!-- Кнопка действия: опасное действие — красная подпись (цвет + текст) -->

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -212,6 +213,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private DashboardBuilderViewModel? _dashboardBuilder;
     private IReadOnlyList<LayoutOption> _pinLayoutOptions = [];
     private string? _selectedPinLayoutId;
+    // P2-6: строки блока «Избранные профили» экрана «Профили» (пересборка — смена вида,
+    // обновление профилей, каждое изменение группы).
+    private ObservableCollection<ProfileGroupPickView> _groupPickItems = [];
 
     // --- этап 5: граф и инспектор маркеров ---
     private readonly BypassTray.Application.Graph.GraphProvider _graph;
@@ -373,6 +377,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DashboardProfileRebindCommand = new RelayCommandParam<DashboardProfileTileView>(RebindDashboardProfile, _ => true);
         DashboardActionRunCommand = new RelayCommandParam<DashboardActionTileView>(RunDashboardActionButton, _ => true);
         PinProfileToHomeCommand = new RelayCommand(RunPinProfileToHome, () => SelectedProfile is not null);
+        GroupPickMoveUpCommand = new RelayCommandParam<ProfileGroupPickView>(p => MoveGroupPick(p.ProfileId, -1), _ => true);
+        GroupPickMoveDownCommand = new RelayCommandParam<ProfileGroupPickView>(p => MoveGroupPick(p.ProfileId, +1), _ => true);
         BuildDashboardActionSources();
 
         // --- этап 13: компоненты, мастер первого запуска ---
@@ -644,8 +650,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string? SelectedPinLayoutId
     {
         get => _selectedPinLayoutId;
-        set => SetField(ref _selectedPinLayoutId, value);
+        set { if (SetField(ref _selectedPinLayoutId, value)) RebuildGroupPickItems(); }
     }
+
+    /// <summary>
+    /// P2-6: строки блока «Избранные профили» экрана «Профили»: отмеченные (в группе выбранного
+    /// вида) в порядке profileIds, затем остальные в порядке списка профилей.
+    /// </summary>
+    public ObservableCollection<ProfileGroupPickView> GroupPickItems => _groupPickItems;
 
     /// <summary>Список элементов активной раскладки для панели «Что показывать» (чекбоксы + порядок).</summary>
     public IReadOnlyList<WidgetOption> WidgetOptions
@@ -673,6 +685,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommandParam<DashboardProfileTileView> DashboardProfileRebindCommand { get; }
     public RelayCommandParam<DashboardActionTileView> DashboardActionRunCommand { get; }
     public RelayCommand PinProfileToHomeCommand { get; }
+    public RelayCommandParam<ProfileGroupPickView> GroupPickMoveUpCommand { get; }
+    public RelayCommandParam<ProfileGroupPickView> GroupPickMoveDownCommand { get; }
 
     /// <summary>Вид для выбора («Закрепить на главной», конструктор): готовый или пользовательский.</summary>
     public sealed record LayoutOption(string Id, string Name, bool IsActive)
@@ -3161,6 +3175,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             DashboardLayoutOps.RemoveItem(layout, tile.InstanceId);
         }
         RebuildDashboard();
+        RebuildGroupPickItems();
         ShowToast("Плитка откреплена; профиль не удалён.", ToastKind.Info);
     }
 
@@ -3190,6 +3205,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DashboardOptions.SetString(item, "source", CurrentProfileSource);
         RebuildDashboard();
         RefreshDashboardTiles();
+        RebuildGroupPickItems();
         DashboardProfileStatusText = $"Плитка «{tile.Label}» привязана к текущему каталогу данных.";
     }
 
@@ -3213,6 +3229,103 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _clientSettings.Dashboard.ActiveLayoutId = layout.Id;
         RebuildDashboard();
         ShowToast($"Профиль «{profile.Name}» закреплён в виде «{layout.Name}».", ToastKind.Success);
+    }
+
+    // --- P2-6: блок «Избранные профили» экрана «Профили» (группа kind=profiles) ---
+
+    /// <summary>
+    /// Вид-цель блока «Избранные профили» — тот же, куда закрепляет «Закрепить на главной»
+    /// (SelectedPinLayoutId, иначе активный). Готовый вид материализуется копией (правка
+    /// пресета не ломает шаблон), выбор закрепления — за копией.
+    /// </summary>
+    private DashboardLayoutDef EnsurePinTargetLayout()
+    {
+        var layoutId = SelectedPinLayoutId ?? ActiveLayoutId;
+        var existing = DashboardLayoutOps.FindLayout(_clientSettings.Dashboard, layoutId);
+        if (existing is not null)
+            return existing;
+        var layout = DashboardLayoutOps.EnsureEditable(_clientSettings.Dashboard, layoutId);
+        SelectedPinLayoutId = layout.Id;
+        return layout;
+    }
+
+    /// <summary>Вид-цель без записи (для пересборки строк): пользовательская раскладка или пресет.</summary>
+    private DashboardLayoutDef? ResolvePinTargetView()
+    {
+        var layoutId = SelectedPinLayoutId ?? ActiveLayoutId;
+        return DashboardLayoutOps.FindLayout(_clientSettings.Dashboard, layoutId)
+            ?? DashboardPresets.Find(layoutId)?.Build();
+    }
+
+    /// <summary>
+    /// Пересобрать строки блока: отмеченные в порядке profileIds группы вида-цели,
+    /// затем остальные в порядке списка профилей.
+    /// </summary>
+    private void RebuildGroupPickItems()
+    {
+        var item = ResolvePinTargetView()?.Items.FirstOrDefault(i => i.Kind == DashboardKindCatalog.ProfilesKind);
+        var included = item is null ? [] : DashboardOptions.GetStringList(item, "profileIds");
+        _groupPickItems.Clear();
+        for (var i = 0; i < included.Count; i++)
+        {
+            if (Profiles.FirstOrDefault(p => p.Id == included[i]) is { } profile)
+                _groupPickItems.Add(new ProfileGroupPickView(profile.Id, profile.Name, true,
+                    i > 0, i < included.Count - 1, include => ToggleGroupPick(profile.Id, include)));
+        }
+        foreach (var profile in Profiles.Where(p => !included.Contains(p.Id)))
+            _groupPickItems.Add(new ProfileGroupPickView(profile.Id, profile.Name, false, false, false,
+                include => ToggleGroupPick(profile.Id, include)));
+    }
+
+    /// <summary>
+    /// P2-6: отметка профиля в группе «Избранные профили» вида-цели. Группа создаётся при
+    /// первой отметке (элемент profiles на всю строку, источник — текущий каталог); profileIds —
+    /// порядок группы. Снятие отметки убирает id (элемент остаётся — пустой список на главной
+    /// показывает «Выбрать профили»); профиль не удаляется. Записей в настройки нет —
+    /// изменение уходит в _clientSettings.Dashboard сразу (сохранение на диск — P2-10).
+    /// </summary>
+    public void ToggleGroupPick(string profileId, bool include)
+    {
+        if (!Profiles.Any(p => p.Id == profileId))
+            return;
+        var layout = EnsurePinTargetLayout();
+        var item = layout.Items.FirstOrDefault(i => i.Kind == DashboardKindCatalog.ProfilesKind);
+        if (item is null)
+        {
+            item = DashboardLayoutOps.AddItem(layout, DashboardKindCatalog.ProfilesKind, DashboardSpan.Full);
+            DashboardOptions.SetString(item, "source", CurrentProfileSource);
+            _clientSettings.Dashboard.ActiveLayoutId = layout.Id;
+        }
+        var ids = DashboardOptions.GetStringList(item, "profileIds").ToList();
+        if (include)
+        {
+            if (ids.Contains(profileId))
+                return;
+            ids.Add(profileId);
+        }
+        else if (!ids.Remove(profileId))
+            return;
+        item.Options["profileIds"] = new JsonArray([.. ids.Select(id => (JsonNode)id)]);
+        RebuildDashboard();
+        RebuildGroupPickItems();
+    }
+
+    /// <summary>P2-6: переставить профиль в порядке группы «Избранные профили» (в пределах списка).</summary>
+    public void MoveGroupPick(string profileId, int delta)
+    {
+        var layout = EnsurePinTargetLayout();
+        var item = layout.Items.FirstOrDefault(i => i.Kind == DashboardKindCatalog.ProfilesKind);
+        if (item is null)
+            return;
+        var ids = DashboardOptions.GetStringList(item, "profileIds").ToList();
+        var index = ids.IndexOf(profileId);
+        var target = index + delta;
+        if (index < 0 || target < 0 || target >= ids.Count)
+            return;
+        (ids[index], ids[target]) = (ids[target], ids[index]);
+        item.Options["profileIds"] = new JsonArray([.. ids.Select(id => (JsonNode)id)]);
+        RebuildDashboard();
+        RebuildGroupPickItems();
     }
 
     /// <summary>Открыть конструктор главной («Настроить главную»): окно показывается App по событию.</summary>
@@ -3276,6 +3389,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             section.ActiveLayoutId = activeLayoutId;
             section.SchemaVersion = DashboardMigrator.CurrentSchemaVersion;
             RebuildDashboard();
+            RebuildGroupPickItems();
             SettingsChanged?.Invoke();
             ShowToast("Главная настроена", ToastKind.Success);
             return new BuilderApplyResult(true, null);
@@ -4344,6 +4458,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             RefreshRuleForm();
             CheckActionExpiry();
             RefreshDashboardTiles();
+            RebuildGroupPickItems();
         }
         catch (CoreCallException ex)
         {
@@ -7042,6 +7157,48 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
 /// <summary>Строка списка профилей на экране «Профили».</summary>
 public sealed record RoutingProfileView(string Id, string Name, int RuleCount, bool IsActive, string Note);
+
+/// <summary>
+/// P2-6: строка блока «Избранные профили» экрана «Профили»: отметка членства в группе
+/// и позиция в её порядке. Отметка уведомляет VM (правка profileIds и пересборка списка);
+/// CanMoveUp/CanMoveDown — позиция внутри группы (строки пересобираются после каждого изменения).
+/// </summary>
+public sealed class ProfileGroupPickView : INotifyPropertyChanged
+{
+    private bool _isIncluded;
+    private readonly Action<bool> _onIncludedChanged;
+
+    public ProfileGroupPickView(string profileId, string name, bool isIncluded,
+        bool canMoveUp, bool canMoveDown, Action<bool> onIncludedChanged)
+    {
+        ProfileId = profileId;
+        Name = name;
+        _isIncluded = isIncluded;
+        CanMoveUp = canMoveUp;
+        CanMoveDown = canMoveDown;
+        _onIncludedChanged = onIncludedChanged;
+    }
+
+    public string ProfileId { get; }
+    public string Name { get; }
+    public bool CanMoveUp { get; }
+    public bool CanMoveDown { get; }
+
+    public bool IsIncluded
+    {
+        get => _isIncluded;
+        set
+        {
+            if (_isIncluded == value)
+                return;
+            _isIncluded = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsIncluded)));
+            _onIncludedChanged(value);
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
 
 /// <summary>P1-3: снимок автоматики из ядра (settings.get → settings.automation).</summary>
 internal sealed record AutoSaved(string Preset, string DefaultPath, string Budget, string Capture, string MaxReady)
