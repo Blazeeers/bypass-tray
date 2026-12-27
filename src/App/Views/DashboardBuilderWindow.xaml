@@ -212,13 +212,111 @@
                                       SelectedValue="{Binding SelectedItem.ActionId, Mode=TwoWay}"
                                       ToolTip="Каталог действий строится из существующих команд (CanExecute)"/>
                         </DockPanel>
-                        <DockPanel LastChildFill="True" Margin="0,4,0,0"
-                                   Visibility="{Binding SelectedItem.IsActionsKind, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock DockPanel.Dock="Left" Text="Действия:" VerticalAlignment="Center" Width="120"/>
+                        <!-- P2-8: панель действий — выбранные строки с поиском, порядком и перетаскиванием; правки — в копию черновика. -->
+                        <StackPanel Margin="0,4,0,0"
+                                    Visibility="{Binding SelectedItem.IsActionsKind, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="Выбрано (в порядке кнопок):" FontWeight="SemiBold" Margin="0,2,0,2"/>
+                            <TextBlock Text="Порядок строк — порядок кнопок на главной: перетаскивайте строки мышью или используйте стрелки; «×» убирает действие из панели."
+                                       FontSize="11" Foreground="{DynamicResource Text.Tertiary}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                            <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding SelectedItem.SelectedActions}"
+                                              AllowDrop="True"
+                                              PreviewMouseLeftButtonDown="SelectedActions_MouseLeftButtonDown"
+                                              PreviewMouseMove="SelectedActions_MouseMove"
+                                              DragOver="SelectedActions_DragOver"
+                                              Drop="SelectedActions_Drop">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel LastChildFill="True" Margin="0,1">
+                                                <Button DockPanel.Dock="Right" Content="×" Padding="6,0" Margin="4,0,0,0"
+                                                        Command="{Binding DataContext.RemoveActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip="Убрать действие из панели"/>
+                                                <Button DockPanel.Dock="Right" Content="↓" Padding="6,0" Margin="4,0,0,0"
+                                                        Command="{Binding DataContext.MoveActionDownCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Visibility="{Binding CanMoveDown, Converter={StaticResource BoolToVisibleCollapsed}}"
+                                                        ToolTip="Вниз в порядке кнопок"/>
+                                                <Button DockPanel.Dock="Right" Content="↑" Padding="6,0" Margin="4,0,0,0"
+                                                        Command="{Binding DataContext.MoveActionUpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Visibility="{Binding CanMoveUp, Converter={StaticResource BoolToVisibleCollapsed}}"
+                                                        ToolTip="Вверх в порядке кнопок"/>
+                                                <StackPanel Orientation="Horizontal" Margin="2,2,0,2">
+                                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsKnown}" Value="False">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Text=" (нет в каталоге)" FontSize="11" Foreground="{DynamicResource Error}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsKnown}" Value="False">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <TextBlock Text="Пока ничего не выбрано — добавьте действие ниже" FontSize="11"
+                                       Foreground="{DynamicResource Text.Tertiary}" Margin="0,2">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedItem.SelectedActions.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="Добавить действие:" FontWeight="SemiBold" Margin="0,6,0,2"/>
                             <TextBox Style="{StaticResource InputField}"
-                                     Text="{Binding SelectedItem.ActionIdsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     ToolTip="Идентификаторы действий через запятую"/>
-                        </DockPanel>
+                                     Text="{Binding SelectedItem.ActionFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Поиск по названию, категории или id"/>
+                            <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
+                                <ItemsControl ItemsSource="{Binding SelectedItem.AvailableActions}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Content="{Binding Title, StringFormat='+ {0}'}" Padding="8,2" Margin="0,1"
+                                                    HorizontalContentAlignment="Left"
+                                                    Command="{Binding DataContext.AddActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}"
+                                                    ToolTip="{Binding Category}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <TextBlock Text="Ничего не найдено" FontSize="11"
+                                       Foreground="{DynamicResource Text.Tertiary}" Margin="0,2">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedItem.AvailableActions.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
             </Grid>

@@ -31,6 +31,7 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
     private string _layoutNameText = string.Empty;
     private string _errorText = string.Empty;
     private string? _selectedViewId;
+    private readonly Dictionary<string, string> _actionFilters = new();
 
     public DashboardBuilderViewModel(MainViewModel vm)
     {
@@ -63,6 +64,10 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
         ResetActiveLayoutCommand = new RelayCommand(ResetActiveLayout);
         MoveGroupMemberUpCommand = new RelayCommandParam<BuilderGroupMemberView>(m => MoveGroupMember(m.InstanceId, m.ProfileId, -1), _ => true);
         MoveGroupMemberDownCommand = new RelayCommandParam<BuilderGroupMemberView>(m => MoveGroupMember(m.InstanceId, m.ProfileId, +1), _ => true);
+        AddActionCommand = new RelayCommandParam<BuilderAvailableActionRow>(a => AddAction(a.InstanceId, a.Id), _ => true);
+        RemoveActionCommand = new RelayCommandParam<BuilderActionRow>(a => RemoveAction(a.InstanceId, a.Id), _ => true);
+        MoveActionUpCommand = new RelayCommandParam<BuilderActionRow>(a => MoveAction(a.InstanceId, a.Id, -1), _ => true);
+        MoveActionDownCommand = new RelayCommandParam<BuilderActionRow>(a => MoveAction(a.InstanceId, a.Id, +1), _ => true);
         // P2-6: список состава группы пересобирается после обновления профилей (кнопка «Обновить профили»).
         _vm.PropertyChanged += (_, e) =>
         {
@@ -159,6 +164,10 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
     public RelayCommand ResetActiveLayoutCommand { get; }
     public RelayCommandParam<BuilderGroupMemberView> MoveGroupMemberUpCommand { get; }
     public RelayCommandParam<BuilderGroupMemberView> MoveGroupMemberDownCommand { get; }
+    public RelayCommandParam<BuilderAvailableActionRow> AddActionCommand { get; }
+    public RelayCommandParam<BuilderActionRow> RemoveActionCommand { get; }
+    public RelayCommandParam<BuilderActionRow> MoveActionUpCommand { get; }
+    public RelayCommandParam<BuilderActionRow> MoveActionDownCommand { get; }
 
     /// <summary>«Готово»: атомарное применение копии конструктора (MainViewModel.ApplyBuilderDraft); неуспех — ошибка записи.</summary>
     public event Func<IReadOnlyList<DashboardLayoutDef>, string, DashboardLayoutDef, MainViewModel.BuilderApplyResult>? SaveRequested;
@@ -385,22 +394,99 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
         RaiseAll();
     }
 
-    public void SetActionIds(string instanceId, string commaSeparated)
+    // --- P2-8: панель действий (правки — в копию черновика; порядок actionIds = порядок кнопок) ---
+
+    /// <summary>Выбранные действия панели черновика (порядок actionIds).</summary>
+    public IReadOnlyList<string> GetActionIds(string instanceId)
+    {
+        var item = DashboardLayoutOps.FindItem(_draft, instanceId);
+        return item is null ? [] : DashboardOptions.GetStringList(item, "actionIds");
+    }
+
+    /// <summary>Добавить действие в конец панели: дубликат и пустой id игнорируются, каталогу неизвестный id не добавляется.</summary>
+    public void AddAction(string instanceId, string actionId)
+    {
+        var item = DashboardLayoutOps.FindItem(_draft, instanceId);
+        if (item is null || string.IsNullOrWhiteSpace(actionId))
+            return;
+        if (!_vm.DashboardActions.Any(a => a.Id == actionId))
+            return; // каталогу неизвестен — не добавляем (кнопки добавления есть только у известных)
+        var ids = DashboardOptions.GetStringList(item, "actionIds").ToList();
+        if (ids.Contains(actionId))
+            return; // дубликат
+        ids.Add(actionId);
+        PushUndo();
+        WriteActionIds(item, ids);
+        RaiseAll();
+    }
+
+    /// <summary>Убрать действие из панели (в т.ч. id, уже лежащий в данных, но неизвестный каталогу).</summary>
+    public void RemoveAction(string instanceId, string actionId)
     {
         var item = DashboardLayoutOps.FindItem(_draft, instanceId);
         if (item is null)
             return;
+        var ids = DashboardOptions.GetStringList(item, "actionIds").ToList();
+        if (!ids.Remove(actionId))
+            return; // такого id нет — правки нет
         PushUndo();
-        var ids = commaSeparated.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        item.Options["actionIds"] = new System.Text.Json.Nodes.JsonArray([.. ids.Select(id => (System.Text.Json.Nodes.JsonNode)id)]);
+        WriteActionIds(item, ids);
         RaiseAll();
     }
 
-    public string GetActionIdsText(string instanceId)
+    /// <summary>Сдвинуть действие в пределах списка панели.</summary>
+    public void MoveAction(string instanceId, string actionId, int delta)
     {
         var item = DashboardLayoutOps.FindItem(_draft, instanceId);
-        return item is null ? string.Empty : string.Join(", ", DashboardOptions.GetStringList(item, "actionIds"));
+        if (item is null)
+            return;
+        var ids = DashboardOptions.GetStringList(item, "actionIds").ToList();
+        var index = ids.IndexOf(actionId);
+        var target = index + delta;
+        if (index < 0 || target < 0 || target >= ids.Count)
+            return;
+        PushUndo();
+        (ids[index], ids[target]) = (ids[target], ids[index]);
+        WriteActionIds(item, ids);
+        RaiseAll();
     }
+
+    /// <summary>Переместить действие на позицию targetIndex итогового списка (drag): вынуть и вставить, зажимая в границы.</summary>
+    public void MoveActionTo(string instanceId, string actionId, int targetIndex)
+    {
+        var item = DashboardLayoutOps.FindItem(_draft, instanceId);
+        if (item is null)
+            return;
+        var ids = DashboardOptions.GetStringList(item, "actionIds").ToList();
+        var from = ids.IndexOf(actionId);
+        if (from < 0)
+            return;
+        var target = Math.Clamp(targetIndex, 0, ids.Count - 1);
+        if (target == from)
+            return; // уже на месте — правки нет
+        PushUndo();
+        ids.RemoveAt(from);
+        ids.Insert(target, actionId);
+        WriteActionIds(item, ids);
+        RaiseAll();
+    }
+
+    /// <summary>Бросок строки на список панели (drag из code-behind): переместить на позицию targetIndex итогового списка.</summary>
+    public void DropAction(string instanceId, string actionId, int targetIndex) =>
+        MoveActionTo(instanceId, actionId, targetIndex);
+
+    /// <summary>Фильтр поиска списка «Добавить действие»: не правка данных — без Undo, только обновить строки.</summary>
+    public void SetActionFilter(string instanceId, string text)
+    {
+        _actionFilters[instanceId] = text;
+        Raise(nameof(SelectedItem));
+    }
+
+    public string GetActionFilter(string instanceId) =>
+        _actionFilters.TryGetValue(instanceId, out var filter) ? filter : string.Empty;
+
+    private static void WriteActionIds(DashboardItemDef item, IReadOnlyList<string> ids) =>
+        item.Options["actionIds"] = new System.Text.Json.Nodes.JsonArray([.. ids.Select(id => (System.Text.Json.Nodes.JsonNode)id)]);
 
     // --- P2-6: состав группы «Избранные профили» (правки — в копию черновика) ---
 
@@ -736,10 +822,57 @@ public sealed class BuilderItemView
         set => _owner.SetActionId(InstanceId, value);
     }
 
-    public string ActionIdsText
+    /// <summary>P2-8: фильтр поиска списка «Добавить действие» (не правка данных).</summary>
+    public string ActionFilter
     {
-        get => _owner.GetActionIdsText(InstanceId);
-        set => _owner.SetActionIds(InstanceId, value);
+        get => _owner.GetActionFilter(InstanceId);
+        set => _owner.SetActionFilter(InstanceId, value);
+    }
+
+    /// <summary>
+    /// P2-8: выбранные действия панели в порядке actionIds черновика; id, неизвестные каталогу,
+    /// — Title = id и IsKnown = false. Список пересобирается после каждой правки (RaiseAll → SelectedItem).
+    /// </summary>
+    public IReadOnlyList<BuilderActionRow> SelectedActions
+    {
+        get
+        {
+            var ids = DashboardOptions.GetStringList(_item, "actionIds");
+            var result = new List<BuilderActionRow>(ids.Count);
+            for (var i = 0; i < ids.Count; i++)
+            {
+                var action = _owner.ActionOptions.FirstOrDefault(a => a.Id == ids[i]);
+                result.Add(new BuilderActionRow(InstanceId, ids[i], action?.Title ?? ids[i],
+                    action is not null, i > 0, i < ids.Count - 1));
+            }
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// P2-8: действия, ещё не входящие в панель, отфильтрованные по ActionFilter
+    /// (подстрока в Title, Id или Category без учёта регистра; пустой фильтр — все).
+    /// </summary>
+    public IReadOnlyList<BuilderAvailableActionRow> AvailableActions
+    {
+        get
+        {
+            var ids = DashboardOptions.GetStringList(_item, "actionIds");
+            var query = ActionFilter.Trim();
+            var result = new List<BuilderAvailableActionRow>();
+            foreach (var action in _owner.ActionOptions)
+            {
+                if (ids.Contains(action.Id))
+                    continue;
+                if (query.Length > 0
+                        && !action.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        && !action.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        && !action.Category.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                result.Add(new BuilderAvailableActionRow(InstanceId, action.Id, action.Title, action.Category));
+            }
+            return result;
+        }
     }
 
     /// <summary>
@@ -812,4 +945,45 @@ public sealed class BuilderGroupMemberView
             _owner.SetGroupMemberIncluded(InstanceId, ProfileId, value);
         }
     }
+}
+
+/// <summary>
+/// P2-8: строка выбранного действия панели в конструкторе: название (для неизвестного каталогу — id)
+/// и позиция в порядке кнопок. Список пересобирается после каждой правки (RaiseAll → SelectedItem).
+/// </summary>
+public sealed class BuilderActionRow
+{
+    public BuilderActionRow(string instanceId, string id, string title, bool isKnown, bool canMoveUp, bool canMoveDown)
+    {
+        InstanceId = instanceId;
+        Id = id;
+        Title = title;
+        IsKnown = isKnown;
+        CanMoveUp = canMoveUp;
+        CanMoveDown = canMoveDown;
+    }
+
+    public string InstanceId { get; }
+    public string Id { get; }
+    public string Title { get; }
+    public bool IsKnown { get; }
+    public bool CanMoveUp { get; }
+    public bool CanMoveDown { get; }
+}
+
+/// <summary>P2-8: строка списка «Добавить действие» (действие, ещё не входящее в панель).</summary>
+public sealed class BuilderAvailableActionRow
+{
+    public BuilderAvailableActionRow(string instanceId, string id, string title, string category)
+    {
+        InstanceId = instanceId;
+        Id = id;
+        Title = title;
+        Category = category;
+    }
+
+    public string InstanceId { get; }
+    public string Id { get; }
+    public string Title { get; }
+    public string Category { get; }
 }
