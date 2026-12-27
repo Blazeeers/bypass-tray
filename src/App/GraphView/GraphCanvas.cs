@@ -29,10 +29,10 @@ public sealed class GraphEdgeClickedEventArgs(GraphEdge edge) : RoutedEventArgs
 /// <summary>
 /// Схематический граф потоков (DrawingVisual): вершины — уровни (цель → захват → решение → исходы),
 /// подписи «куда идёт трафик» и «через что» с причиной, стиль связи по наблюдаемости.
-/// Вершины читаемого размера (150–190 px по ширине, шрифт заголовка 13.5 полужирный, строк 11.5):
-/// масштаб «вписать» не опускается ниже 0.85 — при нехватке ширины холст прокручивается
-/// (ScrollViewer вокруг канваса), вершины не сжимаются в микроскоп. Позиции вершин сохраняются
-/// при обновлении (словарь id→позиция); новые вершины не двигают старые.
+/// Вершины читаемого размера (140–190 px по ширине, шрифт заголовка 13.5 полужирный, строк 11.5):
+/// масштаб «вписать» не опускается ниже 0.85, а при нехватке ширины опускается настолько,
+/// чтобы колонки остались внутри viewport (P2-11). Позиции пересчитываются из текущей модели
+/// на каждую отрисовку (GraphLayout) — порядок появления вершин на раскладку не влияет.
 /// </summary>
 public sealed class GraphCanvas : FrameworkElement
 {
@@ -54,14 +54,7 @@ public sealed class GraphCanvas : FrameworkElement
         remove => RemoveHandler(EdgeClickedEvent, value);
     }
 
-    private const int VertexHeight = 62;
-    private const double ColumnGap = 26;
-    private const double RowGap = 14;
-    private const double EdgeGap = 10;
-    private const double Padding = 10;
-    private const double MinScale = 0.85;
-    private const double MinColumnWidth = 140;
-    private const double MaxColumnWidth = 190;
+    private static readonly GraphLayoutMetrics Metrics = GraphLayoutMetrics.Default;
 
     /// <summary>
     /// Анимации appearances включены (SystemParameters.ClientAreaAnimation). При выключенной
@@ -73,7 +66,8 @@ public sealed class GraphCanvas : FrameworkElement
     private static readonly Typeface RegularTypeface =
         new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
-    private readonly Dictionary<string, Point> _positions = [];
+    private Dictionary<string, Point> _positions = [];
+    private double _columnWidth = Metrics.MinColumnWidth;
     private readonly GraphAnimationState _anim;
     private double _scale = 1;
     private bool _renderLoop;
@@ -147,41 +141,14 @@ public sealed class GraphCanvas : FrameworkElement
         // и текст центрируется по видимой области (не по полной ширине раскладки).
         if (Model is null || Model.Vertices.Count == 0)
             return new Size(0, height);
-        // Холст занимает всю доступную высоту; ширина — естественная (при нехватке
-        // ScrollViewer вокруг канваса даёт горизонтальную прокрутку вместо микро-масштаба).
+        // Холст занимает всю доступную высоту; ширина — естественная × масштаб (P2-11:
+        // масштаб при нехватке ширины опускается настолько, что колонки внутри viewport).
         var width = double.IsFinite(availableSize.Width) ? availableSize.Width : 800;
-        var natural = NaturalSize(width, height);
-        var scaledWidth = natural.Width * ScaleFor(width, height, natural);
+        var layout = GraphLayout.Compute(Model, width, height, Metrics);
+        var scaledWidth = layout.NaturalSize.Width * layout.Scale;
         // DesiredSize не шире viewport: иначе ScrollViewer без прокрутки зацикливает
         // measure/arrange/render (DesiredSize > viewport → перерасчёт по кругу).
         return new Size(Math.Min(scaledWidth, width), height);
-    }
-
-    private static Size NaturalSize(double viewportWidth, double viewportHeight)
-    {
-        var columns = 5;
-        var columnWidth = ColumnWidth(viewportWidth, columns);
-        var naturalWidth = Padding * 2 + columns * columnWidth + (columns - 1) * ColumnGap;
-        var levels = 5;
-        var naturalHeight = Math.Max(ViewportMinimumHeight(viewportHeight), levels * (VertexHeight + RowGap) + Padding * 2);
-        return new Size(naturalWidth, naturalHeight);
-    }
-
-    private static double ViewportMinimumHeight(double viewportHeight) =>
-        double.IsFinite(viewportHeight) ? Math.Max(viewportHeight, 240) : 240;
-
-    private static double ColumnWidth(double viewportWidth, int columns)
-    {
-        // Колонки сжимаются по ширине (до MinColumnWidth), но не уже: текст переносится
-        // и обрезается многоточием, а не масштабом.
-        var fit = (viewportWidth - Padding * 2 - (columns - 1) * ColumnGap) / columns;
-        return Math.Clamp(fit, MinColumnWidth, MaxColumnWidth);
-    }
-
-    private double ScaleFor(double viewportWidth, double viewportHeight, Size natural)
-    {
-        var scale = Math.Min(1.0, Math.Min(viewportWidth / natural.Width, viewportHeight / natural.Height));
-        return Math.Max(scale, MinScale);
     }
 
     protected override void OnRender(DrawingContext drawingContext)
@@ -197,56 +164,39 @@ public sealed class GraphCanvas : FrameworkElement
             return;
         }
 
-        var columnWidth = ColumnWidth(width, 5);
-        var natural = NaturalSize(width, height);
-        _scale = ScaleFor(width, height, natural);
+        // P2-11: позиции пересчитываются из текущей модели на каждую отрисовку —
+        // порядок появления вершин на раскладку не влияет (старый кэш по id давал
+        // наложения: sameLevel зависел от момента прихода вершины).
+        var layout = GraphLayout.Compute(model, width, height, Metrics);
+        _columnWidth = layout.ColumnWidth;
+        _scale = layout.Scale;
         var transform = new ScaleTransform(_scale, _scale);
         drawingContext.PushTransform(transform);
 
-        // Позиции: кэш id→позиция сохраняется между обновлениями; раскладка — по колонкам
-        // (уровни), вершины одного уровня равномерно распределены по высоте холста.
-        foreach (var vertex in model.Vertices)
-        {
-            if (!_positions.ContainsKey(vertex.Id))
-                _positions[vertex.Id] = AssignPosition(vertex, columnWidth, height);
-            if (AnimationsEnabled && _anim.MarkAppeared(vertex.Id))
-                EnsureRenderLoop();
-        }
-        // Вершины, покинувшие модель: забыть (анимация исчезновения не рисуется —
+        // Вершины, покинувшие модель: забыть анимации (анимация исчезновения не рисуется —
         // DrawVertex обходит только вершины модели; рендер-цикл их не держит).
         foreach (var id in _positions.Keys.Where(id => model.Vertices.All(v => v.Id != id)).ToList())
-        {
-            _positions.Remove(id);
             _anim.Forget(id);
-        }
+        _positions = new Dictionary<string, Point>(layout.Positions);
+
+        foreach (var vertex in model.Vertices)
+            if (AnimationsEnabled && _anim.MarkAppeared(vertex.Id))
+                EnsureRenderLoop();
 
         var byId = model.Vertices.ToDictionary(v => v.Id);
         foreach (var edge in model.Edges)
             DrawEdge(drawingContext, byId, edge, dpi);
 
         foreach (var vertex in model.Vertices)
-            DrawVertex(drawingContext, vertex, _positions[vertex.Id], columnWidth, dpi);
+            DrawVertex(drawingContext, vertex, _positions[vertex.Id], _columnWidth, dpi);
 
         drawingContext.Pop();
-    }
-
-    /// <summary>Позиция новой вершины: уровень — колонка, вершины уровня — по высоте холста.</summary>
-    private Point AssignPosition(GraphVertex vertex, double columnWidth, double height)
-    {
-        var level = Math.Clamp(vertex.Level, 0, 4);
-        var x = Padding + level * (columnWidth + ColumnGap);
-        var peers = Model?.Vertices.Where(v => v.Level == level).ToList() ?? [vertex];
-        var index = Math.Max(peers.FindIndex(v => v.Id == vertex.Id), 0);
-        var sameLevel = Math.Max(peers.Count, 1);
-        var usable = Math.Max(height - Padding * 2 - VertexHeight, 0);
-        var y = Padding + usable * (index + 0.5) / sameLevel;
-        return new Point(x, y);
     }
 
     private void DrawVertex(DrawingContext dc, GraphVertex vertex, Point position, double columnWidth, DpiScale dpi)
     {
         var alpha = AnimationAlpha(vertex.Id, out var scale);
-        var rect = new Rect(position, new Size(columnWidth, VertexHeight));
+        var rect = new Rect(position, new Size(columnWidth, Metrics.VertexHeight));
         var geometry = new RectangleGeometry(rect, 8, 8);
 
         // Анимация появления: вершина проявляется за 300 мс (прозрачность + лёгкий рост).
@@ -313,9 +263,8 @@ public sealed class GraphCanvas : FrameworkElement
             pen.DashStyle = DashStyles.Dash;
         pen.Freeze();
 
-        var columnWidth = ColumnWidth(ActualWidth, 5);
-        var start = new Point(from.X + columnWidth, from.Y + VertexHeight / 2);
-        var end = new Point(to.X, to.Y + VertexHeight / 2);
+        var start = new Point(from.X + _columnWidth, from.Y + Metrics.VertexHeight / 2);
+        var end = new Point(to.X, to.Y + Metrics.VertexHeight / 2);
         var geometry = new StreamGeometry();
         using (var ctx = geometry.Open())
         {
@@ -371,15 +320,15 @@ public sealed class GraphCanvas : FrameworkElement
             return;
         var p = e.GetPosition(this);
         // Координаты клика переводятся обратно масштаб.
-        var columnWidth = ColumnWidth(ActualWidth, 5);
-        var natural = NaturalSize(ActualWidth, ActualHeight);
-        _scale = ScaleFor(ActualWidth, ActualHeight, natural);
+        var layout = GraphLayout.Compute(model, ActualWidth, ActualHeight, Metrics);
+        var columnWidth = layout.ColumnWidth;
+        _scale = layout.Scale;
         var local = new Point(p.X / _scale, p.Y / _scale);
         foreach (var vertex in model.Vertices)
         {
             if (!_positions.TryGetValue(vertex.Id, out var position))
                 continue;
-            var rect = new Rect(position, new Size(columnWidth, VertexHeight));
+            var rect = new Rect(position, new Size(columnWidth, Metrics.VertexHeight));
             if (rect.Contains(local))
             {
                 RaiseEvent(new GraphVertexClickedEventArgs(vertex.Id) { RoutedEvent = VertexClickedEvent });
@@ -391,8 +340,8 @@ public sealed class GraphCanvas : FrameworkElement
         {
             if (!_positions.TryGetValue(edge.From, out var from) || !_positions.TryGetValue(edge.To, out var to))
                 continue;
-            var start = new Point(from.X + columnWidth, from.Y + VertexHeight / 2);
-            var end = new Point(to.X, to.Y + VertexHeight / 2);
+            var start = new Point(from.X + columnWidth, from.Y + Metrics.VertexHeight / 2);
+            var end = new Point(to.X, to.Y + Metrics.VertexHeight / 2);
             var mid = new Point((start.X + end.X) / 2, (start.Y + end.Y) / 2);
             if ((mid - local).Length < 24)
             {

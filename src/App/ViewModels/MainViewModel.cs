@@ -140,6 +140,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private ScreenId? _lastErrorScreen;
     private string _lastUpdatedText = "нет данных";
     private string _connectButtonText = "Подключить";
+    private bool _dashboardPrimaryActionHidden;
     private SessionOperationKind _operation = SessionOperationKind.Idle;
     private SessionPrimaryAction _renderedPrimaryAction = SessionPrimaryAction.None;
     private bool _isBusy;
@@ -968,6 +969,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         get => _connectButtonText;
         private set => SetField(ref _connectButtonText, value);
+    }
+
+    /// <summary>
+    /// P2-11: кнопка в шапке главной скрыта, когда основное действие — «Настроить»
+    /// (SessionPrimaryAction.Configure): кнопка верхней панели остаётся единственной.
+    /// </summary>
+    public bool DashboardPrimaryActionHidden
+    {
+        get => _dashboardPrimaryActionHidden;
+        private set => SetField(ref _dashboardPrimaryActionHidden, value);
     }
 
     public bool IsBusy
@@ -2353,6 +2364,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var presentation = BuildSessionPresentation();
         _renderedPrimaryAction = presentation.Action;
         ConnectButtonText = presentation.ActionText;
+        DashboardPrimaryActionHidden = presentation.Action == SessionPrimaryAction.Configure;
         // Этап 3: крупная строка состояния и баннер проблемы главной — из того же представления.
         SetField(ref _dashboardHeadlineText, presentation.StatusText, nameof(DashboardHeadlineText));
         var banner = ProblemBannerModel.Build(presentation);
