@@ -60,7 +60,35 @@
                 <TextBox Width="120" Margin="0,0,4,0" ToolTip="Пул: разрешённые узлы через запятую; пусто — не ограничен"
                          Text="{Binding DataContext.AutoPoolAllowText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
                 <Button Content="Сохранить режим" Padding="10,4" Command="{Binding DataContext.SaveAutomationCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <!-- P1-3: отменить правки полей режима — вернуть сохранённые ядром. -->
+                <Button Content="Вернуть сохранённое" Padding="10,4" Margin="4,0,0,0"
+                        Command="{Binding DataContext.DiscardAutoEditsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="Отменить правки полей режима — вернуть сохранённые ядром">
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DataContext.HasAutoEdits, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
             </WrapPanel>
+            <!-- P1-3: автоматику изменил другой клиент при правках пользователя. -->
+            <TextBlock Text="{Binding DataContext.AutoConflictText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.AutoConflictText, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
             <TextBlock Text="Автоматика выбирает профиль и узлы по проверкам доступности. «Режим работы» и правила профиля — разные настройки; при конфликте ядро показывает причину в ошибке."
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,4,0,0"/>
             <StackPanel Margin="0,12,0,0">

@@ -51,6 +51,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private RuleDraftBaseline? _ruleBaseline;
     private bool _hasRuleConflict;
     private string _ruleConflictText = string.Empty;
+    // P1-3: поля «Режима» (автоматика) — с уведомлением; база — последнее известное состояние ядра.
+    // _autoLoading: программное присвоение (загрузка из ядра, сброс) не считается правкой пользователя.
+    private string _autoPreset = "manual";
+    private string _autoDefaultPath = "direct";
+    private string _autoBudget = "balanced";
+    private string _autoCapture = "existing";
+    private string _autoMaxReadyText = string.Empty;
+    private string _autoPoolAllowText = string.Empty;
+    private bool _autoLoading;
+    private bool _autoEdited;
+    private AutoSaved _autoBaseline = AutoSaved.Initial;
+    private string _autoConflictText = string.Empty;
     private int _selectedRuleIndex = -1;
     private string _pendingRestartText = string.Empty;
     private IReadOnlyList<RoutingProfileView> _profilesList = [];
@@ -393,6 +405,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ResolveConflictReloadCommand = new RelayCommand(RunResolveConflictReload, () => HasRuleConflict && !IsBusy);
         ResolveConflictKeepMineCommand = new RelayCommand(RunResolveConflictKeepMine, () => HasRuleConflict && !IsBusy);
         SaveAutomationCommand = new RelayCommand(async () => await RunSaveAutomationAsync(), () => _gateway.IsConnected && !IsBusy);
+        DiscardAutoEditsCommand = new RelayCommand(RunDiscardAutoEdits, () => HasAutoEdits);
         RespondAllowOnceCommand = new RelayCommand(async () => await RunRespondAsync("allow_once"), () => ActionCard is { } && !IsBusy);
         RespondChangeProfileCommand = new RelayCommand(async () => await RunRespondChangeProfileAsync(), () => ActionCard is { } && !IsBusy);
         RespondIgnoreCommand = new RelayCommand(async () => await RunRespondAsync("ignore"), () => ActionCard is { } && !IsBusy);
@@ -1401,12 +1414,75 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => SetField(ref _automationText, value);
     }
 
-    public string AutoPreset { get; set; } = "manual";
-    public string AutoDefaultPath { get; set; } = "direct";
-    public string AutoBudget { get; set; } = "balanced";
-    public string AutoCapture { get; set; } = "existing";
-    public string AutoMaxReadyText { get; set; } = string.Empty;
-    public string AutoPoolAllowText { get; set; } = string.Empty;
+    public string AutoPreset
+    {
+        get => _autoPreset;
+        set
+        {
+            if (SetField(ref _autoPreset, value) && !_autoLoading)
+                SetAutoEdited(true);
+        }
+    }
+
+    public string AutoDefaultPath
+    {
+        get => _autoDefaultPath;
+        set
+        {
+            if (SetField(ref _autoDefaultPath, value) && !_autoLoading)
+                SetAutoEdited(true);
+        }
+    }
+
+    public string AutoBudget
+    {
+        get => _autoBudget;
+        set
+        {
+            if (SetField(ref _autoBudget, value) && !_autoLoading)
+                SetAutoEdited(true);
+        }
+    }
+
+    public string AutoCapture
+    {
+        get => _autoCapture;
+        set
+        {
+            if (SetField(ref _autoCapture, value) && !_autoLoading)
+                SetAutoEdited(true);
+        }
+    }
+
+    public string AutoMaxReadyText
+    {
+        get => _autoMaxReadyText;
+        set
+        {
+            if (SetField(ref _autoMaxReadyText, value) && !_autoLoading)
+                SetAutoEdited(true);
+        }
+    }
+
+    public string AutoPoolAllowText
+    {
+        get => _autoPoolAllowText;
+        set
+        {
+            if (SetField(ref _autoPoolAllowText, value) && !_autoLoading)
+                SetAutoEdited(true);
+        }
+    }
+
+    /// <summary>P1-3: пользователь правил поля автоматики с последней синхронизации с ядром.</summary>
+    public bool HasAutoEdits => _autoEdited;
+
+    /// <summary>P1-3: автоматику изменил другой клиент при правках пользователя; текст показывается в «Режиме».</summary>
+    public string AutoConflictText
+    {
+        get => _autoConflictText;
+        private set => SetField(ref _autoConflictText, value);
+    }
 
     public ActionRequiredCard? ActionCard
     {
@@ -1499,6 +1575,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>«Оставить мой черновик»: черновик сохраняется, следующая запись перезапишет ядро.</summary>
     public RelayCommand ResolveConflictKeepMineCommand { get; }
     public RelayCommand SaveAutomationCommand { get; }
+
+    /// <summary>«Вернуть сохранённое»: поля режима возвращаются к сохранённому ядром, правки сняты.</summary>
+    public RelayCommand DiscardAutoEditsCommand { get; }
     public RelayCommand RespondAllowOnceCommand { get; }
     public RelayCommand RespondChangeProfileCommand { get; }
     public RelayCommand RespondIgnoreCommand { get; }
@@ -4069,10 +4148,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     // ================= Экран «Профили» (этап 4) =================
 
-    /// <summary>Перечитать данные профилей: settings.get, routing.state, reachability.status, connection.nodes.</summary>
-    private async Task RefreshProfilesAsync()
+    /// <summary>
+    /// Перечитать данные профилей: settings.get, routing.state, reachability.status, connection.nodes.
+    /// ignoreBusy — перечитать, несмотря на IsBusy (после сохранения режима экран должен обновиться).
+    /// </summary>
+    private async Task RefreshProfilesAsync(bool ignoreBusy = false)
     {
-        if (!_gateway.IsConnected || IsBusy)
+        if (!_gateway.IsConnected || (IsBusy && !ignoreBusy))
             return;
         string? deletedNotice = null; // профиль выбранного id исчез из ответа ядра
         try
@@ -4134,12 +4216,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
             AutomationText = automationView.SummaryText;
             if (settings?["settings"]?["automation"] is JsonObject savedAuto)
             {
-                AutoPreset = JsonNodeHelpers.GetString(savedAuto["preset"]) ?? AutoPreset;
-                AutoDefaultPath = JsonNodeHelpers.GetString(savedAuto["default_path"]) ?? AutoDefaultPath;
-                AutoBudget = JsonNodeHelpers.GetString(savedAuto["budget"]) ?? AutoBudget;
-                AutoCapture = JsonNodeHelpers.GetString(savedAuto["capture"]) ?? AutoCapture;
-                if (savedAuto["pool"]?["max_ready"] is JsonValue mv && mv.TryGetValue(out int mr))
-                    AutoMaxReadyText = mr.ToString();
+                var saved = ParseSavedAuto(savedAuto, _autoBaseline);
+                if (!HasAutoEdits)
+                {
+                    // Правок нет — следование за ядром: поля из снимка, база — снимок.
+                    ApplyAutoSnapshot(saved);
+                    _autoBaseline = saved;
+                }
+                else if (saved != _autoBaseline)
+                {
+                    // Другой клиент изменил автоматику: правки пользователя не затираем,
+                    // база продвигается к новому состоянию ядра, показываем конфликт.
+                    _autoBaseline = saved;
+                    AutoConflictText = "Режим изменён другим клиентом (сохранено: preset=" + saved.Preset
+                        + ", default_path=" + saved.DefaultPath + "). Ваши правки при сохранении заменят его.";
+                }
             }
 
             var pending = routing?["profile_pending"] is JsonValue pv && pv.TryGetValue(out bool isPending) && isPending;
@@ -4851,6 +4942,48 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RefreshRuleForm();
     }
 
+    /// <summary>Разбор автоматики из settings.get: отсутствующие ключи сохраняют текущие значения.</summary>
+    private static AutoSaved ParseSavedAuto(JsonObject savedAuto, AutoSaved current) => new(
+        JsonNodeHelpers.GetString(savedAuto["preset"]) ?? current.Preset,
+        JsonNodeHelpers.GetString(savedAuto["default_path"]) ?? current.DefaultPath,
+        JsonNodeHelpers.GetString(savedAuto["budget"]) ?? current.Budget,
+        JsonNodeHelpers.GetString(savedAuto["capture"]) ?? current.Capture,
+        savedAuto["pool"]?["max_ready"] is JsonValue mv && mv.TryGetValue(out int mr) ? mr.ToString() : current.MaxReady);
+
+    /// <summary>Присвоить поля автоматики из снимка без пометки «правка пользователя».</summary>
+    private void ApplyAutoSnapshot(AutoSaved saved)
+    {
+        _autoLoading = true;
+        try
+        {
+            AutoPreset = saved.Preset;
+            AutoDefaultPath = saved.DefaultPath;
+            AutoBudget = saved.Budget;
+            AutoCapture = saved.Capture;
+            AutoMaxReadyText = saved.MaxReady;
+        }
+        finally
+        {
+            _autoLoading = false;
+        }
+    }
+
+    private void SetAutoEdited(bool edited)
+    {
+        if (_autoEdited == edited)
+            return;
+        _autoEdited = edited;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasAutoEdits)));
+        DiscardAutoEditsCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RunDiscardAutoEdits()
+    {
+        ApplyAutoSnapshot(_autoBaseline);
+        SetAutoEdited(false);
+        AutoConflictText = string.Empty;
+    }
+
     private async Task RunSaveAutomationAsync()
     {
         if (IsBusy)
@@ -4866,7 +4999,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 AutoPreset, AutoDefaultPath, AutoBudget, maxReady, poolAllow, AutoCapture, null, false,
                 CancellationToken.None);
             ProfilesStatusText = outcome.Message;
-            await RefreshProfilesAsync();
+            if (outcome.Success)
+            {
+                // P1-3: база — отправленные значения; правки поглощены; конфликт снят.
+                // Перечитываем, несмотря на IsBusy: после сохранения поля равны сохранённому ядром.
+                _autoBaseline = new AutoSaved(AutoPreset, AutoDefaultPath, AutoBudget, AutoCapture, AutoMaxReadyText);
+                SetAutoEdited(false);
+                AutoConflictText = string.Empty;
+                await RefreshProfilesAsync(ignoreBusy: true);
+            }
         }
         finally
         {
@@ -6809,6 +6950,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
 /// <summary>Строка списка профилей на экране «Профили».</summary>
 public sealed record RoutingProfileView(string Id, string Name, int RuleCount, bool IsActive, string Note);
+
+/// <summary>P1-3: снимок автоматики из ядра (settings.get → settings.automation).</summary>
+internal sealed record AutoSaved(string Preset, string DefaultPath, string Budget, string Capture, string MaxReady)
+{
+    public static AutoSaved Initial { get; } = new("manual", "direct", "balanced", "existing", string.Empty);
+}
 
 /// <summary>Ответ на запрос смены профиля при несохранённых изменениях.</summary>
 public enum ProfileSwitchChoice
