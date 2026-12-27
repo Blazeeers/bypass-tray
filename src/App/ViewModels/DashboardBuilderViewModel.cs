@@ -317,6 +317,9 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
             return;
         PushUndo();
         DashboardOptions.SetString(item, "profileId", profileId);
+        // P1-4: плитка запоминает каталог, из которого взят профиль.
+        if (!string.IsNullOrWhiteSpace(profileId))
+            DashboardOptions.SetString(item, "source", _vm.CurrentProfileSource);
         RaiseAll();
     }
 

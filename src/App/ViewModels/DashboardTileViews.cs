@@ -77,6 +77,9 @@ public sealed class DashboardProfileTileView : INotifyPropertyChanged
     public string Label { get; }
     public DashboardProfileTileState State { get; }
 
+    /// <summary>Каталог данных, к которому привязана плитка («source»; пусто — текущий каталог).</summary>
+    public string Source { get; set; } = string.Empty;
+
     /// <summary>VM окна: доступ к командам из контекстных меню (popup — вне дерева окна).</summary>
     public MainViewModel? Owner { get; set; }
 
@@ -89,11 +92,16 @@ public sealed class DashboardProfileTileView : INotifyPropertyChanged
     public bool IsActive => State == DashboardProfileTileState.Active;
     public bool IsUnavailable => State == DashboardProfileTileState.Unavailable;
     public bool IsLoading => State == DashboardProfileTileState.Loading;
+    public bool IsForeign => State == DashboardProfileTileState.Foreign;
+
+    /// <summary>Кнопка применения: плитка из чужого каталога не применяется (перепривязка — через меню).</summary>
+    public bool CanApply => !IsForeign;
 
     public string StateText => State switch
     {
         DashboardProfileTileState.Loading => "Список профилей ещё не загружен",
         DashboardProfileTileState.Unavailable => "Профиль недоступен",
+        DashboardProfileTileState.Foreign => "Из другого каталога данных — нажмите «Привязать» или открепите",
         _ => string.Empty,
     };
 

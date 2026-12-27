@@ -200,6 +200,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _activeLayoutId = DashboardPresets.SimpleId;
     private string _activeLayoutName = "Простой";
     private bool _profilesLoaded;
+    // P1-4: источник данных плитки — нормализованный каталог подключённого ядра;
+    // null — не подключено (источник берётся из сохранённого/текущего каталога).
+    private string? _connectedCoreSource;
     private string? _applyingProfileInstanceId;
     private string _dashboardProfileStatusText = string.Empty;
     private string _dashboardNextStepText = string.Empty;
@@ -369,6 +372,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DashboardProfileApplyCommand = new RelayCommandParam<DashboardProfileTileView>(RunDashboardProfileApplyAsync, _ => true);
         DashboardProfileUnpinCommand = new RelayCommandParam<DashboardProfileTileView>(UnpinDashboardProfile, _ => true);
         DashboardProfileEditCommand = new RelayCommandParam<DashboardProfileTileView>(EditDashboardProfile, _ => true);
+        DashboardProfileRebindCommand = new RelayCommandParam<DashboardProfileTileView>(RebindDashboardProfile, _ => true);
         DashboardActionRunCommand = new RelayCommandParam<DashboardActionTileView>(RunDashboardActionButton, _ => true);
         PinProfileToHomeCommand = new RelayCommand(RunPinProfileToHome, () => SelectedProfile is not null);
         RetryBuilderSaveCommand = new RelayCommand(RetryBuilderSave, () => _builderDraftFallback is not null);
@@ -506,6 +510,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _testDirText;
         set => SetField(ref _testDirText, value);
     }
+
+    /// <summary>
+    /// P1-4: текущий источник данных плитки (нормализованный каталог): каталог подключённого ядра,
+    /// иначе сохранённый каталог, иначе текстовое поле. Плитки с другим источником — Foreign.
+    /// </summary>
+    public string CurrentProfileSource =>
+        DashboardProfileSource.Normalize(_connectedCoreSource ?? _clientSettings.CoreDir ?? CoreDirText);
 
     // --- этап 12: свойства экрана «Настройки» и модульной главной ---
 
@@ -662,6 +673,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommandParam<DashboardProfileTileView> DashboardProfileApplyCommand { get; }
     public RelayCommandParam<DashboardProfileTileView> DashboardProfileUnpinCommand { get; }
     public RelayCommandParam<DashboardProfileTileView> DashboardProfileEditCommand { get; }
+    public RelayCommandParam<DashboardProfileTileView> DashboardProfileRebindCommand { get; }
     public RelayCommandParam<DashboardActionTileView> DashboardActionRunCommand { get; }
     public RelayCommand PinProfileToHomeCommand { get; }
     public RelayCommand RetryBuilderSaveCommand { get; }
@@ -1809,6 +1821,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         try
         {
             await _gateway.ConnectAsync(CoreDirText, TestDirText, CancellationToken.None);
+            // P1-4: источник плитки — каталог подключённого ядра; данные старого каталога не показываем.
+            _connectedCoreSource = DashboardProfileSource.Normalize(CoreDirText);
+            ResetProfilesCache();
         }
         catch (CoreDaemonNotRunningException ex)
         {
@@ -2407,6 +2422,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (connectedNow != _lastObservedConnected)
         {
             _lastObservedConnected = connectedNow;
+            if (!connectedNow)
+            {
+                // P1-4: обрыв — источник подключённого ядра неизвестен; кэш старого каталога сбрасываем.
+                _connectedCoreSource = null;
+                _profilesLoaded = false;
+                _profilesData = RoutingProfilesData.Empty;
+            }
             RaiseSessionCanExecute();
             // Этап 3А: доступность каталога действий зависит от соединения — перерисовать плитки.
             BuildDashboardActionSources();
@@ -2854,6 +2876,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private void RebuildDashboardTiles(DashboardLayoutDef? layout = null)
     {
         layout ??= ResolveActiveLayout();
+        if (AssignMissingTileSources(layout))
+        {
+            // P1-4: источник проставлен старым плиткам — одна перестройка с обновлённой раскладкой
+            // (второй проход ничего не меняет — циклов нет).
+            RebuildDashboard();
+            return;
+        }
         ActiveLayoutId = layout.Id;
         ActiveLayoutName = layout.Name;
         var tiles = layout.Items.Where(i => i.Visible).Select(BuildTileView).ToList();
@@ -2898,9 +2927,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 tile.Profile = BuildProfileTileView(item);
                 break;
             case DashboardKindCatalog.ProfilesKind:
+                // P1-4: источник группы — на родительском элементе; члены группы берут его же.
                 tile.ProfilesGroup = new DashboardProfilesGroupView(item.InstanceId,
                     [.. DashboardOptions.GetStringList(item, "profileIds")
-                        .Select(id => BuildProfileTileView(item.InstanceId + ":" + id, id, null))]);
+                        .Select(id => BuildProfileTileView(item.InstanceId + ":" + id, id, null,
+                            DashboardOptions.GetString(item, "source")))]);
                 break;
             case DashboardKindCatalog.ActionKind:
                 tile.Action = BuildActionTileView(item);
@@ -2917,13 +2948,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private DashboardProfileTileView BuildProfileTileView(DashboardItemDef item) =>
         BuildProfileTileView(item.InstanceId, DashboardOptions.GetString(item, "profileId") ?? string.Empty,
-            DashboardOptions.GetString(item, "label"));
+            DashboardOptions.GetString(item, "label"), DashboardOptions.GetString(item, "source"));
 
-    private DashboardProfileTileView BuildProfileTileView(string instanceId, string profileId, string? customLabel)
+    private DashboardProfileTileView BuildProfileTileView(string instanceId, string profileId, string? customLabel,
+        string? tileSource)
     {
-        var label = DashboardProfileTileModel.ResolveLabel(_profilesData, _profilesLoaded, profileId, customLabel);
-        var state = DashboardProfileTileModel.ResolveState(_profilesData, _profilesLoaded, profileId, _profilesData.Active);
-        var view = new DashboardProfileTileView(instanceId, profileId, label, state) { Owner = this };
+        var currentSource = CurrentProfileSource;
+        var label = DashboardProfileTileModel.ResolveLabel(_profilesData, _profilesLoaded, profileId, customLabel,
+            tileSource, currentSource);
+        var state = DashboardProfileTileModel.ResolveState(_profilesData, _profilesLoaded, profileId, _profilesData.Active,
+            tileSource, currentSource);
+        var view = new DashboardProfileTileView(instanceId, profileId, label, state)
+        {
+            Owner = this,
+            Source = tileSource ?? string.Empty,
+        };
         view.IsApplying = _applyingProfileInstanceId == instanceId;
         return view;
     }
@@ -2937,6 +2976,40 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     /// <summary>Перерисовать плитки (доступность действий, состояние профиля) без пересборки настроек.</summary>
     private void RefreshDashboardTiles() => RebuildDashboardTiles();
+
+    /// <summary>P1-4: сброс кэша профилей — данные старого каталога не показываются как данные другого.</summary>
+    private void ResetProfilesCache()
+    {
+        _profilesLoaded = false;
+        _profilesData = RoutingProfilesData.Empty;
+        RefreshDashboardTiles();
+    }
+
+    /// <summary>
+    /// P1-4 миграция: старые плитки без «source» привязываются к текущему каталогу
+    /// (плитка профиля — свой источник; группа «Избранные профили» — источник на родителе).
+    /// Виртуальные пресеты не сохраняются — миграция только в пользовательские раскладки.
+    /// Возвращает true, если что-то проставлено (тогда вызывающий перестраивает главную один раз).
+    /// </summary>
+    private bool AssignMissingTileSources(DashboardLayoutDef layout)
+    {
+        if (DashboardLayoutOps.FindLayout(_clientSettings.Dashboard, layout.Id) is null)
+            return false;
+        var source = CurrentProfileSource;
+        if (source.Length == 0)
+            return false;
+        var changed = false;
+        foreach (var item in layout.Items)
+        {
+            if ((item.Kind == DashboardKindCatalog.ProfileKind || item.Kind == DashboardKindCatalog.ProfilesKind)
+                && DashboardOptions.GetString(item, "source") is null)
+            {
+                DashboardOptions.SetString(item, "source", source);
+                changed = true;
+            }
+        }
+        return changed;
+    }
 
     /// <summary>Строки сетки: группировка по размерам + начальные колонки плиток (Grid не исполняет поток сам).</summary>
     private static IReadOnlyList<DashboardRowView> BuildRows(List<DashboardTileView> tiles, bool narrow)
@@ -3029,22 +3102,31 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (tile is null)
         {
             // Действие «применить профиль» без плитки: применяем напрямую через сервис.
-            await ApplyDashboardProfileAsync(profileId, null);
+            await ApplyDashboardProfileAsync(profileId, null, null);
             return;
         }
-        await ApplyDashboardProfileAsync(profileId, tile.InstanceId);
+        await ApplyDashboardProfileAsync(profileId, tile.InstanceId, tile.Source);
     }
 
     /// <summary>Применение профиля с главной: ожидание, защита от двойной записи, подтверждение повторным чтением.</summary>
-    private async Task ApplyDashboardProfileAsync(string profileId, string? instanceId)
+    private async Task ApplyDashboardProfileAsync(string profileId, string? instanceId, string? tileSource)
     {
+        // P1-4: плитка из другого каталога — до обращения к ядру; причина видна в статусе и тосте.
+        if (!string.IsNullOrWhiteSpace(tileSource)
+            && !DashboardProfileSource.Matches(tileSource, CurrentProfileSource))
+        {
+            DashboardProfileStatusText = DashboardProfileSource.SourceMismatchMessage(tileSource);
+            ShowToast(DashboardProfileStatusText, ToastKind.Error);
+            return;
+        }
         if (_applyingProfileInstanceId is not null)
             return; // ожидание показывается на плитке; повторный клик — без второй записи
         _applyingProfileInstanceId = instanceId ?? "__direct__";
         RefreshDashboardTiles();
         try
         {
-            var result = await _dashboardProfiles.ApplyAsync(profileId, CancellationToken.None);
+            var result = await _dashboardProfiles.ApplyAsync(profileId, tileSource,
+                () => CurrentProfileSource, CancellationToken.None);
             DashboardProfileStatusText = result.Message;
             ShowToast(result.Message, result.Success ? ToastKind.Success : ToastKind.Error);
             if (result.Success)
@@ -3061,7 +3143,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (tile is null || tile.IsApplying)
             return;
-        await ApplyDashboardProfileAsync(tile.ProfileId, tile.InstanceId);
+        await ApplyDashboardProfileAsync(tile.ProfileId, tile.InstanceId, tile.Source);
     }
 
     /// <summary>Открепить плитку профиля: элемент раскладки удаляется, сам профиль не удаляется.</summary>
@@ -3095,6 +3177,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _dashboardBuilder?.SelectItem(tile.InstanceId);
     }
 
+    /// <summary>
+    /// P1-4: явная перепривязка плитки к текущему каталогу данных (меню «⋮», только для Foreign).
+    /// Член группы — источник родителя (до «:»); после привязки плитка считается по текущим данным.
+    /// </summary>
+    private void RebindDashboardProfile(DashboardProfileTileView? tile)
+    {
+        if (tile is null)
+            return;
+        var layout = DashboardLayoutOps.EnsureEditable(_clientSettings.Dashboard, ActiveLayoutId);
+        var separator = tile.InstanceId.IndexOf(':');
+        var targetId = separator > 0 ? tile.InstanceId[..separator] : tile.InstanceId;
+        var item = DashboardLayoutOps.FindItem(layout, targetId);
+        if (item is null)
+            return;
+        DashboardOptions.SetString(item, "source", CurrentProfileSource);
+        RebuildDashboard();
+        RefreshDashboardTiles();
+        DashboardProfileStatusText = $"Плитка «{tile.Label}» привязана к текущему каталогу данных.";
+    }
+
     /// <summary>Экран «Профили»: «Закрепить на главной» — плитка профиля в выбранном виде.</summary>
     private void RunPinProfileToHome()
     {
@@ -3110,6 +3212,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         var item = DashboardLayoutOps.AddItem(layout, DashboardKindCatalog.ProfileKind, DashboardSpan.Half);
         DashboardOptions.SetString(item, "profileId", profile.Id);
+        // P1-4: плитка запоминает каталог, из которого взят профиль.
+        DashboardOptions.SetString(item, "source", CurrentProfileSource);
         _clientSettings.Dashboard.ActiveLayoutId = layout.Id;
         RebuildDashboard();
         ShowToast($"Профиль «{profile.Name}» закреплён в виде «{layout.Name}».", ToastKind.Success);
@@ -3727,6 +3831,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
         SettingsErrorText = string.Empty;
+        // P1-4: каталог ядра сменился — данные старого каталога не должны показываться как данные нового.
+        var coreDirChanged = !DashboardProfileSource.Matches(_clientSettings.CoreDir, CoreDirText);
         _clientSettings.CoreDir = CoreDirText.Trim();
         _clientSettings.TestDir = TestDirText.Trim();
         _clientSettings.CoreExePath = string.IsNullOrWhiteSpace(CoreExePathText) ? null : CoreExePathText.Trim();
@@ -3739,6 +3845,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _clientSettings.Navigation.Hidden = [.. SectionOptions.Where(o => !o.IsVisible).Select(o => o.Id)];
         _aboutText = $"клиент: Bypass Tray {ClientVersion}\nкаталог ядра: {CoreDirText}\nтестовый каталог: {TestDirText}";
         AboutText = _aboutText;
+        if (coreDirChanged)
+            ResetProfilesCache();
         try
         {
             SettingsChanged?.Invoke();

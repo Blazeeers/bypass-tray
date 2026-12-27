@@ -13,6 +13,7 @@
         <DataTemplate x:Key="ProfileTileTemplate">
             <StackPanel Margin="0,2">
                 <Button Padding="8,4" HorizontalContentAlignment="Left"
+                        IsEnabled="{Binding CanApply}"
                         Command="{Binding DataContext.DashboardProfileApplyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                         CommandParameter="{Binding}"
                         ToolTip="Клик применяет профиль (проверка доступности и подтверждение повторным чтением)">
@@ -60,6 +61,9 @@
                                 <DataTrigger Binding="{Binding IsLoading}" Value="True">
                                     <Setter Property="Visibility" Value="Visible"/>
                                 </DataTrigger>
+                                <DataTrigger Binding="{Binding IsForeign}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </TextBlock.Style>
@@ -87,6 +91,22 @@
                             <MenuItem Header="Открепить"
                                       Command="{Binding DashboardProfileUnpinCommand}"
                                       CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"/>
+                            <!-- P1-4: перепривязка видна только для плитки из чужого каталога;
+                                 PlacementTarget берём у ContextMenu (у MenuItem такого свойства нет). -->
+                            <MenuItem Header="Привязать к текущему каталогу"
+                                      Command="{Binding DashboardProfileRebindCommand}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                                <MenuItem.Style>
+                                    <Style TargetType="MenuItem">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding PlacementTarget.DataContext.IsForeign, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </MenuItem.Style>
+                            </MenuItem>
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
