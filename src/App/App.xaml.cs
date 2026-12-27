@@ -152,10 +152,10 @@ public partial class App : System.Windows.Application
         _startupCompleted = true;
     }
 
-    private async Task ActivationLoopAsync(CancellationToken token)
+    private Task ActivationLoopAsync(CancellationToken token)
     {
-        while (!token.IsCancellationRequested && _activationEvent!.WaitOne(500))
-            _ = Dispatcher.BeginInvoke(ShowWindow);
+        ActivationLoop.Run(_activationEvent!, token, () => Dispatcher.BeginInvoke(ShowWindow));
+        return Task.CompletedTask;
     }
 
     private static void TryActivateExisting(string coreDir)
