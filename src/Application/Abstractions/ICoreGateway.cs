@@ -81,6 +81,9 @@ public interface ICoreGateway
     /// <summary>Предложение запуска EXE ядра (есть ли путь к bypass-manager.exe).</summary>
     DaemonLaunchProposal? LaunchProposal { get; }
 
+    /// <summary>Обновить путь к EXE ядра (мастер первого запуска): влияет на предложение запуска демона.</summary>
+    void UpdateCoreExePath(string? path);
+
     /// <summary>Запустить демон (если есть EXE), дождаться нового endpoint.json и подключиться.</summary>
     Task RelaunchDaemonAsync(CancellationToken cancellationToken);
 }

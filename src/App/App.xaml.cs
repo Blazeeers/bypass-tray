@@ -266,6 +266,7 @@ public partial class App : System.Windows.Application
         var wizard = new WizardWindow { DataContext = wizardVm, Owner = _window };
         wizardVm.Finished += () =>
         {
+            ApplyWizardPaths();
             _settingsStore.Save(_settings);
             _window?.Show();
             // «Открыть Bypass Tray» / «Пропустить» закрывают мастер: окно не остаётся в списке окон.
@@ -283,6 +284,20 @@ public partial class App : System.Windows.Application
         };
         wizard.Show();
         _ = wizardVm.ScanCoreAsync();
+    }
+
+    /// <summary>Мастер записал найденные пути в настройки — применить к уже созданным объектам:
+    /// путь EXE ядра (предложение запуска демона) и поля каталогов главного окна/«Настройки».</summary>
+    private void ApplyWizardPaths()
+    {
+        _gateway.UpdateCoreExePath(_settings.CoreExePath);
+        if (_viewModel is { } vm)
+        {
+            vm.SetCoreDir(_settings.CoreDir ?? string.Empty);
+            vm.SetTestDir(_settings.TestDir ?? string.Empty);
+            vm.SetCoreExePath(_settings.CoreExePath ?? string.Empty);
+            vm.SetUpdaterExePath(_settings.UpdaterExePath ?? string.Empty);
+        }
     }
 
     /// <summary>Конструктор главной (этап 3А): черновик в VM; «Готово» — атомарная запись, «Отмена» — прежний вид.</summary>

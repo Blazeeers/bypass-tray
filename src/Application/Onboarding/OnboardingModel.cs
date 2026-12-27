@@ -27,6 +27,33 @@ public static class OnboardingRules
 /// <summary>Пункт индикатора шагов мастера.</summary>
 public sealed record OnboardingStepInfo(OnboardingStep Step, string Title, int Number);
 
+/// <summary>
+/// Запись результатов мастера в настройки (общая логика Finish/Skip, тестируема без UI):
+/// найденные пути становятся CoreExePath/CoreDir/TestDir/UpdaterExePath. Пустые значения
+/// не затирают существующие; TestDir обновляется, если был пуст или совпадал со старым CoreDir.
+/// </summary>
+public static class WizardSettingsApplier
+{
+    public static void Apply(
+        ClientSettings settings,
+        string? coreExeText,
+        string? dataDirText,
+        string defaultDataDir,
+        string? updaterExePath)
+    {
+        if (!string.IsNullOrWhiteSpace(coreExeText))
+            settings.CoreExePath = coreExeText.Trim();
+        var coreDir = string.IsNullOrWhiteSpace(dataDirText) ? defaultDataDir : dataDirText.Trim();
+        var previousCoreDir = settings.CoreDir;
+        var previousTestDir = settings.TestDir;
+        settings.CoreDir = coreDir;
+        if (string.IsNullOrWhiteSpace(previousTestDir) || previousTestDir == previousCoreDir)
+            settings.TestDir = coreDir;
+        if (string.IsNullOrWhiteSpace(settings.UpdaterExePath) && !string.IsNullOrWhiteSpace(updaterExePath))
+            settings.UpdaterExePath = updaterExePath.Trim();
+    }
+}
+
 /// <summary>Логика шагов мастера: переходы, пропуск, завершение (тестируемо без UI).</summary>
 public sealed class OnboardingController
 {

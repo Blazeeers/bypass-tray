@@ -217,6 +217,8 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <!-- Статус шага: поиск/загрузка/ошибка — видны на том же шаге, где действие -->
+                    <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,8,0,0"/>
                 </StackPanel>
 
                 <!-- 4. Проверка -->

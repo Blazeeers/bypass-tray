@@ -47,7 +47,7 @@ public static class EventFilterLabels
         EventSeverity.Error => "ошибки",
         EventSeverity.Warning => "важные",
         EventSeverity.Info => "информационные",
-        _ => severity.ToString(),
+        _ => severity.GetValueOrDefault().ToString(),
     };
 
     public static IReadOnlyList<EventTimeRange> TimeRanges { get; } =

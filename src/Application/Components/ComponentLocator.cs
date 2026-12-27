@@ -74,7 +74,8 @@ public sealed class ComponentLocator : IComponentLocator
         timeoutCts.CancelAfter(options.Timeout);
         var token = timeoutCts.Token;
 
-        // Порядок источников — по приоритету: ручной выбор, приложение, компоненты, комплект ядра, PATH, типовые, реестр.
+        // Порядок источников — по приоритету: ручной выбор, приложение, компоненты, комплект ядра,
+        // PATH, типовые, legacy-zapret (установка прежней версии — резерв), реестр.
         var stages = new (ComponentSource Source, Func<Task<ComponentHit?>> Search)[]
         {
             (ComponentSource.Manual, () => SearchDirectoriesAsync(spec, options.ManualDirectories, depth: 1, options, token)),
@@ -83,6 +84,9 @@ public sealed class ComponentLocator : IComponentLocator
             (ComponentSource.CoreKitNeighbors, () => SearchCoreKitAsync(spec, options, token)),
             (ComponentSource.PathDirectory, () => SearchDirectoriesAsync(spec, options.PathDirectories, depth: 0, options, token)),
             (ComponentSource.TypicalDirectory, () => SearchTypicalAsync(spec, options, token)),
+            (ComponentSource.LegacyZapret, () => spec.Id == ComponentCatalog.Zapret2
+                ? SearchDirectoriesAsync(spec, LegacyZapretDirectories(options), depth: 1, options, token)
+                : Task.FromResult<ComponentHit?>(null)),
             (ComponentSource.Registry, () => SearchRegistryAsync(spec, options, token)),
         };
 
@@ -132,6 +136,18 @@ public sealed class ComponentLocator : IComponentLocator
             options.ComponentsDirectory,
         };
         return await SearchDirectoriesAsync(spec, roots, depth: 1, options, token);
+    }
+
+    /// <summary>%LOCALAPPDATA%\bypass-tray\zapret (и bin) — zapret прежней версии приложения
+    /// (строчный каталог старого приложения). Тесты подставляют свой каталог через options.LegacyDirectories.</summary>
+    private static IReadOnlyList<string> LegacyZapretDirectories(ComponentSearchOptions options)
+    {
+        if (options.LegacyDirectories.Count > 0)
+            return options.LegacyDirectories;
+        var root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "bypass-tray", "zapret");
+        return [root, Path.Combine(root, "bin")];
     }
 
     private async Task<ComponentHit?> SearchCoreKitAsync(ComponentSpec spec, ComponentSearchOptions options, CancellationToken token)

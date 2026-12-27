@@ -5,6 +5,7 @@ public enum ComponentSource
 {
     AppDirectory,
     LocalAppDataComponents,
+    LegacyZapret,
     CoreKitNeighbors,
     PathDirectory,
     TypicalDirectory,
@@ -31,6 +32,7 @@ public sealed record ComponentHit(
     {
         ComponentSource.AppDirectory => "рядом с приложением",
         ComponentSource.LocalAppDataComponents => "каталог компонентов приложения",
+        ComponentSource.LegacyZapret => "установка zapret прежней версии",
         ComponentSource.CoreKitNeighbors => "комплект ядра / bin",
         ComponentSource.PathDirectory => "PATH",
         ComponentSource.TypicalDirectory => "типовые каталоги установки",
@@ -52,6 +54,10 @@ public sealed class ComponentSearchOptions
 
     /// <summary>%LOCALAPPDATA%\BypassTray\components — каталог компонентов приложения.</summary>
     public string? ComponentsDirectory { get; init; }
+
+    /// <summary>Каталоги установки zapret прежней версии приложения (строчный %LOCALAPPDATA%\bypass-tray\zapret).
+    /// Пусто — локатор использует каталог по умолчанию; тесты подставляют свой.</summary>
+    public IReadOnlyList<string> LegacyDirectories { get; init; } = [];
 
     /// <summary>Путь к bypass-manager.exe: соседние папки комплекта и bin рядом.</summary>
     public string? CoreExePath { get; init; }

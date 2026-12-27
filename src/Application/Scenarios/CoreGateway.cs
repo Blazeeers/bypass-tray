@@ -23,7 +23,7 @@ public sealed class CoreGateway : ICoreGateway
 
     private readonly IClock _clock;
     private readonly ReconnectPolicy _reconnectPolicy;
-    private readonly string? _coreExePath;
+    private string? _coreExePath;
 
     private string _coreDirectory = string.Empty;
     private string _testDirectory = string.Empty;
@@ -52,6 +52,14 @@ public sealed class CoreGateway : ICoreGateway
     }
 
     public string Source => "Реальное ядро";
+
+    /// <summary>Обновить путь к EXE ядра (мастер первого запуска): предложение запуска
+    /// демона пересоберётся из нового пути при следующем подключении.</summary>
+    public void UpdateCoreExePath(string? path)
+    {
+        _coreExePath = path;
+        _proposal = null;
+    }
 
     public bool IsConnected => _state == CoreConnectionState.Connected;
 

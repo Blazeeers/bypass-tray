@@ -22,6 +22,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
     private readonly IComponentLocator _locator;
     private readonly ComponentInstaller _installer;
     private readonly ClientSettings _settings;
+    private readonly string _defaultDataDir;
     private readonly OnboardingController _controller = new();
     private string _themeChoiceText = "Тёмная";
     private string _coreExeText = string.Empty;
@@ -44,6 +45,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
         _settings = settings;
         _locator = locator ?? new ComponentLocator();
         _installer = installer ?? new ComponentInstaller();
+        _defaultDataDir = dataDir;
         _coreExeText = settings.CoreExePath ?? string.Empty;
         _dataDirText = string.IsNullOrWhiteSpace(settings.CoreDir) ? dataDir : settings.CoreDir;
         _themeChoiceText = settings.Theme == "light" ? "Светлая" : "Тёмная";
@@ -203,6 +205,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
     private void Back()
     {
         _controller.Back();
+        StatusText = string.Empty; // статус старого шага не всплывает на новом
         RaiseStepChanged();
     }
 
@@ -212,13 +215,18 @@ public sealed class WizardViewModel : INotifyPropertyChanged
         // «Пропустить» — тоже завершение мастера: OnboardingCompleted=true и сохранение,
         // иначе мастер показывался бы при каждом запуске (правило: пока не завершён/пропущен).
         if (CurrentStep == OnboardingStep.Done && !_settings.OnboardingCompleted)
+        {
+            ApplyWizardSettings();
             _controller.Finish(_settings, () => Finished?.Invoke());
+        }
+        StatusText = string.Empty;
         RaiseStepChanged();
     }
 
     private async Task RunNextAsync()
     {
         _controller.Next();
+        StatusText = string.Empty; // ошибка старого шага не всплывает на новом
         RaiseStepChanged();
         // Шаг «Ядро»: сразу проверяем доступность каталога данных (папка/права).
         if (CurrentStep == OnboardingStep.Core)
@@ -231,8 +239,17 @@ public sealed class WizardViewModel : INotifyPropertyChanged
 
     private void Finish()
     {
+        ApplyWizardSettings();
         _controller.Finish(_settings, () => Finished?.Invoke());
         RaiseStepChanged();
+    }
+
+    /// <summary>Результаты мастера — в настройки: путь ядра, каталог данных, тестовый каталог
+    /// и путь апдейтера (иначе главная и «Настройки» показывали бы пустые/старые значения).</summary>
+    private void ApplyWizardSettings()
+    {
+        var updaterPath = ComponentRows.FirstOrDefault(r => r.ComponentId == ComponentCatalog.BypassUpdater)?.Path;
+        WizardSettingsApplier.Apply(_settings, CoreExeText, DataDirText, _defaultDataDir, updaterPath);
     }
 
     /// <summary>Шаг «Ядро»: поиск bypass-manager.exe и проверка, отвечает ли демон.</summary>

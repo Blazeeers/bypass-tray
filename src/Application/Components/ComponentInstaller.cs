@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using BypassTray.Application.Settings;
@@ -121,12 +122,25 @@ public sealed class ComponentInstaller
         return DefaultSourceUrls(componentId);
     }
 
-    /// <summary>Известные публичные источники (generic-URL, не пути машины). tg-ws-proxy: проект не определён — пусто.</summary>
+    /// <summary>
+    /// Известные публичные источники (generic-URL, не пути машины). tg-ws-proxy: проект не определён — пусто.
+    /// Прямые URL архивов релизов — без лимита GitHub API (API отвечает 403 при исчерпании лимита);
+    /// API-источник остаётся резервом. Sing-box: имя архива версионировано — прямого стабильного URL нет.
+    /// </summary>
     public static IReadOnlyList<string> DefaultSourceUrls(string componentId) => componentId switch
     {
-        ComponentCatalog.Xray => ["https://api.github.com/repos/XTLS/Xray-core/releases/latest"],
+        ComponentCatalog.Xray =>
+        [
+            "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip",
+            "https://api.github.com/repos/XTLS/Xray-core/releases/latest",
+        ],
         ComponentCatalog.SingBox => ["https://api.github.com/repos/SagerNet/sing-box/releases/latest"],
-        ComponentCatalog.Zapret2 => ["https://api.github.com/repos/bol-van/zapret/releases/latest"],
+        ComponentCatalog.Zapret2 =>
+        [
+            // Бандл Windows-бинарников zapret (winws.exe/winws2.exe): стабильный URL архива ветки, без API.
+            "https://github.com/bol-van/zapret-win-bundle/archive/refs/heads/master.zip",
+            "https://api.github.com/repos/bol-van/zapret/releases/latest",
+        ],
         _ => [],
     };
 
@@ -213,9 +227,9 @@ public sealed class ComponentInstaller
                     $"Загрузка… {received / 1024.0 / 1024.0:F1} МиБ"));
             }
         }
-        catch (HttpRequestException ex)
+        catch (HttpRequestException)
         {
-            throw new ComponentInstallException("Ошибка сети при загрузке: " + ex.Message);
+            throw; // статус и текст — в NetworkMessage (403 — понятный текст, не сырой ответ сервера)
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -329,6 +343,9 @@ public sealed class ComponentInstaller
     private static string NetworkMessage(Exception? error) => error switch
     {
         null => "Автозагрузка недоступна. Укажите файл вручную.",
+        HttpRequestException { StatusCode: HttpStatusCode.Forbidden } =>
+            "Сервис загрузки отклонил запрос (HTTP 403: лимит или блокировка GitHub API). "
+            + "Скачайте вручную и нажмите «Указать файл…».",
         HttpRequestException => "Ошибка сети при загрузке: " + error.Message + " Укажите файл вручную.",
         _ => "Не удалось загрузить автоматически: " + error.Message + " Укажите файл вручную.",
     };

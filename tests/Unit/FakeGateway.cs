@@ -43,6 +43,9 @@ public sealed class FakeGateway : ICoreGateway
     public StaleDraft? Draft { get; set; }
     public DaemonLaunchProposal? LaunchProposal => null;
 
+    /// <summary>Симуляция: путь к EXE ядра не нужен (процессов не запускаем).</summary>
+    public void UpdateCoreExePath(string? path) { }
+
     public Task<AppSnapshot> GetSnapshotAsync(CancellationToken cancellationToken)
     {
         if (SnapshotSequence.Count > 0)

@@ -39,7 +39,7 @@ public static class ComponentCatalog
             "VPN-движок xray (нужен для VPN-профилей)."),
         new(SingBox, "sing-box", ["sing-box.exe"], IsServiceModule: false, IsAuxiliary: false,
             "VPN-движок sing-box (нужен для VPN-профилей)."),
-        new(Zapret2, "zapret2", ["winws.exe", "zapret2.exe"], IsServiceModule: true, IsAuxiliary: false,
+        new(Zapret2, "zapret2", ["winws.exe", "zapret2.exe", "winws2.exe"], IsServiceModule: true, IsAuxiliary: false,
             "Обход DPI zapret2 (сервисный модуль ядра)."),
         new(TgWsProxy, "tg-ws-proxy", ["tg-ws-proxy.exe", "tgws.exe", "TgWsProxy*.exe"], IsServiceModule: true, IsAuxiliary: false,
             "WebSocket-прокси для Telegram (сервисный модуль ядра)."),
