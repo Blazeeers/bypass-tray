@@ -210,10 +210,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _dashboardReadinessText = "нет данных";
     private string _dashboardModulesText = "Нет данных.";
     private DashboardBuilderViewModel? _dashboardBuilder;
-    private DashboardLayoutDef? _builderDraftFallback;
     private IReadOnlyList<LayoutOption> _pinLayoutOptions = [];
     private string? _selectedPinLayoutId;
-    private bool _hasBuilderDraftFallback;
 
     // --- этап 5: граф и инспектор маркеров ---
     private readonly BypassTray.Application.Graph.GraphProvider _graph;
@@ -375,7 +373,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DashboardProfileRebindCommand = new RelayCommandParam<DashboardProfileTileView>(RebindDashboardProfile, _ => true);
         DashboardActionRunCommand = new RelayCommandParam<DashboardActionTileView>(RunDashboardActionButton, _ => true);
         PinProfileToHomeCommand = new RelayCommand(RunPinProfileToHome, () => SelectedProfile is not null);
-        RetryBuilderSaveCommand = new RelayCommand(RetryBuilderSave, () => _builderDraftFallback is not null);
         BuildDashboardActionSources();
 
         // --- этап 13: компоненты, мастер первого запуска ---
@@ -676,7 +673,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommandParam<DashboardProfileTileView> DashboardProfileRebindCommand { get; }
     public RelayCommandParam<DashboardActionTileView> DashboardActionRunCommand { get; }
     public RelayCommand PinProfileToHomeCommand { get; }
-    public RelayCommand RetryBuilderSaveCommand { get; }
 
     /// <summary>Вид для выбора («Закрепить на главной», конструктор): готовый или пользовательский.</summary>
     public sealed record LayoutOption(string Id, string Name, bool IsActive)
@@ -3226,85 +3222,73 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void OpenDashboardBuilder()
     {
-        _dashboardBuilder = new DashboardBuilderViewModel(this);
+        // Открытый конструктор переиспользуется: черновик не сбрасывается, окно активирует App.
+        _dashboardBuilder ??= new DashboardBuilderViewModel(this);
         OpenDashboardBuilderRequested?.Invoke();
     }
 
     /// <summary>VM открытого конструктора (создаётся <see cref="OpenDashboardBuilderCommand"/>).</summary>
     public DashboardBuilderViewModel? DashboardBuilder => _dashboardBuilder;
 
+    /// <summary>Окно конструктора закрыто: черновик выбрасывается — следующий запрос создаст новый конструктор.</summary>
+    public void ResetDashboardBuilder() => _dashboardBuilder = null;
+
     /// <summary>Активный вид для черновика редактора (копия — правки не затрагивают сохранённое до «Готово»).</summary>
     public DashboardLayoutDef GetActiveLayoutForBuilder() => ResolveActiveLayout();
+
+    /// <summary>Глубокие копии пользовательских раскладок для копии конструктора.</summary>
+    public IReadOnlyList<DashboardLayoutDef> GetLayoutsForBuilder() =>
+        [.. (_clientSettings.Dashboard.Layouts ?? []).Select(l => l.Clone())];
+
+    /// <summary>Сохранённый активный вид (null — не задан).</summary>
+    public string? GetActiveLayoutIdForBuilder() => _clientSettings.Dashboard.ActiveLayoutId;
 
     /// <summary>Каталог действий (для пикера плитки action в редакторе).</summary>
     public IReadOnlyList<DashboardAction> DashboardActions => _dashboardActions;
 
-    /// <summary>Сохранить готовый вид под своим именем (копия в пользовательские раскладки).</summary>
-    public void CopyPresetToNewLayout(string presetId, string name)
+    /// <summary>Результат применения копии конструктора: неуспех — текст ошибки записи.</summary>
+    public readonly record struct BuilderApplyResult(bool Success, string? Error);
+
+    /// <summary>
+    /// Конструктор: «Готово» — атомарная замена всего раздела главной копией конструктора.
+    /// При ошибке записи секция не изменяется (откат), возвращается неуспех с текстом ошибки.
+    /// </summary>
+    public BuilderApplyResult ApplyBuilderDraft(
+        IReadOnlyList<DashboardLayoutDef> layouts, string activeLayoutId, DashboardLayoutDef draft)
     {
         var section = _clientSettings.Dashboard;
-        EnsureDashboardLayouts();
-        section.Layouts ??= [];
-        var preset = DashboardPresets.Find(presetId);
-        var copy = preset is not null
-            ? DashboardLayoutOps.CopyLayout(preset.Build(), "layout-" + Guid.NewGuid().ToString("N"), name)
-            : DashboardLayoutOps.CopyLayout(ResolveActiveLayout(), "layout-" + Guid.NewGuid().ToString("N"), name);
-        section.Layouts.Add(copy);
-        section.ActiveLayoutId = copy.Id;
-        RebuildDashboard();
-        SettingsChanged?.Invoke();
-    }
-
-    /// <summary>Конструктор: «Готово» — атомарная замена элементов активной раскладки локальным снимком.</summary>
-    public void ApplyBuilderDraft(DashboardLayoutDef draft)
-    {
+        var backupLayouts = section.Layouts?.Select(l => l.Clone()).ToList();
+        var backupActive = section.ActiveLayoutId;
+        var backupSchema = section.SchemaVersion;
         try
         {
-            var section = _clientSettings.Dashboard;
             EnsureDashboardLayouts();
             section.Layouts ??= [];
-            var existing = DashboardLayoutOps.FindLayout(section, draft.Id);
-            if (existing is not null)
+            var newLayouts = layouts.Select(l => l.Clone()).ToList();
+            if (DashboardPresets.IsPresetId(activeLayoutId))
             {
-                existing.Items = [.. draft.Items.Select(i => i.Clone())];
-                existing.Name = draft.Name;
-                section.ActiveLayoutId = existing.Id;
+                // Активный вид — готовый пресет: материализуется в пользовательскую раскладку.
+                var materialized = DashboardLayoutOps.CopyLayout(draft, "layout-" + Guid.NewGuid().ToString("N"), draft.Name);
+                newLayouts.Add(materialized);
+                activeLayoutId = materialized.Id;
             }
-            else
-            {
-                // Черновик готового вида или новой раскладки: материализуется под новым id.
-                var id = DashboardPresets.IsPresetId(draft.Id) ? "layout-" + Guid.NewGuid().ToString("N") : draft.Id;
-                var copy = DashboardLayoutOps.CopyLayout(draft, id, draft.Name);
-                section.Layouts.Add(copy);
-                section.ActiveLayoutId = id;
-            }
+            section.Layouts = newLayouts;
+            section.ActiveLayoutId = activeLayoutId;
             section.SchemaVersion = DashboardMigrator.CurrentSchemaVersion;
-            _builderDraftFallback = null;
-            HasBuilderDraftFallback = false;
             RebuildDashboard();
             SettingsChanged?.Invoke();
             ShowToast("Главная настроена", ToastKind.Success);
+            return new BuilderApplyResult(true, null);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Ошибка записи: черновик сохраняется и предлагается повтор.
-            _builderDraftFallback = draft.Clone();
-            HasBuilderDraftFallback = true;
-            ShowToast("Не удалось сохранить: " + ex.Message + " — черновик сохранён, повторите.", ToastKind.Error);
+            // Ошибка записи: секция остаётся прежней (откат), окно конструктора — открытым с ошибкой.
+            section.Layouts = backupLayouts;
+            section.ActiveLayoutId = backupActive;
+            section.SchemaVersion = backupSchema;
+            RebuildDashboard();
+            return new BuilderApplyResult(false, "Не удалось сохранить: " + ex.Message);
         }
-    }
-
-    /// <summary>Есть несохранённый черновик конструктора (ошибка записи — предлагается повтор).</summary>
-    public bool HasBuilderDraftFallback
-    {
-        get => _hasBuilderDraftFallback;
-        private set => SetField(ref _hasBuilderDraftFallback, value);
-    }
-
-    private void RetryBuilderSave()
-    {
-        if (_builderDraftFallback is { } draft)
-            ApplyBuilderDraft(draft);
     }
 
     /// <summary>Смена активного вида: только локальный интерфейс — сеанс и профиль не трогаются.</summary>

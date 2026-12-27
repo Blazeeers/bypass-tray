@@ -196,6 +196,8 @@
 
         <!-- Статус + отмена последнего изменения + готово/отмена -->
         <StackPanel Grid.Row="2" Margin="0,10,0,0">
+            <TextBlock Text="{Binding ErrorText}" TextWrapping="Wrap" Foreground="{DynamicResource Error}" Margin="0,0,0,6"
+                       Visibility="{Binding HasError, Converter={StaticResource BoolToVisibleCollapsed}}"/>
             <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,0,0,6"/>
             <DockPanel LastChildFill="False">
                 <Button DockPanel.Dock="Left" Content="Отменить изменение" Padding="12,6"

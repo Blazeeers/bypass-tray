@@ -31,6 +31,9 @@ public partial class DashboardBuilderWindow : Window
                 builder.Done();
             else
                 builder.Cancel();
+            // «Готово» с ошибкой записи закрытие не подтверждает — окно остаётся открытым.
+            if (!builder.ClosingConfirmed)
+                e.Cancel = true;
             return; // CloseRequested → Close() повторным проходом (ClosingConfirmed уже true)
         }
         base.OnClosing(e);

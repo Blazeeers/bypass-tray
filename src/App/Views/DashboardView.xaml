@@ -87,10 +87,10 @@
                         <ContextMenu DataContext="{Binding PlacementTarget.DataContext.Owner, RelativeSource={RelativeSource Self}}">
                             <MenuItem Header="Редактировать…"
                                       Command="{Binding DashboardProfileEditCommand}"
-                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"/>
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
                             <MenuItem Header="Открепить"
                                       Command="{Binding DashboardProfileUnpinCommand}"
-                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"/>
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
                             <!-- P1-4: перепривязка видна только для плитки из чужого каталога;
                                  PlacementTarget берём у ContextMenu (у MenuItem такого свойства нет). -->
                             <MenuItem Header="Привязать к текущему каталогу"
@@ -708,9 +708,6 @@
             <Button DockPanel.Dock="Left" Content="Настроить главную" Padding="12,4"
                     Command="{Binding DataContext.OpenDashboardBuilderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                     ToolTip="Конструктор: галерея, размеры, подписи; сетевые команды в редакторе отключены"/>
-            <Button DockPanel.Dock="Left" Content="Повторить сохранение черновика" Padding="12,4" Margin="8,0,0,0"
-                    Command="{Binding DataContext.RetryBuilderSaveCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                    Visibility="{Binding DataContext.HasBuilderDraftFallback, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVisibleCollapsed}}"/>
             <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="11"
                        Foreground="{DynamicResource Text.Tertiary}"
                        Text="{Binding DataContext.DashboardProfileStatusText, RelativeSource={RelativeSource AncestorType=Window}}"/>

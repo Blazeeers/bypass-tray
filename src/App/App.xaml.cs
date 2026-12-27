@@ -21,6 +21,7 @@ public partial class App : System.Windows.Application
     private CancellationTokenSource? _activationLoop;
     private TrayIcon? _tray;
     private MainWindow? _window;
+    private BypassTray.App.Views.DashboardBuilderWindow? _builderWindow;
     private MainViewModel? _viewModel;
     private JsonClientSettingsStore _settingsStore = null!;
     private ClientSettings _settings = null!;
@@ -300,19 +301,36 @@ public partial class App : System.Windows.Application
         }
     }
 
-    /// <summary>Конструктор главной (этап 3А): черновик в VM; «Готово» — атомарная запись, «Отмена» — прежний вид.</summary>
+    /// <summary>Конструктор главной (этап 3А): одно окно — повторный запрос активирует существующее;
+    /// «Готово» — атомарное применение копии, «Отмена» — прежний вид.</summary>
     private void ShowDashboardBuilder()
     {
-        if (_viewModel is not { } vm || vm.DashboardBuilder is not { } builder)
+        if (_viewModel is not { } vm)
+            return;
+        if (_builderWindow is { } open)
+        {
+            // Повторный запрос: активировать существующее окно, черновик открытого не сбрасывать.
+            if (open.WindowState == WindowState.Minimized)
+                open.WindowState = WindowState.Normal;
+            open.Activate();
+            return;
+        }
+        if (vm.DashboardBuilder is not { } builder)
             return;
         var window = new BypassTray.App.Views.DashboardBuilderWindow
         {
             Owner = _window,
             DataContext = builder,
         };
-        builder.SaveRequested += draft => vm.ApplyBuilderDraft(draft);
+        _builderWindow = window;
+        builder.SaveRequested += (layouts, activeId, draft) => vm.ApplyBuilderDraft(layouts, activeId, draft);
         builder.CloseRequested += window.Close;
         builder.RefreshProfilesRequested += () => vm.RefreshProfilesCommand.Execute(null);
+        window.Closed += (_, _) =>
+        {
+            _builderWindow = null;
+            vm.ResetDashboardBuilder(); // черновик выбрасывается — следующий запрос создаст новый конструктор
+        };
         window.Show();
     }
 

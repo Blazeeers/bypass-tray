@@ -635,7 +635,7 @@ public class Stage3aTests
         var gateway = ScriptedGateway();
         var vm = NewVm(gateway);
         var builder = new DashboardBuilderViewModel(vm);
-        builder.SaveRequested += vm.ApplyBuilderDraft; // проводка окна (App.ShowDashboardBuilder)
+        builder.SaveRequested += (layouts, activeId, draft) => vm.ApplyBuilderDraft(layouts, activeId, draft); // проводка окна (App.ShowDashboardBuilder)
         Assert.Equal(vm.DashboardTiles.Select(t => t.Kind), builder.Items.Select(i => i.Kind));
 
         builder.AddKind("events"); // правка черновика
