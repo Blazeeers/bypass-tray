@@ -403,7 +403,8 @@ public class Stage4aTests
         Assert.Contains("активный профиль", vm.ActiveProfileImpactText);
         Assert.Contains("новым соединениям", vm.ActiveProfileImpactText);
 
-        // Неактивный профиль — предупреждения нет.
+        // Неактивный профиль — предупреждения нет (смена с несохранёнными — через отбрасывание).
+        vm.ProfileSwitchConfirmOverride = () => ProfileSwitchChoice.Discard;
         vm.SelectedProfile = Profile(vm, "video");
         Assert.Equal(string.Empty, vm.ActiveProfileImpactText);
     }

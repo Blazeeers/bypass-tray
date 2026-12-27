@@ -981,13 +981,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _selectedProfile;
         set
         {
-            // Черновик перечитывается только при смене профиля: повторный выбор того же id
-            // (обновление меток после перечитывания) не должен стирать несохранённые правки.
+            // Единая смена профиля: список, опрос и команды идут через этот сеттер.
+            // Переустановка того же id (новый объект после опроса) вопросов не задаёт
+            // и черновик не трогает.
             var previousId = _selectedProfile?.Id;
+            if (value?.Id == previousId)
+            {
+                if (SetField(ref _selectedProfile, value))
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCreateAsCopy)));
+                return;
+            }
+            // Несохранённые изменения: сохранить/отбросить/остаться. Отмена и «Сохранить»
+            // оставляют выбор на старом профиле (список возвращается через PropertyChanged).
+            if (HasUnsavedChanges && !ConfirmProfileSwitch(value?.Id))
+                return;
             if (SetField(ref _selectedProfile, value))
             {
-                if (value?.Id != previousId)
-                    LoadRuleDraft(value?.Id);
+                LoadRuleDraft(value?.Id);
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCreateAsCopy)));
             }
         }
@@ -1306,6 +1316,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     /// <summary>Запрос ухода с несохранёнными изменениями (сохранить/отбросить/остаться). В тестах подменяется.</summary>
     public Func<bool>? ConfirmDraftLeaveOverride { get; set; }
+
+    /// <summary>Запрос смены профиля при несохранённых изменениях. В тестах подменяется.</summary>
+    public Func<ProfileSwitchChoice>? ProfileSwitchConfirmOverride { get; set; }
 
     public string RuleIssuesText
     {
@@ -4030,6 +4043,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (!_gateway.IsConnected || IsBusy)
             return;
+        string? deletedNotice = null; // профиль выбранного id исчез из ответа ядра
         try
         {
             var settings = await _gateway.InvokeAsync("settings.get", null, CancellationToken.None);
@@ -4071,6 +4085,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 ServiceOptions = [.. data.Catalog.Keys.Concat(RoutingRuleValidator.BuiltinServices).Distinct().Order()];
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TargetOptions)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FilteredTargetOptions)));
+                if (previousId is not null && !data.Profiles.ContainsKey(previousId))
+                {
+                    // Профиль удалён другим клиентом: «Сохранить» для несуществующего не предлагаем —
+                    // черновик отбрасываем, выбираем первый из нового списка.
+                    RunDiscardDraft();
+                    _profileSwitchTargetId = null;
+                    deletedNotice = $"Профиль {previousId} удалён другим клиентом — черновик отброшен.";
+                }
                 SelectedProfile = Profiles.FirstOrDefault(p => p.Id == previousId) ?? Profiles.FirstOrDefault();
                 var catalogView = ServiceCatalogModel.Build(settings);
                 CatalogText = catalogView.CatalogText;
@@ -4096,7 +4118,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     + "Кнопка «Перезапустить» — только по явному нажатию."
                 : string.Empty;
 
-            ProfilesStatusText = $"Активный профиль: {(data.Active.Length > 0 ? data.Active : "не выбран (стандартная политика)")}; "
+            ProfilesStatusText = (deletedNotice is null ? string.Empty : deletedNotice + "\n")
+                + $"Активный профиль: {(data.Active.Length > 0 ? data.Active : "не выбран (стандартная политика)")}; "
                 + $"config_rev: {data.ConfigRev}; routing_active: {JsonNodeHelpers.GetString(routing?["routing_active"]) ?? "нет данных"}.";
             // Этап 3А: список профилей загружен — плитки переходят из «ожидания» в состояния
             // («Активен»/«Профиль недоступен»); каталог действий дополняется применением профилей.
@@ -4280,6 +4303,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private async Task RunWriteProfilesAsync()
     {
+        // Цель переключения после «Сохранить» (SelectedProfile → Save): забирается и очищается здесь;
+        // при раннем выходе выбор остаётся на старом профиле.
+        var switchTarget = _profileSwitchTargetId;
+        _profileSwitchTargetId = null;
         if (IsBusy)
             return;
         // Отложенный CRUD-патч (создать/переименовать/дублировать/удалить/переключить)
@@ -4342,6 +4369,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ActionErrorText = "Сохранение не выполнено: " + outcome.Message;
         }
         await RefreshProfilesAsync();
+        // После успешной записи — переключение на профиль, выбранный до сохранения.
+        if (switchTarget is not null && outcome.Success)
+        {
+            var targetView = Profiles.FirstOrDefault(p => p.Id == switchTarget);
+            if (targetView is not null)
+                SelectedProfile = targetView;
+        }
     }
 
     private async Task RunReapplyProfilesAsync()
@@ -4571,6 +4605,46 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Смена профиля при несохранённых изменениях: сохранить/отбросить/остаться.
+    /// false — выбор остаётся на старом профиле (список возвращается через PropertyChanged).
+    /// </summary>
+    private bool ConfirmProfileSwitch(string? targetId)
+    {
+        var choice = ProfileSwitchConfirmOverride is { } overrideConfirm
+            ? overrideConfirm()
+            : AskProfileSwitch();
+        switch (choice)
+        {
+            case ProfileSwitchChoice.Cancel:
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProfile)));
+                return false;
+            case ProfileSwitchChoice.Discard:
+                RunDiscardDraft();
+                return true;
+            default:
+                // Сохранить: сеттер синхронный, запись асинхронная — цель запоминается,
+                // переключение произойдёт в RunWriteProfilesAsync после успешной записи.
+                _profileSwitchTargetId = targetId;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedProfile)));
+                FireAndForget(RunWriteProfilesAsync);
+                return false;
+        }
+    }
+
+    private ProfileSwitchChoice AskProfileSwitch()
+    {
+        var answer = MessageBox.Show(
+            "Есть несохранённые изменения профиля.\n«Да» — сохранить и переключиться, «Нет» — отбросить, «Отмена» — остаться.",
+            "Bypass Tray — несохранённые изменения", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        return answer switch
+        {
+            MessageBoxResult.Yes => ProfileSwitchChoice.Save,
+            MessageBoxResult.No => ProfileSwitchChoice.Discard,
+            _ => ProfileSwitchChoice.Cancel,
+        };
+    }
+
     private void ApplyProfileChange(Func<RoutingProfilesData, JsonObject> buildPatch, string description)
     {
         try
@@ -4589,6 +4663,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private string? _pendingPatchDescription;
     private Func<RoutingProfilesData, JsonObject>? _pendingPatchBuilder;
+    private string? _profileSwitchTargetId; // профиль, на который переключатся после успешной записи
 
     private void RunAddRule()
     {
@@ -6606,6 +6681,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
 /// <summary>Строка списка профилей на экране «Профили».</summary>
 public sealed record RoutingProfileView(string Id, string Name, int RuleCount, bool IsActive, string Note);
+
+/// <summary>Ответ на запрос смены профиля при несохранённых изменениях.</summary>
+public enum ProfileSwitchChoice
+{
+    Save,
+    Discard,
+    Cancel,
+}
 
 /// <summary>Режим вида на Обзоре: схема путей или график трафика.</summary>
 public enum GraphViewMode
