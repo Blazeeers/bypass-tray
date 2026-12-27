@@ -2696,7 +2696,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public sealed record NavGroup(NavSectionId SectionId, string Header, List<NavEntry> Items);
 
-    /// <summary>Чекбокс виджета главной («Что показывать»): переключение живое, сохранение — кнопкой.</summary>
+    /// <summary>Чекбокс виджета главной («Что показывать»): переключение живое, сохраняется сразу (P2-10).</summary>
     public sealed class WidgetOption : INotifyPropertyChanged
     {
         private readonly MainViewModel _vm;
@@ -3224,8 +3224,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             // Член группы «Избранные профили»: удалить profileId из списка группы.
             var ids = DashboardOptions.GetStringList(groupItem, "profileIds").ToList();
-            ids.Remove(tile.ProfileId);
+            if (!ids.Remove(tile.ProfileId))
+                return; // члена группы нет — нечего откреплять, настройки не переписываем
             groupItem.Options["profileIds"] = new JsonArray([.. ids.Select(id => (JsonNode)id)]);
+        }
+        else if (DashboardLayoutOps.FindItem(layout, tile.InstanceId) is null)
+        {
+            return; // плитки в раскладке нет — нечего откреплять
         }
         else
         {
@@ -3233,6 +3238,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         RebuildDashboard();
         RebuildGroupPickItems();
+        SettingsChanged?.Invoke(); // P2-10: открепление сохраняется сразу
         ShowToast("Плитка откреплена; профиль не удалён.", ToastKind.Info);
     }
 
@@ -3263,6 +3269,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RebuildDashboard();
         RefreshDashboardTiles();
         RebuildGroupPickItems();
+        SettingsChanged?.Invoke(); // P2-10: перепривязка источника сохраняется сразу
         DashboardProfileStatusText = $"Плитка «{tile.Label}» привязана к текущему каталогу данных.";
     }
 
@@ -3283,8 +3290,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DashboardOptions.SetString(item, "profileId", profile.Id);
         // P1-4: плитка запоминает каталог, из которого взят профиль.
         DashboardOptions.SetString(item, "source", CurrentProfileSource);
-        _clientSettings.Dashboard.ActiveLayoutId = layout.Id;
+        // P2-10: закрепление не переключает активный вид — он меняется только явным выбором вида.
         RebuildDashboard();
+        SettingsChanged?.Invoke(); // P2-10: закрепление сохраняется сразу
         ShowToast($"Профиль «{profile.Name}» закреплён в виде «{layout.Name}».", ToastKind.Success);
     }
 
@@ -3338,8 +3346,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// P2-6: отметка профиля в группе «Избранные профили» вида-цели. Группа создаётся при
     /// первой отметке (элемент profiles на всю строку, источник — текущий каталог); profileIds —
     /// порядок группы. Снятие отметки убирает id (элемент остаётся — пустой список на главной
-    /// показывает «Выбрать профили»); профиль не удаляется. Записей в настройки нет —
-    /// изменение уходит в _clientSettings.Dashboard сразу (сохранение на диск — P2-10).
+    /// показывает «Выбрать профили»); профиль не удаляется. Изменение уходит в
+    /// _clientSettings.Dashboard и сохраняется сразу (SettingsChanged — P2-10).
     /// </summary>
     public void ToggleGroupPick(string profileId, bool include)
     {
@@ -3349,9 +3357,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var item = layout.Items.FirstOrDefault(i => i.Kind == DashboardKindCatalog.ProfilesKind);
         if (item is null)
         {
+            if (!include)
+                return; // группы нет и отметка снимается — нечего менять
             item = DashboardLayoutOps.AddItem(layout, DashboardKindCatalog.ProfilesKind, DashboardSpan.Full);
             DashboardOptions.SetString(item, "source", CurrentProfileSource);
-            _clientSettings.Dashboard.ActiveLayoutId = layout.Id;
+            // P2-10: создание группы не переключает активный вид.
         }
         var ids = DashboardOptions.GetStringList(item, "profileIds").ToList();
         if (include)
@@ -3365,6 +3375,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         item.Options["profileIds"] = new JsonArray([.. ids.Select(id => (JsonNode)id)]);
         RebuildDashboard();
         RebuildGroupPickItems();
+        SettingsChanged?.Invoke(); // P2-10: отметка в группе сохраняется сразу
     }
 
     /// <summary>P2-6: переставить профиль в порядке группы «Избранные профили» (в пределах списка).</summary>
@@ -3383,6 +3394,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         item.Options["profileIds"] = new JsonArray([.. ids.Select(id => (JsonNode)id)]);
         RebuildDashboard();
         RebuildGroupPickItems();
+        SettingsChanged?.Invoke(); // P2-10: порядок группы сохраняется сразу
     }
 
     /// <summary>Открыть конструктор главной («Настроить главную»): окно показывается App по событию.</summary>
@@ -3527,6 +3539,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         item.Visible = enabled;
         RebuildDashboard();
+        SettingsChanged?.Invoke(); // P2-10: видимость виджета сохраняется сразу
     }
 
     /// <summary>Порядок элемента ↑↓ в активной раскладке.</summary>
@@ -3536,6 +3549,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (!DashboardLayoutOps.MoveItem(layout, instanceId, delta))
             return;
         RebuildDashboard();
+        SettingsChanged?.Invoke(); // P2-10: порядок виджета сохраняется сразу
     }
 
     /// <summary>Чекбокс раздела рейла: показать/скрыть (сохраняется в Navigation.Hidden).</summary>
@@ -4047,6 +4061,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         NavGroups = BuildNavGroups();
         RebuildDashboard();
         SettingsErrorText = string.Empty;
+        SettingsChanged?.Invoke(); // P2-10: сброс к стандартным сохраняется сразу
         ShowToast("Настройки сброшены к стандартным (пути сохранены)", ToastKind.Info);
     }
 

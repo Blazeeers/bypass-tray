@@ -138,8 +138,9 @@ public class Stage8ProfileGroupTests
         Assert.Equal(["alpha"], DashboardOptions.GetStringList(item, "profileIds"));
         Assert.Equal(@"C:\data", DashboardOptions.GetString(item, "source")); // текущий каталог данных
         Assert.Equal(DashboardSpanParsing.FullValue, item.Span);
-        Assert.Equal("l2", settings.Dashboard.ActiveLayoutId);
-        Assert.Equal("l2", vm.ActiveLayoutId);
+        // P2-10: создание группы в другом виде не переключает активный вид.
+        Assert.Equal("l1", settings.Dashboard.ActiveLayoutId);
+        Assert.Equal("l1", vm.ActiveLayoutId);
         Assert.Empty(DashboardLayoutOps.FindLayout(settings.Dashboard, "l1")!.Items); // активный вид не тронут
 
         vm.ToggleGroupPick("beta", true); // дописывается в конец
