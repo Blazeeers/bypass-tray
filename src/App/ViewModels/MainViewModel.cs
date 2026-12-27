@@ -46,6 +46,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _reachabilityActive;
     private string _profilesSignature = string.Empty;
     private List<RoutingRule> _ruleDraft = [];
+    // База черновика (P1-2): профиль и правила ядра на момент открытия черновика;
+    // опрос RefreshProfilesAsync базу НЕ сбрасывает, иначе правка до опроса станет «своей».
+    private RuleDraftBaseline? _ruleBaseline;
+    private bool _hasRuleConflict;
+    private string _ruleConflictText = string.Empty;
     private int _selectedRuleIndex = -1;
     private string _pendingRestartText = string.Empty;
     private IReadOnlyList<RoutingProfileView> _profilesList = [];
@@ -385,6 +390,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RemoveRuleCommand = new RelayCommand(RunRemoveRule, () => SelectedProfile is not null && SelectedRuleIndex >= 0 && !IsBusy);
         WriteProfilesCommand = new RelayCommand(async () => await RunWriteProfilesAsync(), () => _gateway.IsConnected && !IsBusy);
         ReapplyProfilesCommand = new RelayCommand(async () => await RunReapplyProfilesAsync(), () => _profiles.HasDraft && !IsBusy);
+        ResolveConflictReloadCommand = new RelayCommand(RunResolveConflictReload, () => HasRuleConflict && !IsBusy);
+        ResolveConflictKeepMineCommand = new RelayCommand(RunResolveConflictKeepMine, () => HasRuleConflict && !IsBusy);
         SaveAutomationCommand = new RelayCommand(async () => await RunSaveAutomationAsync(), () => _gateway.IsConnected && !IsBusy);
         RespondAllowOnceCommand = new RelayCommand(async () => await RunRespondAsync("allow_once"), () => ActionCard is { } && !IsBusy);
         RespondChangeProfileCommand = new RelayCommand(async () => await RunRespondChangeProfileAsync(), () => ActionCard is { } && !IsBusy);
@@ -998,6 +1005,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (SetField(ref _selectedProfile, value))
             {
                 LoadRuleDraft(value?.Id);
+                ClearRuleConflict(); // смена профиля: у нового профиля своя база и свой конфликт
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCreateAsCopy)));
             }
         }
@@ -1167,6 +1175,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     /// <summary>Параллельное изменение ядра при черновике: перечитать и сравнить, черновик не стёрт.</summary>
     public string ParallelChangeText => _parallelChangeText;
+
+    /// <summary>
+    /// Конфликт черновика правил (P1-2): профиль изменён другим клиентом после открытия черновика,
+    /// запись заблокирована до решения. Не затирается опросом RefreshProfilesAsync.
+    /// </summary>
+    public bool HasRuleConflict
+    {
+        get => _hasRuleConflict;
+        private set => SetField(ref _hasRuleConflict, value);
+    }
+
+    /// <summary>Различия конфликта (многострочно): что изменил другой клиент и чем отличается черновик.</summary>
+    public string RuleConflictText
+    {
+        get => _ruleConflictText;
+        private set => SetField(ref _ruleConflictText, value);
+    }
 
     /// <summary>После успешной записи: «Применить» и «Закрепить на главной» — независимые действия.</summary>
     public string PostSaveHintText => _postSaveHintText;
@@ -1467,6 +1492,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommandParam<int> RemoveRuleAtCommand { get; }
     public RelayCommand WriteProfilesCommand { get; }
     public RelayCommand ReapplyProfilesCommand { get; }
+
+    /// <summary>«Загрузить версию ядра»: черновик заменяется правилами ядра, конфликт снят.</summary>
+    public RelayCommand ResolveConflictReloadCommand { get; }
+
+    /// <summary>«Оставить мой черновик»: черновик сохраняется, следующая запись перезапишет ядро.</summary>
+    public RelayCommand ResolveConflictKeepMineCommand { get; }
     public RelayCommand SaveAutomationCommand { get; }
     public RelayCommand RespondAllowOnceCommand { get; }
     public RelayCommand RespondChangeProfileCommand { get; }
@@ -4162,9 +4193,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private void LoadRuleDraft(string? profileId)
     {
         if (profileId is not null && _profilesData.Profiles.TryGetValue(profileId, out var profile))
+        {
             _ruleDraft = [.. profile.Rules];
+            // База черновика: правила ядра на момент загрузки (смена профиля/отбрасывание — своя база).
+            _ruleBaseline = new RuleDraftBaseline(profile.Id, profile.Rules);
+        }
         else
+        {
             _ruleDraft = [];
+            _ruleBaseline = null;
+        }
         SelectedRuleIndex = _ruleDraft.Count > 0 ? 0 : -1;
         RefreshRuleTexts();
         RevalidateRules();
@@ -4318,6 +4356,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             if (SelectedProfile is not { } profile)
                 return;
+            if (HasRuleConflict)
+            {
+                // Конфликт не решён: запись правил заблокирована, черновик цел (P1-2).
+                ActionErrorText = RuleConflictBlockedText(profile.Id);
+                return;
+            }
             builder = RoutingProfilesEditor.SetRulesPatch(profile.Id, _ruleDraft);
             description = $"Правила профиля {profile.Id}";
             rulesBuilder = true;
@@ -4342,7 +4386,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         IsBusy = true;
         try
         {
-            outcome = await _profiles.WriteAsync(builder, description, CancellationToken.None);
+            // Правила: запись с базой черновика — чужая правка профиля до чтения блокируется (P1-2).
+            outcome = await _profiles.WriteAsync(builder, description, CancellationToken.None,
+                rulesBuilder ? _ruleBaseline : null);
         }
         catch (InvalidOperationException ex)
         {
@@ -4359,9 +4405,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _pendingPatchBuilder = null;
             _pendingPatchDescription = null;
             ActionErrorText = string.Empty;
+            // Новая база = записанное: следующая проверка конфликта сравнит с фактом записи.
+            if (rulesBuilder && SelectedProfile is { } savedProfile)
+                _ruleBaseline = new RuleDraftBaseline(savedProfile.Id, _ruleDraft);
             // После подтверждения: «Применить» и «Закрепить на главной» — независимые действия.
             _postSaveHintText = RoutingSaveImpact.PostSaveHint;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PostSaveHintText)));
+        }
+        else if (outcome.Conflict)
+        {
+            ApplyRuleConflict(outcome);
         }
         else
         {
@@ -4382,6 +4435,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (IsBusy)
             return;
+        var draftBaseline = _profiles.DraftBaseline; // снимок до повтора: после успеха черновик очищается
         RoutingWriteOutcome outcome;
         IsBusy = true;
         try
@@ -4399,12 +4453,43 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _pendingPatchBuilder = null;
             _pendingPatchDescription = null;
             ActionErrorText = string.Empty;
+            // База обновляется только если черновик записывался с базой (правка правил), P1-2.
+            if (draftBaseline is not null)
+                _ruleBaseline = new RuleDraftBaseline(draftBaseline.ProfileId, _ruleDraft);
+        }
+        else if (outcome.Conflict)
+        {
+            // Повтор после STALE_REVISION: профиль изменился снаружи до повтора — не перетираем.
+            ApplyRuleConflict(outcome);
         }
         else
         {
             ActionErrorText = "Повтор не выполнен: " + outcome.Message;
         }
         await RefreshProfilesAsync();
+    }
+
+    /// <summary>Короткое сообщение ошибки при заблокированной записи правил (конфликт не решён).</summary>
+    private static string RuleConflictBlockedText(string profileId) =>
+        $"Сохранение остановлено: профиль {profileId} изменён другим клиентом.";
+
+    /// <summary>
+    /// Исход конфликта (P1-2): черновик и отложенный патч не трогаем; различия — в RuleConflictText
+    /// (что изменил другой клиент + чем отличается черновик от базы), признак HasRuleConflict
+    /// переживает опросы до явного решения пользователя.
+    /// </summary>
+    private void ApplyRuleConflict(RoutingWriteOutcome outcome)
+    {
+        var profileId = SelectedProfile?.Id ?? _ruleBaseline?.ProfileId ?? string.Empty;
+        ActionErrorText = RuleConflictBlockedText(profileId);
+        var draftDiff = RoutingProfilesEditor.RuleDiffLines(
+            _ruleBaseline?.Descriptions ?? [],
+            [.. _ruleDraft.Select(r => r.Describe())]);
+        RuleConflictText = outcome.Message
+            + (draftDiff.Count == 0
+                ? string.Empty
+                : "\n" + string.Join("\n", draftDiff.Select(d => "Ваш черновик — " + d)));
+        HasRuleConflict = true;
     }
 
     private void ApplyWriteOutcome(RoutingWriteOutcome outcome)
@@ -4575,10 +4660,53 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _pendingPatchBuilder = null;
         _pendingPatchDescription = null;
         LoadRuleDraft(SelectedProfile?.Id);
+        ClearRuleConflict();
         ActionErrorText = string.Empty;
         _parallelChangeText = string.Empty;
         _postSaveHintText = string.Empty;
         ProfilesStatusText = "Черновик отброшен: показаны данные ядра.";
+    }
+
+    /// <summary>Снять состояние конфликта черновика (решение принято, профиль сменился или удалён).</summary>
+    private void ClearRuleConflict()
+    {
+        if (!HasRuleConflict && _ruleConflictText.Length == 0)
+            return;
+        _ruleConflictText = string.Empty;
+        HasRuleConflict = false;
+    }
+
+    /// <summary>
+    /// «Загрузить версию ядра» (P1-2): черновик A заменяется свежими правилами ядра,
+    /// конфликт снят, база = свежие правила (LoadRuleDraft переставляет её).
+    /// </summary>
+    private void RunResolveConflictReload()
+    {
+        if (!HasRuleConflict)
+            return;
+        ClearRuleConflict();
+        LoadRuleDraft(SelectedProfile?.Id);
+        ActionErrorText = string.Empty;
+        ProfilesStatusText = "Загружена версия ядра: черновик заменён правилами профиля из ядра.";
+    }
+
+    /// <summary>
+    /// «Оставить мой черновик» (P1-2): черновик пользователя сохраняется целиком,
+    /// база принимается равной свежим правилам ядра; следующая запись перезапишет ядро
+    /// (осознанный выбор пользователя).
+    /// </summary>
+    private void RunResolveConflictKeepMine()
+    {
+        if (!HasRuleConflict)
+            return;
+        if (SelectedProfile is { } profile && _profilesData.Profiles.TryGetValue(profile.Id, out var entry))
+            _ruleBaseline = new RuleDraftBaseline(profile.Id, entry.Rules);
+        ClearRuleConflict();
+        ActionErrorText = string.Empty;
+        ProfilesStatusText = "Черновик сохранён: следующая запись перезапишет изменения другого клиента.";
+        RevalidateRules();
+        RebuildPreview();
+        RefreshRuleForm();
     }
 
     /// <summary>

@@ -364,9 +364,24 @@ public sealed record RoutingWriteOutcome(
     string Message,
     string? VerifyText = null,
     bool Pending = false,
-    bool Stale = false)
+    bool Stale = false,
+    bool Conflict = false)
 {
     public static RoutingWriteOutcome Fail(string message) => new(false, message);
+
+    /// <summary>Конфликт с базой черновика: профиль изменён другим клиентом, запись не отправлена.</summary>
+    public static RoutingWriteOutcome ConflictResult(string message) => new(false, message, Conflict: true);
+}
+
+/// <summary>
+/// База черновика правил: профиль и его правила ядра на момент открытия черновика.
+/// Сравнение по содержимому (RoutingRule.Describe), не по числу правил: правка значения
+/// внутри правила — тоже изменение. Черновик, открытый до чужой правки, не затирает её молча.
+/// </summary>
+public sealed record RuleDraftBaseline(string ProfileId, IReadOnlyList<RoutingRule> Rules)
+{
+    /// <summary>Описания правил базы (снимок содержимого для сравнения).</summary>
+    public IReadOnlyList<string> Descriptions => [.. Rules.Select(r => r.Describe())];
 }
 
 /// <summary>
@@ -381,6 +396,7 @@ public sealed class RoutingProfilesEditor
     private readonly ICoreGateway _gateway;
     private Func<RoutingProfilesData, JsonObject>? _draftBuilder;
     private string? _draftDescription;
+    private RuleDraftBaseline? _draftBaseline;
 
     public RoutingProfilesEditor(ICoreGateway gateway) => _gateway = gateway;
 
@@ -388,6 +404,9 @@ public sealed class RoutingProfilesEditor
     public bool HasDraft => _draftBuilder is not null;
 
     public string? DraftDescription => _draftDescription;
+
+    /// <summary>База черновика после STALE_REVISION (null — запись шла без базы, например CRUD-патч).</summary>
+    public RuleDraftBaseline? DraftBaseline => _draftBaseline;
 
     /// <summary>Чтение профилей из settings.get (свежая копия).</summary>
     public async Task<RoutingProfilesData> LoadAsync(CancellationToken cancellationToken)
@@ -399,11 +418,14 @@ public sealed class RoutingProfilesEditor
     /// <summary>
     /// Запись: перечитать settings.get непосредственно перед patch, наложить изменение
     /// на свежую копию, отправить settings.patch {operation_id, expected_config_rev, patch}.
+    /// Baseline — база черновика правил: профиль, изменённый другим клиентом относительно неё,
+    /// блокирует запись (патч не отправляется), правки соседних профилей объединяются.
     /// STALE_REVISION → сохранить черновик (функцию изменения), не перетирая чужие правки.
     /// После записи — проверка settings.get и routing.state.
     /// </summary>
     public async Task<RoutingWriteOutcome> WriteAsync(
-        Func<RoutingProfilesData, JsonObject> buildPatch, string description, CancellationToken cancellationToken)
+        Func<RoutingProfilesData, JsonObject> buildPatch, string description, CancellationToken cancellationToken,
+        RuleDraftBaseline? baseline = null)
     {
         if (!_gateway.IsConnected)
             return RoutingWriteOutcome.Fail("Ядро не подключено.");
@@ -417,6 +439,10 @@ public sealed class RoutingProfilesEditor
         {
             return RoutingWriteOutcome.Fail("Не удалось прочитать настройки: " + ex.Error.Message);
         }
+
+        // Конфликт с базой черновика: чужая правка сделана ДО свежего чтения — STALE_REVISION её не ловит.
+        if (baseline is not null && CheckRuleConflict(fresh, baseline) is { } conflict)
+            return RoutingWriteOutcome.ConflictResult(conflict);
 
         // settings.patch: {operation_id, expected_config_rev, patch: {...}} —
         // изменения вкладываются в поле patch (ядро требует его явно).
@@ -435,6 +461,7 @@ public sealed class RoutingProfilesEditor
         {
             _draftBuilder = buildPatch;
             _draftDescription = description;
+            _draftBaseline = baseline;
             return new RoutingWriteOutcome(false,
                 "Настройки изменены извне: ревизия устарела. Черновик сохранён — "
                 + "примените его повторно поверх свежих данных (кнопка «Повторить»); "
@@ -448,6 +475,7 @@ public sealed class RoutingProfilesEditor
 
         _draftBuilder = null;
         _draftDescription = null;
+        _draftBaseline = null;
         return await VerifyAsync(description, cancellationToken).ConfigureAwait(false);
     }
 
@@ -457,7 +485,40 @@ public sealed class RoutingProfilesEditor
         if (_draftBuilder is not { } builder)
             return RoutingWriteOutcome.Fail("Черновик отсутствует.");
         var description = _draftDescription ?? "черновик";
-        return await WriteAsync(builder, description, cancellationToken).ConfigureAwait(false);
+        // База черновика сохраняется вместе с ним: если профиль изменился снаружи до повтора — конфликт.
+        return await WriteAsync(builder, description, cancellationToken, _draftBaseline).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Конфликт черновика с базой: профиль изменился относительно базы (добавлены/удалены/изменены
+    /// правила по Describe) — текст различий; null — конфликт не обнаружен (профиль не изменился
+    /// либо удалён другим клиентом: удаление обрабатывает существующий путь патча «не найден»).
+    /// </summary>
+    private static string? CheckRuleConflict(RoutingProfilesData fresh, RuleDraftBaseline baseline)
+    {
+        if (!fresh.Profiles.TryGetValue(baseline.ProfileId, out var profile))
+            return null;
+        var diff = RuleDiffLines(baseline.Descriptions, [.. profile.Rules.Select(r => r.Describe())]);
+        if (diff.Count == 0)
+            return null; // профиль не изменился: правки соседних профилей объединяются
+        var lines = new List<string>
+        {
+            $"Профиль {baseline.ProfileId} изменён другим клиентом после открытия черновика:",
+        };
+        lines.AddRange(diff.Select(d => "Другой клиент — " + d));
+        lines.Add("Запись остановлена: черновик не отправлен, чужие изменения не перетираются.");
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>Строки различий наборов описаний правил (добавленные/удалённые) для текста конфликта.</summary>
+    public static IReadOnlyList<string> RuleDiffLines(IReadOnlyList<string> baseline, IReadOnlyList<string> current)
+    {
+        var baselineSet = baseline.ToHashSet();
+        var currentSet = current.ToHashSet();
+        var lines = new List<string>();
+        foreach (var rule in currentSet.Except(baselineSet)) lines.Add($"добавлено правило: {rule}");
+        foreach (var rule in baselineSet.Except(currentSet)) lines.Add($"удалено правило: {rule}");
+        return lines;
     }
 
     /// <summary>Проверка после записи: settings.get (что сохранилось) + routing.state.</summary>

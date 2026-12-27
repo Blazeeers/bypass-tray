@@ -441,6 +441,32 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <!-- Конфликт черновика (P1-2): профиль изменён другим клиентом; различия и решение — здесь. -->
+            <StackPanel Margin="0,4,0,0">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.HasRuleConflict, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <TextBlock Text="Профиль изменён другим клиентом — запись остановлена. Выберите действие:"
+                           TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource Warning}"/>
+                <TextBlock Text="{Binding DataContext.RuleConflictText, RelativeSource={RelativeSource AncestorType=Window}}"
+                           TextWrapping="Wrap" FontFamily="{DynamicResource Font.Mono}" FontSize="11"
+                           Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+                <WrapPanel Margin="0,4,0,0">
+                    <Button Content="Загрузить версию ядра" Padding="10,4" Margin="0,0,4,0"
+                            Command="{Binding DataContext.ResolveConflictReloadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                            ToolTip="Заменить черновик правилами ядра; изменения другого клиента останутся"/>
+                    <Button Content="Оставить мой черновик" Padding="10,4" Margin="0,0,4,0"
+                            Command="{Binding DataContext.ResolveConflictKeepMineCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                            ToolTip="Сохранить черновик; следующая запись перезапишет изменения другого клиента"/>
+                </WrapPanel>
+            </StackPanel>
             <!-- После успешной записи: «Применить» и «Закрепить на главной» — независимые действия. -->
             <TextBlock Text="{Binding DataContext.PostSaveHintText, RelativeSource={RelativeSource AncestorType=Window}}"
                        TextWrapping="Wrap" Foreground="{DynamicResource Success}" Margin="0,4,0,0">
