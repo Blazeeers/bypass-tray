@@ -40,12 +40,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly RoutingActionRequiredController _actionRequired;
     private readonly ServiceCatalogImporter _catalog;
     private readonly DispatcherTimer _pollTimer;
+    // P2-9: один активный цикл опроса — тик во время идущего цикла пропускается,
+    // но «ещё один прогон» запоминается и выполняется один раз после текущего (без очереди).
+    private int _pollCycleInFlight;
+    private bool _pollRerunRequested;
 
     // --- состояние экрана «Профили» (этап 4) ---
     private RoutingProfilesData _profilesData = RoutingProfilesData.Empty;
     private IReadOnlyList<JsonObject> _coreNodes = [];
     private bool _reachabilityActive;
     private string _profilesSignature = string.Empty;
+    // P2-9: номер поколения данных — растёт при каждом новом применении данных профилей;
+    // устаревший вызов RefreshProfilesAsync выходит без применения, если его поколение уже не новое.
+    private int _dataEpoch;
+    // P2-9: подпись входных данных плиток; плитки пересобираются только при её изменении.
+    private string _tileSignature = string.Empty;
     private List<RoutingRule> _ruleDraft = [];
     // База черновика (P1-2): профиль и правила ядра на момент открытия черновика;
     // опрос RefreshProfilesAsync базу НЕ сбрасывает, иначе правка до опроса станет «своей».
@@ -2131,19 +2140,40 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task RefreshDataAsync()
+    // P2-9: один активный цикл опроса. Тик таймера (или явный запрос) во время идущего цикла
+    // не запускает второй: тик пропускается без исключения, но «ещё один прогон» запоминается
+    // и выполняется один раз после текущего. Флаг сбрасывается в finally — после ошибки
+    // следующий тик снова работает.
+    internal async Task RefreshDataAsync()
     {
+        if (Interlocked.CompareExchange(ref _pollCycleInFlight, 1, 0) != 0)
+        {
+            _pollRerunRequested = true;
+            return;
+        }
         try
         {
-            await _monitor.RefreshAsync(CancellationToken.None);
-            await RefreshProfilesAsync();
-            // Маркеры обновляются, когда вкладка «Маркеры» открыта (экран «Система»).
-            if (_markersTabActive)
-                await RefreshMarkersAsync();
+            do
+            {
+                _pollRerunRequested = false;
+                try
+                {
+                    await _monitor.RefreshAsync(CancellationToken.None);
+                    await RefreshProfilesAsync();
+                    // Маркеры обновляются, когда вкладка «Маркеры» открыта (экран «Система»).
+                    if (_markersTabActive)
+                        await RefreshMarkersAsync();
+                }
+                catch (Exception ex)
+                {
+                    SetLastError("Опрос состояния не удался: " + ex.Message, ScreenId.Session, notify: false);
+                }
+            } while (_pollRerunRequested);
         }
-        catch (Exception ex)
+        finally
         {
-            SetLastError("Опрос состояния не удался: " + ex.Message, ScreenId.Session, notify: false);
+            Volatile.Write(ref _pollCycleInFlight, 0);
+            _pollRerunRequested = false;
         }
     }
 
@@ -2909,7 +2939,34 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ];
         if (SelectedPinLayoutId is null || PinLayoutOptions.All(o => o.Id != SelectedPinLayoutId))
             SelectedPinLayoutId = ActiveLayoutId;
+        // P2-9: подпись фиксируется при каждой перестройке (опрос, сброс кэша, правка раскладки),
+        // чтобы следующий опрос сверялся с фактическим состоянием плиток.
+        _tileSignature = BuildTileSignature();
     }
+
+    /// <summary>
+    /// P2-9: подпись входных данных плиток — активный профиль и список профилей (id, имя, число
+    /// правил), загруженность, источник каталога, состояние применения и активная раскладка.
+    /// Плитки пересобираются только при её изменении; иначе опрос не трогает DashboardTiles.
+    /// </summary>
+    private string BuildTileSignature()
+    {
+        var profiles = string.Join("|", _profilesData.Profiles.Values.OrderBy(p => p.Id)
+                .Select(p => p.Id + "=" + p.Name + "#" + p.Rules.Count))
+            + "#" + _profilesData.Active;
+        return profiles
+            + "#" + (_profilesLoaded ? "1" : "0")
+            + "#" + CurrentProfileSource
+            + "#" + (_applyingProfileInstanceId ?? string.Empty)
+            + "#" + DashboardLayoutSignature(ResolveActiveLayout());
+    }
+
+    /// <summary>Детерминированная подпись активной раскладки (идентификатор, элементы и их опции).</summary>
+    private static string DashboardLayoutSignature(DashboardLayoutDef layout) =>
+        layout.Id + "|" + string.Join(";", layout.Items.Select(static i =>
+            i.InstanceId + "/" + i.Kind + "/" + i.Span + "/" + i.Visible + "/"
+            + string.Join("&", i.Options.OrderBy(o => o.Key)
+                .Select(o => o.Key + "=" + (o.Value?.ToJsonString() ?? "null")))));
 
     private static string TileTitle(DashboardItemDef item)
     {
@@ -4362,21 +4419,30 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (!_gateway.IsConnected || (IsBusy && !ignoreBusy))
             return;
+        // P2-9: своё поколение данных; если во время ожидания стартовал более новый опрос/обновление
+        // (или данные уже применены более новым ответом) — выходим без применения, состояние
+        // остаётся от более свежего ответа.
+        var myEpoch = ++_dataEpoch;
         string? deletedNotice = null; // профиль выбранного id исчез из ответа ядра
         try
         {
             var settings = await _gateway.InvokeAsync("settings.get", null, CancellationToken.None);
+            if (myEpoch != _dataEpoch) return;
             var data = RoutingProfilesData.FromSettings(settings);
             var routing = await _gateway.InvokeAsync("routing.state", null, CancellationToken.None);
+            if (myEpoch != _dataEpoch) return;
             var reach = await _gateway.InvokeAsync("reachability.status", null, CancellationToken.None);
+            if (myEpoch != _dataEpoch) return;
             var nodesResult = await _gateway.InvokeAsync("connection.nodes", null, CancellationToken.None);
+            if (myEpoch != _dataEpoch) return;
 
             // Параллельное изменение при черновике: предложить перечитать и сравнить, черновик не стирать.
             var hadDraft = HasUnsavedChanges;
             var previousData = _profilesData;
             _profilesData = data;
-            _parallelChangeText = RoutingParallelChange.Notice(previousData, data, hadDraft) ?? string.Empty;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ParallelChangeText)));
+            SetField(ref _parallelChangeText,
+                RoutingParallelChange.Notice(previousData, data, hadDraft) ?? string.Empty,
+                nameof(ParallelChangeText));
             _profilesSettings = settings;
             _coreNodes = (nodesResult?["nodes"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
             var reachMode = JsonNodeHelpers.GetString(reach?["mode"]);
@@ -4452,16 +4518,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
             // Этап 3А: список профилей загружен — плитки переходят из «ожидания» в состояния
             // («Активен»/«Профиль недоступен»); каталог действий дополняется применением профилей.
             _profilesLoaded = true;
-            BuildDashboardActionSources();
             RebuildPreview();
             RevalidateRules();
             RefreshRuleForm();
             CheckActionExpiry();
-            RefreshDashboardTiles();
-            RebuildGroupPickItems();
+            // P2-9: плитки, каталог действий и строки группы пересобираются только если изменилась
+            // подпись их входных данных; иначе коллекция DashboardTiles остаётся тем же объектом.
+            // Подпись фиксируется внутри RebuildDashboardTiles (она же — при сбросе и правке раскладки).
+            if (BuildTileSignature() != _tileSignature)
+            {
+                BuildDashboardActionSources();
+                RefreshDashboardTiles();
+                RebuildGroupPickItems();
+            }
         }
         catch (CoreCallException ex)
         {
+            if (myEpoch != _dataEpoch) return; // устаревший вызов не перетирает свежие данные
             ProfilesStatusText = "Ошибка чтения профилей: " + ex.Error.Message;
         }
     }
