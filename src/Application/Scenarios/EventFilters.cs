@@ -160,7 +160,7 @@ public static class EventMessageFormatter
             : $"Действие не выполнено: {what}{reasonText} ({seq})";
     }
 
-    private static string ActionLabel(string action) => action switch
+    private static string? ActionLabel(string? action) => action switch
     {
         "reconfigure_xray" => "перенастройка движка (xray)",
         "enable_overrides" => "включение оверрайдов",

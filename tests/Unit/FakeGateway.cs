@@ -70,8 +70,20 @@ public sealed class FakeGateway : ICoreGateway
     /// <summary>Поднять событие ядра в журнал VM (тесты подписки/журнала).</summary>
     public void RaiseCoreEvent(CoreEvent evt) => _coreEventReceived?.Invoke(evt);
 
-    public Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken, string? componentsDirectory = null) =>
-        Task.CompletedTask;
+    /// <summary>Число вызовов ConnectAsync (пакет 9: цепочный тест).</summary>
+    public int ConnectAsyncCalls { get; private set; }
+
+    /// <summary>Пакет 9 (VM-цепочка): ConnectAsync помечает соединение установленным — шов
+    /// цепочки без реального сокета; реальный проход подключения покрыт Stage16AutoConnectTests.</summary>
+    public bool ConnectAsyncMarksConnected { get; set; }
+
+    public Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken, string? componentsDirectory = null)
+    {
+        ConnectAsyncCalls++;
+        if (ConnectAsyncMarksConnected)
+            IsConnected = true;
+        return Task.CompletedTask;
+    }
 
     public Task DisconnectAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
