@@ -81,4 +81,99 @@ public class CoreComponentsStageTests : IDisposable
         Assert.Equal(stage, again);
         Assert.Equal("second-version-longer", File.ReadAllText(Path.Combine(stage!, "xray.exe")));
     }
+
+    [Fact]
+    public void Prepare_SourceRemovedAfterFirstRun_StaleCopyDeleted()
+    {
+        var xraySrc = WriteEngine("xray", "xray-content");
+        var singboxSrc = WriteEngine("sing-box", "singbox-content");
+        var nodesSrc = Path.Combine(_dataDir, "nodes.json");
+        File.WriteAllText(nodesSrc, "{}");
+
+        var stage = CoreComponentsStage.Prepare(_dataDir, _componentsDir);
+        Assert.NotNull(stage);
+        Assert.True(File.Exists(Path.Combine(stage!, "xray.exe")));
+
+        // Исходник пропал (движок удалён, nodes.json убран): устаревшая копия не должна остаться.
+        File.Delete(xraySrc);
+        File.Delete(singboxSrc);
+        File.Delete(nodesSrc);
+
+        var again = CoreComponentsStage.Prepare(_dataDir, _componentsDir);
+
+        Assert.NotNull(again);
+        Assert.False(File.Exists(Path.Combine(again!, "xray.exe")));
+        Assert.False(File.Exists(Path.Combine(again!, "sing-box.exe")));
+        Assert.False(File.Exists(Path.Combine(again!, "nodes.json")));
+    }
+
+    [Fact]
+    public void Prepare_SameLengthOldTimestamp_ContentRefreshed()
+    {
+        var xraySrc = WriteEngine("xray", "AAAA");
+        var stage = CoreComponentsStage.Prepare(_dataDir, _componentsDir);
+        Assert.NotNull(stage);
+
+        // Подмена той же длины с прежней датой: длина + время записи сами по себе не спасают.
+        File.WriteAllText(xraySrc, "BBBB");
+        var oldTime = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(xraySrc, oldTime);
+        File.SetLastWriteTimeUtc(Path.Combine(stage!, "xray.exe"), oldTime);
+
+        var again = CoreComponentsStage.Prepare(_dataDir, _componentsDir);
+
+        Assert.NotNull(again);
+        Assert.Equal("BBBB", File.ReadAllText(Path.Combine(again!, "xray.exe")));
+    }
+
+    [Fact]
+    public void Prepare_LockedSource_ObservableError()
+    {
+        var xraySrc = WriteEngine("xray", "content");
+        using var lockStream = new FileStream(xraySrc, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var result = CoreComponentsStage.PrepareResult(_dataDir, _componentsDir);
+
+        Assert.False(result.Ready);
+        Assert.NotNull(result.Error);
+        Assert.Contains("xray.exe", result.Error);
+        Assert.DoesNotContain("   at ", result.Error); // причина без стек-трейса
+        Assert.Null(CoreComponentsStage.Prepare(_dataDir, _componentsDir)); // набор не готов — путь не выдаём
+    }
+
+    [Fact]
+    public async Task Prepare_TwoConcurrentCalls_NoCorruptSet()
+    {
+        WriteEngine("xray", "xray-content");
+        WriteEngine("sing-box", "singbox-content");
+        File.WriteAllText(Path.Combine(_dataDir, "nodes.json"), "{}");
+
+        var results = await Task.WhenAll(
+            Task.Run(() => CoreComponentsStage.PrepareResult(_dataDir, _componentsDir)),
+            Task.Run(() => CoreComponentsStage.PrepareResult(_dataDir, _componentsDir)));
+
+        Assert.All(results, r => Assert.True(r.Ready, r.Error));
+        foreach (var result in results)
+        {
+            Assert.Equal("xray-content", File.ReadAllText(Path.Combine(result.StagePath!, "xray.exe")));
+            Assert.Equal("singbox-content", File.ReadAllText(Path.Combine(result.StagePath!, "sing-box.exe")));
+            Assert.Equal("{}", File.ReadAllText(Path.Combine(result.StagePath!, "nodes.json")));
+        }
+    }
+
+    [Fact]
+    public void Prepare_ForeignFile_StaysAndNoTempFilesLeft()
+    {
+        WriteEngine("xray", "xray-content");
+        var stage = Path.Combine(_dataDir, "core-components");
+        Directory.CreateDirectory(stage);
+        var foreign = Path.Combine(stage, "foreign.txt");
+        File.WriteAllText(foreign, "keep");
+
+        var result = CoreComponentsStage.PrepareResult(_dataDir, _componentsDir);
+
+        Assert.True(result.Ready, result.Error);
+        Assert.True(File.Exists(foreign), "посторонний файл в каталоге удалён");
+        Assert.Empty(Directory.GetFiles(result.StagePath!, "*.tmp-*"));
+    }
 }

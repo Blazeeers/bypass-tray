@@ -151,6 +151,132 @@ public class FakeCoreGatewayTests
     }
 
     [Fact]
+    public async Task ConnectAsync_LiveCore_DoesNotTouchComponentsDirectory()
+    {
+        using var server = new FakeCoreServer();
+        var componentsDir = Path.Combine(Path.GetTempPath(), "BypassTrayComp-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(componentsDir, "xray"));
+        Directory.CreateDirectory(Path.Combine(componentsDir, "sing-box"));
+        File.WriteAllText(Path.Combine(componentsDir, "xray", "xray.exe"), "new-xray");
+        File.WriteAllText(Path.Combine(componentsDir, "sing-box", "sing-box.exe"), "new-singbox");
+        File.WriteAllText(Path.Combine(server.DataDir, "nodes.json"), "{\"new\":true}");
+        try
+        {
+            // В рабочем каталоге компонентов лежат старые копии: подключение к живому
+            // демону не должно переписывать файлы и не должно ничего там создавать.
+            var stage = Path.Combine(server.DataDir, "core-components");
+            Directory.CreateDirectory(stage);
+            File.WriteAllText(Path.Combine(stage, "xray.exe"), "old-xray");
+            File.WriteAllText(Path.Combine(stage, "sing-box.exe"), "old-singbox");
+            File.WriteAllText(Path.Combine(stage, "nodes.json"), "{\"old\":true}");
+
+            var gateway = CreateGateway(server);
+            await gateway.ConnectAsync(server.DataDir, server.DataDir, CancellationToken.None, componentsDir);
+
+            Assert.True(gateway.IsConnected);
+            Assert.Equal("old-xray", File.ReadAllText(Path.Combine(stage, "xray.exe")));
+            Assert.Equal("old-singbox", File.ReadAllText(Path.Combine(stage, "sing-box.exe")));
+            Assert.Equal("{\"old\":true}", File.ReadAllText(Path.Combine(stage, "nodes.json")));
+            Assert.Equal(3, Directory.GetFiles(stage).Length);
+            await gateway.DisconnectAsync(CancellationToken.None);
+        }
+        finally
+        {
+            Directory.Delete(componentsDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task RelaunchDaemon_LockedComponents_FailsWithReason_NoLaunch()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "BypassTrayRelaunch-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var exe = Path.Combine(dir, DaemonLauncher.ExeFileName);
+        File.WriteAllText(exe, "stub");
+        var componentsDir = Path.Combine(dir, "components");
+        Directory.CreateDirectory(Path.Combine(componentsDir, "xray"));
+        Directory.CreateDirectory(Path.Combine(componentsDir, "sing-box"));
+        var xraySrc = Path.Combine(componentsDir, "xray", "xray.exe");
+        File.WriteAllText(xraySrc, "xray-content");
+        File.WriteAllText(Path.Combine(componentsDir, "sing-box", "sing-box.exe"), "singbox-content");
+        try
+        {
+            var gateway = new CoreGateway(new SystemClock(), coreExePath: exe);
+            // ConnectAsync фиксирует каталоги и падает (endpoint.json нет) — штатно.
+            await Assert.ThrowsAsync<CoreDaemonNotRunningException>(
+                () => gateway.ConnectAsync(dir, dir, CancellationToken.None, componentsDir));
+
+            using var lockStream = new FileStream(xraySrc, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var ex = await Assert.ThrowsAsync<CoreDaemonNotRunningException>(
+                () => gateway.RelaunchDaemonAsync(CancellationToken.None));
+
+            // Причина наблюдаема и понятна; запуск не начинается, -components не передаётся.
+            Assert.Contains("xray.exe", ex.Message);
+            Assert.Null(ex.Proposal);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task ConnectAsync_DaemonNotRunning_ProposalShowsRealComponentsCommand()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "BypassTrayProposal-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var exe = Path.Combine(dir, DaemonLauncher.ExeFileName);
+        File.WriteAllText(exe, "stub");
+        var componentsDir = Path.Combine(dir, "components");
+        Directory.CreateDirectory(Path.Combine(componentsDir, "xray"));
+        Directory.CreateDirectory(Path.Combine(componentsDir, "sing-box"));
+        File.WriteAllText(Path.Combine(componentsDir, "xray", "xray.exe"), "xray-content");
+        File.WriteAllText(Path.Combine(componentsDir, "sing-box", "sing-box.exe"), "singbox-content");
+        try
+        {
+            var gateway = new CoreGateway(new SystemClock(), coreExePath: exe);
+            var ex = await Assert.ThrowsAsync<CoreDaemonNotRunningException>(
+                () => gateway.ConnectAsync(dir, dir, CancellationToken.None, componentsDir));
+
+            // Диалог показывает настоящую команду: -components и путь будущего набора.
+            Assert.NotNull(ex.Proposal);
+            var display = ex.Proposal!.DisplayArguments;
+            Assert.Contains("-components", display);
+            Assert.Contains(Path.Combine(dir, "core-components"), display);
+
+            // Предложение не готовит файлы: каталог набора не создан, источники не скопированы.
+            Assert.False(Directory.Exists(Path.Combine(dir, "core-components")));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task ConnectAsync_DaemonNotRunning_NoComponentsArg_WhenComponentsDirectoryEmpty()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "BypassTrayProposalEmpty-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var exe = Path.Combine(dir, DaemonLauncher.ExeFileName);
+        File.WriteAllText(exe, "stub");
+        try
+        {
+            var gateway = new CoreGateway(new SystemClock(), coreExePath: exe);
+            var ex = await Assert.ThrowsAsync<CoreDaemonNotRunningException>(
+                () => gateway.ConnectAsync(dir, dir, CancellationToken.None));
+
+            Assert.NotNull(ex.Proposal);
+            Assert.DoesNotContain("-components", ex.Proposal!.DisplayArguments);
+            Assert.False(Directory.Exists(Path.Combine(dir, "core-components")));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task StaleSnapshot_BlocksMutatingCalls()
     {
         using var server = new FakeCoreServer { DropConnectionStart = true };

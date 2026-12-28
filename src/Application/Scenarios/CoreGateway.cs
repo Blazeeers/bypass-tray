@@ -28,7 +28,6 @@ public sealed class CoreGateway : ICoreGateway
     private string _coreDirectory = string.Empty;
     private string _testDirectory = string.Empty;
     private string _componentsDirectory = string.Empty;
-    private string? _stagedComponents;
     private int _generation;
     private EndpointInfo? _endpoint;
     private HelloResult? _hello;
@@ -96,12 +95,15 @@ public sealed class CoreGateway : ICoreGateway
         _testDirectory = testDirectory;
         _componentsDirectory = componentsDirectory ?? string.Empty;
         _userDisconnect = false;
-        // Плоский каталог для ядра (-components): движки из подпапок + nodes.json из data-dir.
-        var staged = string.IsNullOrEmpty(componentsDirectory)
+        // Диалог запуска должен показывать настоящую команду: если набор компонентов
+        // задан, в предложении — путь будущего набора (тот же каталог, который
+        // собирает CoreComponentsStage.PrepareResult). Файлы при подключении не
+        // трогаем: подготовка набора происходит только непосредственно перед
+        // реальным запуском демона (RelaunchDaemonAsync).
+        var proposalComponents = string.IsNullOrEmpty(_componentsDirectory)
             ? null
-            : CoreComponentsStage.Prepare(coreDirectory, componentsDirectory);
-        _stagedComponents = staged;
-        _proposal = DaemonLauncher.BuildProposal(_coreExePath, coreDirectory, staged);
+            : Path.Combine(coreDirectory, "core-components"); // имя каталога совпадает с CoreComponentsStage
+        _proposal = DaemonLauncher.BuildProposal(_coreExePath, coreDirectory, proposalComponents);
         SetState(CoreConnectionState.Connecting);
 
         var endpoint = EndpointFile.TryRead(coreDirectory, out var endpointError);
@@ -208,10 +210,25 @@ public sealed class CoreGateway : ICoreGateway
 
     public async Task RelaunchDaemonAsync(CancellationToken cancellationToken)
     {
-        var proposal = _proposal ?? DaemonLauncher.BuildProposal(_coreExePath, _coreDirectory, _stagedComponents);
+        var proposal = DaemonLauncher.BuildProposal(_coreExePath, _coreDirectory, null);
         if (proposal is null)
             throw new CoreDaemonNotRunningException(
                 "Путь к bypass-manager.exe неизвестен: укажите его в настройках клиента.", null);
+
+        // Набор компонентов перепроверяется непосредственно перед запуском: заранее
+        // построенное предложение могло опираться на устаревший набор. При ошибке
+        // подготовки рабочий экземпляр не трогаем, -components не передаём и
+        // сообщаем причину тем же путём, что прочие отказы запуска.
+        if (!string.IsNullOrEmpty(_componentsDirectory))
+        {
+            var prepared = CoreComponentsStage.PrepareResult(_coreDirectory, _componentsDirectory);
+            if (!prepared.Ready)
+                throw new CoreDaemonNotRunningException(
+                    "Не удалось подготовить компоненты для запуска: " + prepared.Error, null);
+            var rebuilt = DaemonLauncher.BuildProposal(_coreExePath, _coreDirectory, prepared.StagePath);
+            if (rebuilt is not null)
+                proposal = rebuilt;
+        }
 
         var previous = _endpoint;
         var launch = DaemonLauncher.Launch(proposal); // блокировку профиля не трогаем
