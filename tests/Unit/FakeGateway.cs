@@ -37,6 +37,9 @@ public sealed class FakeGateway : ICoreGateway
     public string? EndpointText => "tcp://127.0.0.1:1";
     public string? CoreVersion => "test";
     public bool IsConnected { get; set; } = true;
+
+    /// <summary>Ручное отключение в сессии (пакет 5): автоподключение должно его уважать.</summary>
+    public bool UserDisconnected { get; set; }
     public CoreConnectionState State { get; set; } = CoreConnectionState.Connected;
     public AppSnapshot CurrentSnapshot => Snapshot;
     public event Action<AppSnapshot>? SnapshotChanged { add { } remove { } }

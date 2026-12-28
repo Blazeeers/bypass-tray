@@ -158,6 +158,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
     // (этап 16 — иначе команды с гейтом IsConnected «замерзают» в состоянии загрузки).
     private bool _lastObservedConnected;
 
+    // --- пакет 5: автоподключение к ядру при старте ---
+    // Кнопка, трей, F2 и автоподключение — один проход подключения: параллельных циклов
+    // подключения не возникает. Смена каталога ядра отменяет идущий проход и поднимает эпоху:
+    // ответ старого каталога не применяется. Ожидание автопопытки ограничено таймаутом.
+    private readonly object _connectGate = new();
+    private Task? _connectPass;
+    private CancellationTokenSource? _connectCts;
+    private int _connectEpoch;
+    private bool _autoConnectStarted;
+    private static readonly TimeSpan AutoConnectTimeout = TimeSpan.FromSeconds(10);
+
     // --- этап 12: модульная главная, экран «Настройки», видимость разделов ---
     private readonly ClientSettings _clientSettings;
     private string _coreDirText = string.Empty;
@@ -515,7 +526,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string CoreDirText
     {
         get => _coreDirText;
-        set => SetField(ref _coreDirText, value);
+        set
+        {
+            if (SetField(ref _coreDirText, value))
+                OnCoreDirChanged();
+        }
+    }
+
+    /// <summary>Смена каталога ядра (пакет 5): идущий проход подключения отменяется,
+    /// эпоха растёт — ответ старого каталога не применяется (требование 4).</summary>
+    private void OnCoreDirChanged()
+    {
+        Interlocked.Increment(ref _connectEpoch);
+        _connectCts?.Cancel();
     }
 
     public string TestDirText
@@ -1823,19 +1846,124 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _operation = SessionOperationKind.Other;
         try
         {
-            await ConnectWithLaunchProposalAsync();
-            if (_gateway.IsConnected)
-            {
-                ShowToast("Ядро подключено", ToastKind.Success);
-                // Пилюли и виджеты обновляем сразу по снимку core.health,
-                // не дожидаясь следующего тика опроса (3 с).
-                await RefreshDataAsync();
-            }
+            // Пакет 5: один проход подключения — кнопка, трей, F2 и автоподключение идут
+            // через общий проход; постобработка успеха общая (требование 6).
+            await RunConnectPassAsync(auto: false);
         }
         finally
         {
             _operation = SessionOperationKind.Idle;
             IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Автоподключение при старте (пакет 5): одна фоновая попытка — прочитать штатный
+    /// endpoint.json из каталога ядра и подключиться (hello). Без окна, без UAC, без запуска
+    /// демона и без предложения запуска (требование 2). Демон не отвечает — остаётся ручная
+    /// кнопка «Подключиться к ядру» и состояние «Нет связи с ядром». Ручное отключение в этой
+    /// сессии — автоповтора нет. Мастер важнее: вызывающий (App) решает после проверки мастера.
+    /// </summary>
+    public Task TryAutoConnectAsync()
+    {
+        if (_autoConnectStarted)
+            return Task.CompletedTask; // одна попытка за сессию
+        _autoConnectStarted = true;
+        if (_gateway.UserDisconnected)
+            return Task.CompletedTask;
+        return RunConnectPassAsync(auto: true);
+    }
+
+    /// <summary>Отмена идущего прохода подключения (выход из приложения, пакет 5).</summary>
+    public void CancelConnectPass() => _connectCts?.Cancel();
+
+    /// <summary>
+    /// Один проход подключения: при идущем проходе вызывающий присоединяется к нему —
+    /// два параллельных цикла подключения не возникают (одновременные клики, двойной F2,
+    /// автоподключение плюс клик). Ожидание автопопытки ограничено таймаутом.
+    /// </summary>
+    private async Task RunConnectPassAsync(bool auto)
+    {
+        Task pass;
+        lock (_connectGate)
+        {
+            if (_gateway.IsConnected)
+                return;
+            if (_connectPass is { IsCompleted: false } inFlight)
+            {
+                pass = inFlight; // присоединяемся к идущему проходу — второй цикл не начинаем
+            }
+            else
+            {
+                var epoch = Volatile.Read(ref _connectEpoch);
+                var cts = new CancellationTokenSource();
+                if (auto)
+                    cts.CancelAfter(AutoConnectTimeout);
+                _connectCts = cts;
+                pass = _connectPass = ConnectPassCoreAsync(auto, epoch, cts.Token);
+            }
+        }
+        await pass;
+    }
+
+    /// <summary>Тело одного прохода подключения: все отказы штатные, исключение наружу не уходит.</summary>
+    private async Task ConnectPassCoreAsync(bool auto, int epoch, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (auto)
+            {
+                // Авто: только штатный endpoint.json и hello — без предложения запуска и без
+                // запуска демона (требование 2: второй демон/сеанс не запускаем, окно не показываем).
+                await _gateway.ConnectAsync(CoreDirText, TestDirText, cancellationToken, _installer.ComponentsDirectory);
+            }
+            else
+            {
+                await ConnectWithLaunchProposalAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return; // таймаут автопопытки или отмена (выход, смена каталога)
+        }
+        catch (CoreDaemonNotRunningException) when (auto)
+        {
+            return; // демон не запущен/не отвечает: ручная кнопка и «Нет связи с ядром»
+        }
+        catch (CoreCallException) when (auto)
+        {
+            return; // отказ hello/протокола (например, авторизация): «Нет связи», журнал ядра не пишем
+        }
+        catch (Exception ex)
+        {
+            if (!auto)
+                SetLastError("Подключение не удалось: " + ex.Message, ScreenId.About);
+            return;
+        }
+
+        // Смена каталога во время прохода: ответ старого каталога не применяем (требование 4).
+        if (epoch != Volatile.Read(ref _connectEpoch))
+            return;
+
+        // P1-4: источник плитки — каталог подключённого ядра; данные старого каталога не показываем.
+        _connectedCoreSource = DashboardProfileSource.Normalize(CoreDirText);
+        ResetProfilesCache();
+
+        if (!_gateway.IsConnected)
+            return; // соединение не подтверждено: кэш сброшен, данные не обновляем (как раньше)
+
+        // Успех — общая постобработка ручного и автоподключения (требование 6): подтверждение
+        // и обновление данных — как после ручного подключения.
+        ShowToast("Ядро подключено", ToastKind.Success);
+        // Пилюли и виджеты обновляем сразу по снимку core.health,
+        // не дожидаясь следующего тика опроса (3 с).
+        try
+        {
+            await RefreshDataAsync();
+        }
+        catch (Exception ex)
+        {
+            SetLastError("Обновление данных не удалось: " + ex.Message, ScreenId.Session, notify: false);
         }
     }
 
@@ -1852,15 +1980,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return answer == MessageBoxResult.Yes;
     }
 
-    /// <summary>Connect; если демон не запущен — предложение запустить EXE ядра.</summary>
+    /// <summary>Connect; если демон не запущен — предложение запустить EXE ядра (только ручное
+    /// подключение; постобработка успеха — в общем проходе ConnectPassCoreAsync).</summary>
     private async Task ConnectWithLaunchProposalAsync()
     {
         try
         {
             await _gateway.ConnectAsync(CoreDirText, TestDirText, CancellationToken.None, _installer.ComponentsDirectory);
-            // P1-4: источник плитки — каталог подключённого ядра; данные старого каталога не показываем.
-            _connectedCoreSource = DashboardProfileSource.Normalize(CoreDirText);
-            ResetProfilesCache();
         }
         catch (CoreDaemonNotRunningException ex)
         {

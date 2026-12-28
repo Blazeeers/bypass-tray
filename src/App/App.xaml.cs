@@ -132,8 +132,12 @@ public partial class App : System.Windows.Application
 
         // Мастер первого запуска: OnboardingCompleted != true — показывать (независимо от
         // заполненности путей), один раз до завершения/пропуска; отдельным окном поверх главного.
+        // Пакет 5: автоподключение к уже работающему ядру — только если мастер не требуется
+        // (мастер важнее): одна фоновая попытка без окна и без UAC; отмена — при выходе.
         if (OnboardingRules.ShouldShow(_settings, _settingsFileExisted))
             ShowWizard();
+        else
+            _ = _viewModel.TryAutoConnectAsync();
 
         // Закрытие окна (крестик): свернуть в трей либо выйти (настройка «Настройки»).
         _window.Closing += OnWindowClosing;
@@ -235,6 +239,7 @@ public partial class App : System.Windows.Application
     {
         _exiting = true;
         _activationLoop?.Cancel();
+        _viewModel?.CancelConnectPass(); // пакет 5: идущая автопопытка подключения отменяется
         _activationEvent?.Dispose();
         _instanceMutex?.Dispose();
         _tray?.Dispose();

@@ -64,6 +64,9 @@ public sealed class CoreGateway : ICoreGateway
 
     public bool IsConnected => _state == CoreConnectionState.Connected;
 
+    /// <summary>Ручное отключение в этой сессии (DisconnectAsync): автоподключение/автоповтор запрещены.</summary>
+    public bool UserDisconnected => _userDisconnect;
+
     /// <summary>Endpoint без токена: ToString у EndpointInfo не включает токен.</summary>
     public string? EndpointText => _endpoint?.ToString();
 
@@ -118,10 +121,11 @@ public sealed class CoreGateway : ICoreGateway
         {
             await ConnectCoreAsync(endpoint, _proposal, cancellationToken).ConfigureAwait(false);
         }
-        catch (CoreDaemonNotRunningException)
+        catch
         {
-            // Мёртвый endpoint.json (порт отвергнут) — штатная ситуация «демон не отвечает»:
-            // индикатор «отключено», причина без стека, предложение запуска остаётся в исключении.
+            // Мёртвый endpoint.json (порт отвергнут), ошибка hello/протокола, таймаут или отмена —
+            // штатная ситуация «демон не отвечает»: индикатор «отключено» («подключение…» не виснет),
+            // причина без стека уходит вызывающему исключением (предложение запуска — в исключении).
             SetState(CoreConnectionState.Disconnected);
             throw;
         }

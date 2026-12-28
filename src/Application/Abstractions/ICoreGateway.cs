@@ -34,6 +34,9 @@ public interface ICoreGateway
 
     bool IsConnected { get; }
 
+    /// <summary>Пользователь отключился вручную в этой сессии: автоподключение и автоповтор запрещены.</summary>
+    bool UserDisconnected { get; }
+
     /// <summary>Endpoint демона без токена (transport://host:port) или null.</summary>
     string? EndpointText { get; }
 

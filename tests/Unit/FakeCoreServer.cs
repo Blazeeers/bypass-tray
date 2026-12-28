@@ -27,6 +27,12 @@ public sealed class FakeCoreServer : IDisposable
     public bool DropConnectionStart { get; set; }
     public string InstanceId { get; set; } = "inst-1";
     public long EventSeq { get; set; } = 5;
+
+    /// <summary>Состояние сеанса в state.get (пакет 5: автоподключение при running/stopped).</summary>
+    public string SessionState { get; set; } = "stopped";
+
+    /// <summary>Задержка ответа на core.hello (пакет 5: проход «висит», пока идёт смена каталога).</summary>
+    public TimeSpan HelloDelay { get; set; } = TimeSpan.Zero;
     public int StateGetCalls { get; private set; }
     public int SubscribeCalls { get; private set; }
     public int StartCalls { get; private set; }
@@ -145,6 +151,8 @@ public sealed class FakeCoreServer : IDisposable
 
         if (method == "core.hello")
         {
+            if (HelloDelay > TimeSpan.Zero)
+                await Task.Delay(HelloDelay); // проход подключения «висит» (смена каталога во время ожидания)
             if (RejectToken)
                 return await SendErrorAsync(stream, id, -32004, "PERMISSION_DENIED", "неверный токен локального сеанса", null);
             if (IncompatibleApi)
@@ -169,7 +177,7 @@ public sealed class FakeCoreServer : IDisposable
                 ["revision"] = 1,
                 ["instance_id"] = InstanceId,
                 ["event_seq"] = EventSeq,
-                ["data"] = new JsonObject { ["session"] = new JsonObject { ["state"] = "stopped" } },
+                ["data"] = new JsonObject { ["session"] = new JsonObject { ["state"] = SessionState } },
             };
             return await SendResultAsync(stream, id, result);
         }
