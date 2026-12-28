@@ -19,13 +19,21 @@ public static class StatusBadges
     };
 
     /// <summary>
-    /// Пилюля «Захват»: выбранный режим, если ядро его отдаёт (capture_mode),
-    /// иначе «не задан». Факт платформенных ресурсов (TUN/прокси) — в тексте экрана, не в пилюле.
+    /// Пилюля «Захват» (пакет 6): три честных текста — режим выбран ядром (capture_mode);
+    /// режим не заявлен, но системный прокси включён (факт чтения HKCU, не управление);
+    /// ядро не отдаёт режим — «не задан» с пояснением (при подключении) или без него.
+    /// Факт платформенных ресурсов (TUN/прокси) — в тексте экрана, не в пилюле.
     /// </summary>
-    public static StatusView Capture(string? selectedMode) =>
-        string.IsNullOrWhiteSpace(selectedMode)
-            ? new StatusView("Захват", "не задан", StatusKind.Off)
-            : new StatusView("Захват", "выбран: " + selectedMode, StatusKind.Unknown);
+    public static StatusView Capture(string? selectedMode, string? systemProxyFact = null, bool coreConnected = false)
+    {
+        if (!string.IsNullOrWhiteSpace(selectedMode))
+            return new StatusView("Захват", "выбран: " + selectedMode, StatusKind.Unknown);
+        if (!string.IsNullOrWhiteSpace(systemProxyFact))
+            return new StatusView("Захват", systemProxyFact + "; режим захвата ядром не заявлен", StatusKind.Unknown);
+        return coreConnected
+            ? new StatusView("Захват", "не задан (ядро не отдаёт режим захвата)", StatusKind.Unknown)
+            : new StatusView("Захват", "не задан", StatusKind.Off);
+    }
 
     /// <summary>
     /// Пилюля «Режим»: режим из state.get, иначе пресет автоматики (settings automation.preset);

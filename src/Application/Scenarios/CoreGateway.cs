@@ -666,7 +666,9 @@ public sealed class CoreGateway : ICoreGateway
         {
             Core = CoreBadge(),
             Session = StatusBadges.Session(sessionState),
-            Capture = StatusBadges.Capture(data?["capture"]?.GetValue<string>()),
+            // Пакет 6: публичный снимок state.get содержит ключи настроек — режим захвата
+            // это capture_mode (ключа «capture» ядро в снимок не кладёт).
+            Capture = StatusBadges.Capture(JsonNodeHelpers.GetString(data?["capture_mode"])),
             // Пилюля «Профиль подключения»: активный профиль сеанса (state.get active_profile).
             // Профили маршрутизации (routing_profiles) — отдельная сущность; плитки главной подписаны явно.
             Profile = new StatusView("Профиль подключения", profile ?? "—",

@@ -18,6 +18,7 @@ using BypassTray.Application.Testing;
 using BypassTray.Diagnostics.Masking;
 using BypassTray.Ipc.Transport;
 using Screen = BypassTray.Application.Navigation.Screen;
+using CheckState = BypassTray.Application.Scenarios.CheckState;
 using MessageBox = System.Windows.MessageBox;
 using MessageBoxButton = System.Windows.MessageBoxButton;
 using MessageBoxImage = System.Windows.MessageBoxImage;
@@ -231,6 +232,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _dashboardStatusDetailsText = "нет данных";
     private string _dashboardReadinessText = "нет данных";
     private string _dashboardModulesText = "Нет данных.";
+    // Пакет 6: плитка «Модули» — строки из modules.list (существующий IPC), причина — при отсутствии данных.
+    private IReadOnlyList<string> _dashboardModulesLines = [];
+    private string? _dashboardModulesReason;
+    private DateTimeOffset? _dashboardModulesFetchedAt;
+    private bool _dashboardModulesFetched;
+    // Пакет 6: факт системного прокси (только чтение HKCU) — читается один раз за подключение.
+    private string? _systemProxyFact;
+    private bool _systemProxyFactRead;
+    // Пакет 6: поколение сеанса на момент получения health-отчёта — для отметки устаревших результатов.
+    private long? _healthGenerationAtFetch;
     private DashboardBuilderViewModel? _dashboardBuilder;
     private IReadOnlyList<LayoutOption> _pinLayoutOptions = [];
     private string? _selectedPinLayoutId;
@@ -2304,6 +2315,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 {
                     await _monitor.RefreshAsync(CancellationToken.None);
                     await RefreshProfilesAsync();
+                    // Пакет 6: плитка «Модули» — внутри существующего цикла (с частотой не выше 30 с).
+                    await RefreshModulesTileAsync();
                     // Маркеры обновляются, когда вкладка «Маркеры» открыта (экран «Система»).
                     if (_markersTabActive)
                         await RefreshMarkersAsync();
@@ -2386,13 +2399,29 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var session = snapshot.SessionState is null && view.SessionState is not null
             ? StatusBadges.Session(view.SessionState)
             : snapshot.Session;
-        var capture = _gateway.IsConnected && snapshot.Capture.Value is "нет данных" or "—"
-            ? StatusBadges.Capture(view.Capture?.SelectedMode)
+        // Пакет 6: режим захвата не заявлен ядром — честный текст с фактом системного прокси
+        // (только чтение), а не «— не задан» при работающем прокси.
+        var capture = _gateway.IsConnected && snapshot.Capture.Value is "нет данных" or "—" or "не задан"
+            ? StatusBadges.Capture(view.Capture?.SelectedMode, ReadSystemProxyFact(), coreConnected: true)
             : snapshot.Capture;
         var mode = _gateway.IsConnected && snapshot.Mode.Value == "—"
             ? StatusBadges.Mode(null, view.AutomationPreset)
             : snapshot.Mode;
         return [snapshot.Core, session, capture, snapshot.Profile, mode];
+    }
+
+    /// <summary>
+    /// Факт системного прокси (только чтение HKCU, пакет 6): читается один раз за подключение;
+    /// при обрыве кэш сбрасывается (факт старого подключения не показываем).
+    /// </summary>
+    private string? ReadSystemProxyFact()
+    {
+        if (!_systemProxyFactRead)
+        {
+            _systemProxyFactRead = true;
+            _systemProxyFact = SystemProxyReader.Read();
+        }
+        return _systemProxyFact;
     }
 
     /// <summary>Виджет «Узлы и качество»: активный узел, доступность, скорость; иначе «Нет данных».</summary>
@@ -2613,6 +2642,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 _connectedCoreSource = null;
                 _profilesLoaded = false;
                 _profilesData = RoutingProfilesData.Empty;
+                // Пакет 6: факт системного прокси и health-привязка — к старой сессии не относятся.
+                _systemProxyFactRead = false;
+                _systemProxyFact = null;
+                _healthGenerationAtFetch = null;
             }
             RaiseSessionCanExecute();
             // Этап 3А: доступность каталога действий зависит от соединения — перерисовать плитки.
@@ -2650,9 +2683,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DashboardReadinessText = ReadinessItems.Count > 0
             ? string.Join("\n", ReadinessItems.Select(i => i.Name + ": " + i.Value))
             : "нет данных";
+        // Пакет 6: плитка «Модули» — реальные данные из IPC; при отсутствии — конкретная причина.
         DashboardModulesText = ModuleCards.Count > 0
             ? string.Join("\n", ModuleCards.Select(c => c.Id + ": " + c.Observed))
-            : "Нет данных.";
+            : _dashboardModulesReason is { Length: > 0 } modulesReason
+                ? modulesReason
+                : _dashboardModulesLines.Count > 0
+                    ? string.Join("\n", _dashboardModulesLines)
+                    : !_gateway.IsConnected
+                        ? "ядро не подключено"
+                        : "список модулей ещё не читался (обновится при опросе состояния)";
     }
 
     /// <summary>Данные для экрана «Система»: instance_id, event_seq, revision, capabilities, endpoint, версия.</summary>
@@ -5935,6 +5975,103 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Пакет 6: плитка «Модули» на главной — реальные данные из существующего IPC
+    /// (modules.list + modules.runtime.status), без новых циклов опроса: вызов внутри
+    /// существующего цикла RefreshDataAsync, не чаще раза в 30 с; при отсутствии данных —
+    /// конкретная причина (ядро не подключено / modules.list пуст / ошибка вызова).
+    /// </summary>
+    internal async Task RefreshModulesTileAsync()
+    {
+        if (!_gateway.IsConnected)
+        {
+            _dashboardModulesLines = [];
+            _dashboardModulesReason = null;
+            _dashboardModulesFetched = false;
+            _dashboardModulesFetchedAt = null;
+            UpdateDashboardSummaries();
+            return;
+        }
+        if (ModuleCards.Count > 0)
+            return; // экран «Модули» уже дал полные карточки — плитка берёт их
+        if (_dashboardModulesFetched
+            && _dashboardModulesFetchedAt is { } fetchedAt
+            && DateTimeOffset.UtcNow - fetchedAt < TimeSpan.FromSeconds(30))
+            return; // существующая частота опроса: не чаще раза в 30 с
+
+        try
+        {
+            var list = await _gateway.InvokeAsync("modules.list", null, CancellationToken.None);
+            JsonNode? runtime = null;
+            try
+            {
+                runtime = await _gateway.InvokeAsync("modules.runtime.status", null, CancellationToken.None);
+            }
+            catch (CoreCallException)
+            {
+                runtime = null; // рантайм недоступен — «процесс: нет данных», не сбой плитки
+            }
+
+            var modules = (list?["modules"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+            var observed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in (runtime?["modules"] as JsonArray)?.OfType<JsonObject>() ?? [])
+            {
+                var id = JsonNodeHelpers.GetString(item["module_id"]);
+                var value = JsonNodeHelpers.GetString(item["observed"]);
+                if (id is not null && value is not null)
+                    observed[id] = value;
+            }
+
+            _dashboardModulesFetched = true;
+            _dashboardModulesFetchedAt = DateTimeOffset.UtcNow;
+            if (modules.Count == 0)
+            {
+                _dashboardModulesLines = [];
+                _dashboardModulesReason = "модули не установлены (modules.list пуст)";
+            }
+            else
+            {
+                _dashboardModulesReason = null;
+                _dashboardModulesLines = [.. modules.Select(m => BuildModuleTileLine(m, observed))];
+            }
+        }
+        catch (CoreCallException ex)
+        {
+            _dashboardModulesFetched = true;
+            _dashboardModulesFetchedAt = DateTimeOffset.UtcNow;
+            _dashboardModulesLines = [];
+            _dashboardModulesReason = "ядро не отдаёт список модулей: " + ex.Error.Message;
+        }
+        UpdateDashboardSummaries();
+    }
+
+    private static string BuildModuleTileLine(JsonObject module, IReadOnlyDictionary<string, string> observed)
+    {
+        var id = JsonNodeHelpers.GetString(module["id"]) ?? "?";
+        var version = JsonNodeHelpers.GetString(module["version"]);
+        var kind = JsonNodeHelpers.GetString(module["kind"]);
+        var status = JsonNodeHelpers.GetString(module["status"]);
+        var enabled = module["enabled"] is JsonValue ev && ev.TryGetValue(out bool enabledValue) && enabledValue;
+        observed.TryGetValue(id, out var processStatus);
+        var statusText = status switch
+        {
+            "ready" => "готов",
+            "disabled" => "отключён",
+            "incompatible" => "несовместим",
+            "absent" => "нет в реестре",
+            null => "нет данных",
+            _ => status,
+        };
+        var parts = new List<string> { statusText };
+        if (!enabled)
+            parts.Add("выключен настройкой");
+        parts.Add(processStatus is null
+            ? "процесс: нет данных"
+            : processStatus == "running" ? "процесс: запущен" : "процесс: " + processStatus);
+        return $"{id}{(version is null ? string.Empty : " " + version)}"
+            + $"{(kind is null ? string.Empty : " (" + kind + ")")}: {string.Join("; ", parts)}";
+    }
+
     private async Task RefreshTgwsCardAsync(JsonObject? candidate, JsonNode? runtime)
     {
         if (candidate is null)
@@ -6629,12 +6766,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => SetField(ref _checkResultRows, value);
     }
 
-    /// <summary>Пересобрать строки результатов из health-отчёта и матрицы.</summary>
+    /// <summary>
+    /// Пересобрать строки результатов из health-отчёта и матрицы. Пакет 6: диагностика health —
+    /// через HealthDiagnostics (причина отрицательного статуса, свежесть по generation/at_ms,
+    /// «off» — не сбой); время — только из ответа ядра.
+    /// </summary>
     private void RebuildCheckResultRows()
     {
         var rows = new List<CheckResultRow>();
+        var now = DateTimeOffset.UtcNow;
         foreach (var item in HealthItems)
-            rows.Add(CheckStateClassifier.FromHealth(item.Id, item.Status, item.Detail, null));
+        {
+            var diagnosis = HealthDiagnostics.Describe(
+                item.ToEntry(), now, _healthGenerationAtFetch, _monitor.Current.Generation,
+                _checks.LastReportFresh, DisabledByConfigFor(item.Id), ObservedRunningFor(item.Id));
+            rows.Add(new CheckResultRow(item.Id, diagnosis.TimeText, diagnosis.State,
+                diagnosis.Reason, CheckActionFor(diagnosis.State)));
+        }
         foreach (var row in MatrixRows)
         {
             var first = row.Cells.FirstOrDefault();
@@ -6646,6 +6794,28 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         CheckResultRows = rows;
     }
+
+    /// <summary>Доступное действие по состоянию строки проверки (пакет 6: «Отключено» — настройки модуля).</summary>
+    private static string CheckActionFor(CheckState state) => state switch
+    {
+        CheckState.NotTested => "Запустить проверку доступности",
+        CheckState.Error => "Повторить проверку; см. подробности",
+        CheckState.NotSupported => "Настроить проверку",
+        CheckState.Disabled => "Проверить настройки модуля (экран «Модули»)",
+        _ => string.Empty,
+    };
+
+    /// <summary>Выключен ли компонент настройкой (тумблеры zapret/tgws из settings ядра).</summary>
+    private bool? DisabledByConfigFor(string itemId) => itemId.ToLowerInvariant() switch
+    {
+        "zapret" => _monitor.Current.ZapretUserOff,
+        "tgwsproxy" => _monitor.Current.TgwsManualOff,
+        _ => null,
+    };
+
+    /// <summary>Факт запуска по modules.runtime.status (перекрёстная сверка «off» от ядра).</summary>
+    private bool? ObservedRunningFor(string itemId) =>
+        _moduleObservedById.TryGetValue(itemId, out var observed) ? observed == "running" : null;
 
     public string ReachabilityText
     {
@@ -6920,6 +7090,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
             HealthText = items.Count > 0
                 ? $"health.get: {items.Count} проверок."
                 : "health.get: отчёт пуст (проверок нет).";
+            // Пакет 6: привязка отчёта к поколению сеанса — при смене сеанса результаты
+            // помечаются устаревшими, ответ прошлого сеанса не окрашивает текущий статус.
+            _healthGenerationAtFetch = _monitor.Current.Generation;
             RebuildCheckResultRows();
         }
         finally

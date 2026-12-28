@@ -57,6 +57,18 @@ public sealed class DashboardTileView
 
     /// <summary>Кнопки действий (kind=actions).</summary>
     public IReadOnlyList<DashboardActionTileView> Actions { get; set; } = [];
+
+    /// <summary>Плитка «Действие» с доступным действием (пакет 6: кнопка видна только при наличии действия).</summary>
+    public bool HasAction => Kind == DashboardKindCatalog.ActionKind && Action is not null;
+
+    /// <summary>Пустая плитка «Действие»: показываем подпись «нет действий», а не пустую кнопку.</summary>
+    public bool IsActionEmpty => Kind == DashboardKindCatalog.ActionKind && Action is null;
+
+    /// <summary>Панель действий с хотя бы одной кнопкой.</summary>
+    public bool HasActions => Kind == DashboardKindCatalog.ActionsKind && Actions.Count > 0;
+
+    /// <summary>Пустая панель действий: подпись «нет действий» вместо пустого контейнера.</summary>
+    public bool IsActionsEmpty => Kind == DashboardKindCatalog.ActionsKind && Actions.Count == 0;
 }
 
 /// <summary>Плитка одного профиля маршрутизации: подпись, состояние («Активен»/«Профиль маршрутизации недоступен»), ожидание применения.</summary>

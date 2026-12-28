@@ -18,6 +18,9 @@ public enum CheckState
 
     /// <summary>Проверка прошла успешно.</summary>
     Ok,
+
+    /// <summary>Компонент выключен (настройкой или по отчёту ядра «off») — не сбой (пакет 6).</summary>
+    Disabled,
 }
 
 /// <summary>Подписи состояний: разные слова, не только цвет.</summary>
@@ -29,6 +32,7 @@ public static class CheckStateText
         CheckState.NotSupported => "Не поддерживается",
         CheckState.Error => "Ошибка",
         CheckState.Ok => "Успешно",
+        CheckState.Disabled => "Отключено",
         _ => state.ToString(),
     };
 
@@ -39,6 +43,7 @@ public static class CheckStateText
         CheckState.NotSupported => "Text.Secondary",
         CheckState.Error => "Error",
         CheckState.Ok => "Success",
+        CheckState.Disabled => "Text.Secondary",
         _ => "Text.Primary",
     };
 }

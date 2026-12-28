@@ -8,9 +8,18 @@ using BypassTray.Ipc.Transport;
 
 namespace BypassTray.Application.Scenarios;
 
-/// <summary>Строка отчёта health.get (id, статус ok/bad/warn, деталь).</summary>
+/// <summary>Строка отчёта health.get (id, состояние ok/bad/warn, деталь; пакет 6: путь и время проверки).</summary>
 public sealed record HealthItemView(string Id, string Status, string Detail)
 {
+    /// <summary>Путь пробы (контракт ядра: items[].path) или null (старый формат).</summary>
+    public string? Path { get; init; }
+
+    /// <summary>Время проверки (items[].at_ms, unix ms); null — API не дало время.</summary>
+    public long? AtMs { get; init; }
+
+    /// <summary>Пункт как запись диагностики (для HealthDiagnostics.Describe).</summary>
+    public HealthReportEntry ToEntry() => new(Id, Path, Status, Detail, AtMs, null);
+
     public string Display => $"{Id}: {Status}{(Detail.Length > 0 ? " — " + Detail : string.Empty)}";
 }
 
@@ -145,6 +154,12 @@ public sealed class ChecksModel
     /// <summary>Текущее задание очереди (checks.run/health.run) — для отмены jobs.cancel.</summary>
     public string? CurrentJobId { get; private set; }
 
+    /// <summary>Флаг свежести последнего отчёта health.get (верхний fresh ядра; null — не дан).</summary>
+    public bool? LastReportFresh { get; private set; }
+
+    /// <summary>Время составления последнего отчёта health.get (report.at_ms; null — не дано).</summary>
+    public long? LastReportAtMs { get; private set; }
+
     /// <summary>Валидация цели checks.run: http/https URL (ядро требует targets; пустой список не принимается).</summary>
     public static bool IsValidCheckTarget(string target)
     {
@@ -237,28 +252,29 @@ public sealed class ChecksModel
         try
         {
             var result = await InvokeAsync("health.get", null, cancellationToken).ConfigureAwait(false);
+            var report = HealthDiagnostics.Parse(result);
+            LastReportFresh = report.Fresh;
+            LastReportAtMs = report.ReportAtMs;
             return ParseHealthReport(result);
         }
         catch (CoreCallException ex)
         {
+            LastReportFresh = null;
+            LastReportAtMs = null;
             return [new HealthItemView("—", "ошибка", Describe(ex))];
         }
     }
 
     internal static IReadOnlyList<HealthItemView> ParseHealthReport(JsonNode? result)
     {
-        var items = new List<HealthItemView>();
-        if (result?["report"] is not JsonObject report)
-            return items;
-        foreach (var (key, value) in report)
+        // Пакет 6: фактический формат ядра — report.items[] {id, state, detail, at_ms};
+        // старый формат (report.<имя> = {status, detail}) разбором сохранён.
+        var report = HealthDiagnostics.Parse(result);
+        return [.. report.Items.Select(e => new HealthItemView(e.Id, e.State, e.Detail)
         {
-            if (value is not JsonObject entry)
-                continue;
-            var status = JsonNodeHelpers.GetString(entry["status"]) ?? "нет данных";
-            var detail = JsonNodeHelpers.GetString(entry["detail"]) ?? string.Empty;
-            items.Add(new HealthItemView(key, status, detail));
-        }
-        return items;
+            Path = e.Path,
+            AtMs = e.AtMs,
+        })];
     }
 
     /// <summary>reachability.status: состояние reachability без мутаций.</summary>

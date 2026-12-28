@@ -565,7 +565,8 @@
                                                                     ToolTip="Нет избранного — экран «Профили»: блок «Избранные профили»"/>
                                                         </StackPanel>
 
-                                                        <!-- Кнопка действия: опасное действие — красная подпись (цвет + текст) -->
+                                                        <!-- Кнопка действия: опасное действие — красная подпись (цвет + текст).
+                                                             Пакет 6: кнопка видна только при наличии действия — пустая кнопка не показывается. -->
                                                         <Button Grid.Row="0" Grid.RowSpan="3" Padding="10,6" VerticalAlignment="Top" HorizontalAlignment="Left"
                                                                 Content="{Binding Action.Action.Title}"
                                                                 Command="{Binding DataContext.DashboardActionRunCommand, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -575,7 +576,7 @@
                                                                 <Style TargetType="Button">
                                                                     <Setter Property="Visibility" Value="Collapsed"/>
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Kind}" Value="action">
+                                                                        <DataTrigger Binding="{Binding HasAction}" Value="True">
                                                                             <Setter Property="Visibility" Value="Visible"/>
                                                                         </DataTrigger>
                                                                         <DataTrigger Binding="{Binding Action.IsDangerous}" Value="True">
@@ -586,6 +587,24 @@
                                                             </Button.Style>
                                                         </Button>
 
+                                                        <!-- Пакет 6: пустая плитка «Действие»/«Панель действий» — подпись «нет действий». -->
+                                                        <TextBlock Grid.Row="0" Grid.RowSpan="3" Text="нет действий" TextWrapping="Wrap"
+                                                                   Foreground="{DynamicResource Text.Tertiary}" VerticalAlignment="Top">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsActionEmpty}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding IsActionsEmpty}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+
                                                         <!-- Панель действий -->
                                                         <ItemsControl Grid.Row="0" Grid.RowSpan="3"
                                                                       ItemsSource="{Binding Actions}">
@@ -593,7 +612,7 @@
                                                                 <Style TargetType="ItemsControl">
                                                                     <Setter Property="Visibility" Value="Collapsed"/>
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Kind}" Value="actions">
+                                                                        <DataTrigger Binding="{Binding HasActions}" Value="True">
                                                                             <Setter Property="Visibility" Value="Visible"/>
                                                                         </DataTrigger>
                                                                     </Style.Triggers>

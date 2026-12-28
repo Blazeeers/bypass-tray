@@ -26,7 +26,7 @@
                         Command="{Binding DataContext.RefreshHealthCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                         ToolTip="health.get — только чтение"/>
             </DockPanel>
-            <TextBlock Text="Цель · время · результат · причина · действие. Состояния: «Не проверено» (серым), «Не поддерживается» (вторичный), «Ошибка» (красным), «Успешно» (зелёным) — текст сопровождает цвет."
+            <TextBlock Text="Цель · время · результат · причина · действие. Состояния: «Не проверено» (серым), «Не поддерживается» (вторичный), «Ошибка» (красным), «Успешно» (зелёным), «Отключено» (вторичный — не сбой) — текст сопровождает цвет."
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
             <ListBox Height="200" ItemsSource="{Binding DataContext.CheckResultRows, RelativeSource={RelativeSource AncestorType=Window}}">
                 <ListBox.ItemTemplate>
@@ -50,6 +50,9 @@
                                                     <Setter Property="Foreground" Value="{DynamicResource Text.Tertiary}"/>
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding State}" Value="NotSupported">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding State}" Value="Disabled">
                                                     <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}"/>
                                                 </DataTrigger>
                                             </Style.Triggers>

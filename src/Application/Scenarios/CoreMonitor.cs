@@ -20,7 +20,9 @@ public sealed record CoreStatusView(
     IReadOnlyList<string> QualityTargets,
     string? AutomationPreset,
     DateTimeOffset FetchedAt,
-    string? Error)
+    string? Error,
+    bool? ZapretUserOff = null,
+    bool? TgwsManualOff = null)
 {
     public static CoreStatusView Empty { get; } =
         new(null, null, null, null, null, null, [], null, null, [], null, DateTimeOffset.MinValue, null);
@@ -73,6 +75,8 @@ public sealed class CoreMonitor
             string? qualityEmptyReason = null;
             IReadOnlyList<string> targets = [];
             string? automationPreset = null;
+            bool? zapretUserOff = null;
+            bool? tgwsManualOff = null;
             var errors = new List<string>();
 
             try
@@ -82,8 +86,10 @@ public sealed class CoreMonitor
                 var settings = await _gateway.InvokeAsync("settings.get", null, cancellationToken).ConfigureAwait(false);
                 var captureMode = JsonNodeHelpers.GetString(settings?["settings"]?["capture_mode"])
                     ?? JsonNodeHelpers.GetString(settings?["capture_mode"]);
-                capture = CaptureComparison.Build(captureMode, health);
                 automationPreset = ReadAutomationPreset(settings);
+                // Пакет 6: тумблеры «выключен настройкой» — из тех же settings.get (без новых вызовов).
+                zapretUserOff = ReadBoolFlag(settings, "zapret_user_off");
+                tgwsManualOff = ReadBoolFlag(settings, "tgws_manual_off");
 
                 var targetsResult = await _gateway.InvokeAsync("settings.get",
                     new JsonObject { ["keys"] = new JsonArray("quality_test_targets") }, cancellationToken).ConfigureAwait(false);
@@ -105,6 +111,10 @@ public sealed class CoreMonitor
                         : null;
                 observation = JsonNodeHelpers.GetString(stateData?["session"]?["observation"])
                     ?? JsonNodeHelpers.GetString(health?["session"]?["observation"]);
+                // Пакет 6: режим захвата — settings.capture_mode, запасной источник — state.get
+                // (публичный снимок содержит ключи настроек; вызовов не добавляет).
+                captureMode ??= JsonNodeHelpers.GetString(stateData?["capture_mode"]);
+                capture = CaptureComparison.Build(captureMode, health);
 
                 var nodesResult = await _gateway.InvokeAsync("connection.nodes", null, cancellationToken).ConfigureAwait(false);
                 if (nodesResult?["catalog_rev"] is JsonValue revValue && revValue.TryGetValue(out int rev))
@@ -126,7 +136,8 @@ public sealed class CoreMonitor
             Publish(new CoreStatusView(
                 readiness, capture, sessionState, panicDisabled, generation, observation,
                 nodes, nodesError, qualityEmptyReason, targets, automationPreset, _clock.UtcNow,
-                errors.Count > 0 ? string.Join("; ", errors) : null));
+                errors.Count > 0 ? string.Join("; ", errors) : null,
+                zapretUserOff, tgwsManualOff));
         }
         finally
         {
@@ -206,6 +217,15 @@ public sealed class CoreMonitor
         var topAuto = settings?["automation"] as JsonObject;
         return JsonNodeHelpers.GetString(savedAuto?["preset"])
             ?? JsonNodeHelpers.GetString(topAuto?["preset"]);
+    }
+
+    /// <summary>Булев флаг из settings.get (settings.&lt;ключ&gt; или ключ верхнего уровня).</summary>
+    private static bool? ReadBoolFlag(JsonNode? settings, string key)
+    {
+        var settingsObject = settings?["settings"] as JsonObject;
+        return settingsObject?[key] is JsonValue v && v.TryGetValue(out bool value)
+            ? value
+            : settings?[key] is JsonValue topValue && topValue.TryGetValue(out bool top) ? top : null;
     }
 
     private void Publish(CoreStatusView view)
