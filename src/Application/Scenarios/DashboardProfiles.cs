@@ -113,7 +113,9 @@ public static class DashboardProfileTileModel
             return profileId;
         if (data.Profiles.TryGetValue(profileId, out var profile))
             return profile.Name;
-        return profilesLoaded ? "Профиль недоступен" : profileId;
+        // Конкретный текст: какая сущность и какой id отсутствуют (пакет 4: плитка — профиль
+        // маршрутизации; шапка — профиль подключения; одно слово «Профиль» противоречило бы шапке).
+        return profilesLoaded ? $"Профиль маршрутизации «{profileId}» недоступен" : profileId;
     }
 }
 

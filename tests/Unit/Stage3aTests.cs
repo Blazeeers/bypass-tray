@@ -440,7 +440,9 @@ public class Stage3aTests
         Assert.Equal("Игры", DashboardProfileTileModel.ResolveLabel(before, true, "games", null));
         Assert.Equal("Игры 2027", DashboardProfileTileModel.ResolveLabel(after, true, "games", null));
         Assert.Equal("Моя подпись", DashboardProfileTileModel.ResolveLabel(after, true, "games", "Моя подпись"));
-        Assert.Equal("Профиль недоступен", DashboardProfileTileModel.ResolveLabel(after, true, "gone", null));
+        // Пакет 4: конкретный текст — сущность (маршрутизации) и id.
+        Assert.Equal("Профиль маршрутизации «gone» недоступен",
+            DashboardProfileTileModel.ResolveLabel(after, true, "gone", null));
         // Список ещё не загружен — идентификатор, а не «недоступен».
         Assert.Equal("games", DashboardProfileTileModel.ResolveLabel(RoutingProfilesData.Empty, false, "games", null));
     }

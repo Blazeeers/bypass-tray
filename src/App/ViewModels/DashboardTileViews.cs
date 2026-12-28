@@ -59,7 +59,7 @@ public sealed class DashboardTileView
     public IReadOnlyList<DashboardActionTileView> Actions { get; set; } = [];
 }
 
-/// <summary>Плитка одного профиля: подпись, состояние («Активен»/«Профиль недоступен»), ожидание применения.</summary>
+/// <summary>Плитка одного профиля маршрутизации: подпись, состояние («Активен»/«Профиль маршрутизации недоступен»), ожидание применения.</summary>
 public sealed class DashboardProfileTileView : INotifyPropertyChanged
 {
     private bool _isApplying;
@@ -100,7 +100,9 @@ public sealed class DashboardProfileTileView : INotifyPropertyChanged
     public string StateText => State switch
     {
         DashboardProfileTileState.Loading => "Список профилей ещё не загружен",
-        DashboardProfileTileState.Unavailable => "Профиль недоступен",
+        // Пакет 4: конкретный текст — плитка показывает профиль маршрутизации (routing_profiles),
+        // шапка — профиль подключения (active_profile); отсутствие не должно читаться как «профиль недоступен» у сеанса.
+        DashboardProfileTileState.Unavailable => $"Профиль маршрутизации «{ProfileId}» недоступен",
         DashboardProfileTileState.Foreign => "Из другого каталога данных — нажмите «Привязать» или открепите",
         _ => string.Empty,
     };

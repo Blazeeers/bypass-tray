@@ -19,7 +19,7 @@ public sealed class FakeGateway : ICoreGateway
         Core = new StatusView("Ядро", "подключено", StatusKind.Ok),
         Session = new StatusView("Сеанс", "остановлен", StatusKind.Off),
         Capture = new StatusView("Захват", "нет данных", StatusKind.Unknown),
-        Profile = new StatusView("Профиль", "—", StatusKind.Unknown),
+        Profile = new StatusView("Профиль подключения", "—", StatusKind.Unknown),
         Mode = new StatusView("Режим", "—", StatusKind.Unknown),
         UpdatedAt = DateTimeOffset.UtcNow,
         SessionState = "stopped",

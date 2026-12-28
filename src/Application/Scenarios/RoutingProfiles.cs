@@ -678,6 +678,13 @@ public sealed class RoutingProfilesEditor
     public static Func<RoutingProfilesData, JsonObject> CreateProfilePatch(string id, string name) =>
         data =>
         {
+            // Пакет 4: защита от дубля при повторе — профиль с таким названием уже записан
+            // (UI-данные устарели, проверка RunCreateProfile прошла по ним): второй не создаём.
+            if (data.Profiles.Values.Any(p =>
+                    string.Equals(p.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(
+                    $"Профиль с названием «{name}» уже существует — повторное создание заблокировано; "
+                    + "выберите существующий профиль.");
             var profiles = new Dictionary<string, RoutingProfileEntry>(data.Profiles) { [id] = new(id, name, []) };
             return ProfilesPatch(data, profiles);
         };

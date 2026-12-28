@@ -90,7 +90,7 @@ public static class DashboardKindCatalog
             [DashboardSpan.Compact, DashboardSpan.Half], false, true),
         new("automation", "Автоматика сейчас", "Текущее состояние автоматики",
             [DashboardSpan.Half, DashboardSpan.Full], false, true),
-        new(ProfileKind, "Профиль", "Одна плитка профиля: клик применяет профиль",
+        new(ProfileKind, "Профиль маршрутизации", "Одна плитка профиля маршрутизации: клик делает профиль активным (routing_active)",
             [DashboardSpan.Compact, DashboardSpan.Half], true, false),
         new(ProfilesKind, "Избранные профили", "Группа закреплённых профилей",
             [DashboardSpan.Half, DashboardSpan.Full], true, false),

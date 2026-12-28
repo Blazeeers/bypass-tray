@@ -127,7 +127,7 @@ public class Stage3Tests
         var gateway = ScriptedGateway();
         var vm = NewVm(gateway);
         vm.ApplySnapshot(gateway.Snapshot);
-        Assert.StartsWith("Профиль · ", vm.DashboardProfileText, StringComparison.Ordinal);
+        Assert.StartsWith("Профиль подключения · ", vm.DashboardProfileText, StringComparison.Ordinal);
         Assert.StartsWith("Режим · ", vm.DashboardModeText, StringComparison.Ordinal);
     }
 

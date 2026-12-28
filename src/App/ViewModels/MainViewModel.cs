@@ -115,7 +115,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         new StatusView("Ядро", "—", StatusKind.Unknown),
         new StatusView("Сеанс", "—", StatusKind.Unknown),
         new StatusView("Захват", "—", StatusKind.Unknown),
-        new StatusView("Профиль", "—", StatusKind.Unknown),
+        new StatusView("Профиль подключения", "—", StatusKind.Unknown),
         new StatusView("Режим", "—", StatusKind.Unknown),
     ];
     private IReadOnlyList<StatusView> _readinessItems = [];
@@ -192,7 +192,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private IReadOnlyList<DashboardFlowRow> _dashboardFlows = [];
     private string _dashboardGraphUpdatedText = string.Empty;
     private string _dashboardGraphEmptyText = string.Empty;
-    private string _dashboardProfileText = "Профиль · нет данных";
+    private string _dashboardProfileText = "Профиль подключения · нет данных";
     private string _dashboardModeText = "Режим · нет данных";
     private string _dashboardNodeText = "нет данных";
 
@@ -2499,8 +2499,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         LastErrorScreen = snapshot.LastErrorScreen;
         LastUpdatedText = snapshot.UpdatedAt.ToLocalTime().ToString("HH:mm:ss");
         SystemInfoText = BuildSystemInfo(snapshot);
-        // Главная: «Профиль · <имя>», «Режим · <значение>» из пилюль (после дополнения данными monitor).
-        DashboardProfileText = "Профиль · " + badges[3].Value;
+        // Главная: «Профиль подключения · <имя>», «Режим · <значение>» из пилюль (после дополнения monitor).
+        // Подпись согласована с пилюлей шапки (state.get active_profile — профиль сеанса).
+        DashboardProfileText = "Профиль подключения · " + badges[3].Value;
         DashboardModeText = "Режим · " + badges[4].Value;
         UpdateConnectButtonText(); // состояние графа главной обновляется внутри
         UpdateDiagnosticsHint();
@@ -5001,6 +5002,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ActionErrorText = $"Профиль с идентификатором «{id}» уже существует.";
             return;
         }
+        // Пакет 4: повтор с тем же названием не плодит дубль — Generate иначе навесил бы
+        // суффикс (moy-2), и у пользователя появился бы второй профиль с тем же именем.
+        var sameName = _profilesData.Profiles.Values.FirstOrDefault(p =>
+            string.Equals(p.Name.Trim(), name, StringComparison.OrdinalIgnoreCase));
+        if (sameName is not null)
+        {
+            ActionErrorText = $"Профиль с названием «{name}» уже существует (id {sameName.Id}): "
+                + "повторное создание не нужно — выберите существующий профиль или укажите другое название.";
+            return;
+        }
         ActionErrorText = string.Empty;
         // Быстрый путь: пустой профиль или копия текущего (правила копируются, id составляется из названия).
         if (CreateProfileAsCopy && SelectedProfile is { } source && _profilesData.Profiles.ContainsKey(source.Id))
@@ -5083,7 +5094,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             ProfilesStatusText += "\nПрофиль есть в видах: "
                 + string.Join(", ", references.Select(r => r.Name))
-                + " — плитки покажут «Профиль недоступен» (замена или открепление)."
+                + " — плитки покажут «Профиль маршрутизации недоступен» (замена или открепление)."
                 + " Одноимённый профиль не подставляется автоматически.";
         }
     }

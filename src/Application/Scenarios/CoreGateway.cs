@@ -663,7 +663,10 @@ public sealed class CoreGateway : ICoreGateway
             Core = CoreBadge(),
             Session = StatusBadges.Session(sessionState),
             Capture = StatusBadges.Capture(data?["capture"]?.GetValue<string>()),
-            Profile = new StatusView("Профиль", profile ?? "—", profile is null ? StatusKind.Unknown : StatusKind.Ok),
+            // Пилюля «Профиль подключения»: активный профиль сеанса (state.get active_profile).
+            // Профили маршрутизации (routing_profiles) — отдельная сущность; плитки главной подписаны явно.
+            Profile = new StatusView("Профиль подключения", profile ?? "—",
+                profile is null ? StatusKind.Unknown : StatusKind.Ok),
             Mode = StatusBadges.Mode(mode, null),
             UpdatedAt = _clock.UtcNow,
             Source = Source,

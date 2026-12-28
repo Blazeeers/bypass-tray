@@ -106,8 +106,11 @@
                     <TextBlock Text="{Binding DataContext.ProfilesStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
                                TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
 
-                    <!-- Создание: достаточно названия, идентификатор составляется автоматически. -->
-                    <TextBlock Text="Новый профиль" FontWeight="SemiBold" Margin="0,10,0,2"/>
+                    <!-- Создание: достаточно названия, идентификатор составляется автоматически.
+                         Пакет 4: явно «профиль маршрутизации» — профиль подключения (сеанс) не создаётся и не меняется. -->
+                    <TextBlock Text="Новый профиль маршрутизации" FontWeight="SemiBold" Margin="0,10,0,2"/>
+                    <TextBlock Text="Создаётся профиль маршрутизации (правила, routing_active). Профиль подключения — активный сеанс (state.profiles/active_profile) — не создаётся и не меняется."
+                               TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,2,0,0"/>
                     <TextBlock Text="Название" FontSize="11" Foreground="{DynamicResource Text.Tertiary}"/>
                     <TextBox Style="{StaticResource InputField}"
                              Text="{Binding DataContext.NewProfileName, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"
