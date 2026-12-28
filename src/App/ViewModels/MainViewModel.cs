@@ -3023,10 +3023,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 tile.Action = BuildActionTileView(item);
                 break;
             case DashboardKindCatalog.ActionsKind:
+                // P3: источник — у каждой ссылки панели («sources»: actionId → каталог), не у первой плитки.
                 tile.Actions = [.. DashboardOptions.GetStringList(item, "actionIds")
-                    .Select(id => _dashboardActions.FirstOrDefault(a => a.Id == id))
-                    .Where(a => a is not null)
-                    .Select(a => new DashboardActionTileView(item.InstanceId + ":" + a!.Id, a))];
+                    .Select(id => (Action: _dashboardActions.FirstOrDefault(a => a.Id == id),
+                        Source: DashboardOptions.GetMapString(item, "sources", id) ?? string.Empty))
+                    .Where(x => x.Action is not null)
+                    .Select(x => new DashboardActionTileView(item.InstanceId + ":" + x.Action!.Id, x.Action, x.Source))];
                 break;
         }
         return tile;
@@ -3057,7 +3059,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         var actionId = DashboardOptions.GetString(item, "actionId");
         var action = actionId is null ? null : _dashboardActions.FirstOrDefault(a => a.Id == actionId);
-        return action is null ? null : new DashboardActionTileView(item.InstanceId, action);
+        // P3: кнопка действия несёт источник самой ссылки («source» элемента).
+        return action is null ? null
+            : new DashboardActionTileView(item.InstanceId, action,
+                DashboardOptions.GetString(item, "source") ?? string.Empty);
     }
 
     /// <summary>Перерисовать плитки (доступность действий, состояние профиля) без пересборки настроек.</summary>
@@ -3072,14 +3077,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// P1-4 миграция: старые плитки без «source» привязываются к текущему каталогу
-    /// (плитка профиля — свой источник; группа «Избранные профили» — источник на родителе).
-    /// Виртуальные пресеты не сохраняются — миграция только в пользовательские раскладки.
-    /// Возвращает true, если что-то проставлено (тогда вызывающий перестраивает главную один раз).
+    /// P1-4 миграция (P3: только при подтверждённом подключении): старые плитки без «source»
+    /// привязываются к текущему каталогу (плитка профиля — свой источник; группа «Избранные
+    /// профили» — источник на родителе). Виртуальные пресеты не сохраняются — миграция только
+    /// в пользовательские раскладки. Возвращает true, если что-то проставлено (тогда вызывающий
+    /// перестраивает главную один раз).
     /// </summary>
     private bool AssignMissingTileSources(DashboardLayoutDef layout)
     {
         if (DashboardLayoutOps.FindLayout(_clientSettings.Dashboard, layout.Id) is null)
+            return false;
+        // P3 (требование 9): источник проставляется только при подключении — ссылка без источника
+        // не привязывается молча к неподтверждённому каталогу; чужие ссылки ждут подтверждения.
+        if (!_gateway.IsConnected)
             return false;
         var source = CurrentProfileSource;
         if (source.Length == 0)
@@ -3177,9 +3187,56 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (answer != MessageBoxResult.Yes)
                 return;
         }
+        // P3: ссылка «применить профиль» проверяется по источнику самой ссылки («source» элемента),
+        // а не по первой плитке с совпавшим profileId; кнопка без плитки источника не берёт нигде.
+        if (TryGetApplyProfileActionId(action.Id, out var profileId))
+        {
+            _ = ApplyProfileLinkAsync(profileId, tile);
+            return;
+        }
         var result = RunDashboardAction(action.Id, confirmed: true);
         if (result == DashboardActionResult.NotAvailable)
             ShowToast("Действие недоступно в текущем состоянии.", ToastKind.Info);
+    }
+
+    private const string ApplyProfileActionPrefix = "apply-profile:";
+
+    private static bool TryGetApplyProfileActionId(string actionId, out string profileId)
+    {
+        if (actionId.StartsWith(ApplyProfileActionPrefix, StringComparison.Ordinal)
+            && actionId.Length > ApplyProfileActionPrefix.Length)
+        {
+            profileId = actionId[ApplyProfileActionPrefix.Length..];
+            return true;
+        }
+        profileId = string.Empty;
+        return false;
+    }
+
+    /// <summary>
+    /// P3 (требования 3–4): источник ссылки сверяется с текущим подтверждённым подключением до записи.
+    /// Ссылка без источника не привязывается молча — требуется повторный выбор профиля;
+    /// источник чужого каталога — та же блокировка до подтверждения пользователем.
+    /// </summary>
+    private async Task ApplyProfileLinkAsync(string profileId, DashboardActionTileView tile)
+    {
+        if (string.IsNullOrWhiteSpace(tile.Source))
+        {
+            DashboardProfileStatusText =
+                $"Кнопка «{tile.Action.Title}» не привязана к каталогу данных — выберите профиль заново "
+                + "(в конструкторе главной); применение не отправлено.";
+            ShowToast(DashboardProfileStatusText, ToastKind.Error);
+            return;
+        }
+        if (!DashboardProfileSource.Matches(tile.Source, CurrentProfileSource))
+        {
+            DashboardProfileStatusText =
+                $"Кнопка «{tile.Action.Title}» привязана к другому каталогу данных "
+                + $"({DashboardProfileSource.Normalize(tile.Source)}) — выберите профиль заново; применение не отправлено.";
+            ShowToast(DashboardProfileStatusText, ToastKind.Error);
+            return;
+        }
+        await ApplyDashboardProfileAsync(profileId, tile.InstanceId, tile.Source);
     }
 
     private async Task ApplyDashboardProfileByIdAsync(string profileId)

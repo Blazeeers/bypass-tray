@@ -391,6 +391,9 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
             return;
         PushUndo();
         DashboardOptions.SetString(item, "actionId", actionId);
+        // P3: кнопка действия привязывается к текущему каталогу в момент привязки (источник ссылки).
+        if (item.Kind == DashboardKindCatalog.ActionKind && !string.IsNullOrWhiteSpace(actionId))
+            DashboardOptions.SetString(item, "source", _vm.CurrentProfileSource);
         RaiseAll();
     }
 
@@ -417,6 +420,8 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
         ids.Add(actionId);
         PushUndo();
         WriteActionIds(item, ids);
+        // P3: кнопка панели привязывается к текущему каталогу в момент добавления (источник ссылки).
+        DashboardOptions.SetMapString(item, "sources", actionId, _vm.CurrentProfileSource);
         RaiseAll();
     }
 
@@ -431,6 +436,7 @@ public sealed class DashboardBuilderViewModel : INotifyPropertyChanged
             return; // такого id нет — правки нет
         PushUndo();
         WriteActionIds(item, ids);
+        DashboardOptions.SetMapString(item, "sources", actionId, null); // источник ссылки удаляется вместе с кнопкой
         RaiseAll();
     }
 

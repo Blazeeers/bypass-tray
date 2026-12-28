@@ -133,6 +133,25 @@ public static class DashboardOptions
             ? [.. arr.OfType<JsonValue>().Select(v => v.TryGetValue(out string? s) ? s : null).Where(s => s is { Length: > 0 })!]
             : [];
 
+    /// <summary>Значение из вложенной карты (например, «sources»: actionId → каталог привязки).</summary>
+    public static string? GetMapString(DashboardItemDef item, string key, string mapKey) =>
+        item.Options[key] is JsonObject obj && obj[mapKey] is JsonValue v && v.TryGetValue(out string? s) && s.Length > 0 ? s : null;
+
+    public static void SetMapString(DashboardItemDef item, string key, string mapKey, string? value)
+    {
+        if (item.Options[key] is not JsonObject obj)
+        {
+            obj = new JsonObject();
+            item.Options[key] = obj;
+        }
+        if (string.IsNullOrEmpty(value))
+            obj.Remove(mapKey);
+        else
+            obj[mapKey] = value;
+        if (obj.Count == 0)
+            item.Options.Remove(key); // пустая карта — ключ не храним
+    }
+
     public static void SetString(DashboardItemDef item, string key, string? value)
     {
         if (string.IsNullOrEmpty(value))

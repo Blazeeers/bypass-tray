@@ -127,15 +127,22 @@ public sealed class DashboardProfilesGroupView
 /// <summary>Кнопка действия из каталога существующих команд.</summary>
 public sealed class DashboardActionTileView
 {
-    public DashboardActionTileView(string instanceId, DashboardAction action)
+    public DashboardActionTileView(string instanceId, DashboardAction action, string source = "")
     {
         InstanceId = instanceId;
         Action = action;
+        Source = source;
     }
 
     public string InstanceId { get; }
     public DashboardAction Action { get; }
     public bool IsDangerous => Action.IsDangerous;
+
+    /// <summary>
+    /// Каталог данных, к которому привязана сама ссылка (опция «source» элемента / «sources» панели);
+    /// пусто — ссылка не привязана (старая): применение требует повторного выбора профиля.
+    /// </summary>
+    public string Source { get; }
 }
 
 /// <summary>Строка сетки главной: плитки в одной строке (группировка по размерам).</summary>
