@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using BypassTray.Application.Abstractions;
@@ -374,13 +375,88 @@ public sealed record RoutingWriteOutcome(
 }
 
 /// <summary>
-/// База черновика правил: профиль и его правила ядра на момент открытия черновика.
-/// Сравнение по содержимому (RoutingRule.Describe), не по числу правил: правка значения
-/// внутри правила — тоже изменение. Черновик, открытый до чужой правки, не затирает её молча.
+/// Структурное сравнение правил (P1-2): канонический JSON правила — ключи объектов отсортированы
+/// (их порядок не значим), порядок массива и дубликаты значимы, неизвестные поля (в т.ч. вложенные)
+/// входят в сравнение: их изменение или удаление — конфликт; пробелы и форматирование JSON
+/// не значимы (узлы прочитаны парсером). Машинное сравнение отделено от текста для показа.
 /// </summary>
-public sealed record RuleDraftBaseline(string ProfileId, IReadOnlyList<RoutingRule> Rules)
+public static class RuleStructure
 {
-    /// <summary>Описания правил базы (снимок содержимого для сравнения).</summary>
+    /// <summary>Канонический ключ правила: исходный JSON (с неизвестными полями), без Raw — результат ToJson.</summary>
+    public static string StructuralKey(RoutingRule rule) =>
+        CanonicalJson(rule.Raw ?? rule.ToJson());
+
+    public static IReadOnlyList<string> StructuralKeys(IReadOnlyList<RoutingRule> rules) =>
+        [.. rules.Select(StructuralKey)];
+
+    /// <summary>Машинное сравнение: равны ли списки правил структурно (порядок и дубликаты значимы).</summary>
+    public static bool RulesEqual(IReadOnlyList<RoutingRule> baseline, IReadOnlyList<RoutingRule> current) =>
+        StructuralKeys(baseline).SequenceEqual(StructuralKeys(current));
+
+    /// <summary>Текст различий (для показа пользователю): порядок и дубликаты значимы.</summary>
+    public static IReadOnlyList<string> DiffText(IReadOnlyList<RoutingRule> baseline, IReadOnlyList<RoutingRule> current)
+    {
+        var baselineKeys = StructuralKeys(baseline);
+        var currentKeys = StructuralKeys(current);
+        var shared = Math.Min(baselineKeys.Count, currentKeys.Count);
+        var lines = new List<string>();
+        for (var i = 0; i < shared; i++)
+        {
+            if (baselineKeys[i] == currentKeys[i]) continue;
+            var before = baseline[i].Describe();
+            var after = current[i].Describe();
+            lines.Add(before == after
+                ? $"правило {i + 1}: изменены поля, неизвестные клиенту"
+                : $"правило {i + 1}: «{before}» → «{after}»");
+        }
+        for (var i = shared; i < currentKeys.Count; i++)
+            lines.Add($"добавлено правило {i + 1}: {current[i].Describe()}");
+        for (var i = shared; i < baselineKeys.Count; i++)
+            lines.Add($"удалено правило {i + 1}: {baseline[i].Describe()}");
+        return lines;
+    }
+
+    private static string CanonicalJson(JsonNode node) => node switch
+    {
+        JsonObject obj => "{" + string.Join(",", obj
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => CanonicalText(kv.Key) + ":" + CanonicalJson(kv.Value!))) + "}",
+        JsonArray arr => "[" + string.Join(",", arr.Select(v => CanonicalJson(v!))) + "]",
+        JsonValue val => CanonicalValue(val),
+        _ => "null",
+    };
+
+    private static string CanonicalValue(JsonValue value)
+    {
+        if (value.TryGetValue(out string? s)) return CanonicalText(s);
+        if (value.TryGetValue(out bool b)) return b ? "true" : "false";
+        if (value.TryGetValue(out long l)) return l.ToString(CultureInfo.InvariantCulture);
+        if (value.TryGetValue(out double d)) return d.ToString("R", CultureInfo.InvariantCulture);
+        return CanonicalText(value.ToString() ?? string.Empty);
+    }
+
+    private static string CanonicalText(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+}
+
+/// <summary>
+/// База черновика правил: профиль и его правила ядра на момент открытия черновика.
+/// Сравнение структурное (RuleStructure): порядок массива, дубликаты и неизвестные поля значимы.
+/// Черновик, открытый до чужой правки, не затирает её молча.
+/// </summary>
+public sealed record RuleDraftBaseline
+{
+    public string ProfileId { get; }
+
+    public IReadOnlyList<RoutingRule> Rules { get; }
+
+    // Независимая глубокая копия Raw: правки модели черновика не меняют базу сравнения (P1-2).
+    public RuleDraftBaseline(string profileId, IReadOnlyList<RoutingRule> rules)
+    {
+        ProfileId = profileId;
+        Rules = [.. rules.Select(r => r with { Raw = r.Raw?.DeepClone() as JsonObject })];
+    }
+
+    /// <summary>Описания правил базы (текст конфликта, не машинное сравнение).</summary>
     public IReadOnlyList<string> Descriptions => [.. Rules.Select(r => r.Describe())];
 }
 
@@ -490,34 +566,46 @@ public sealed class RoutingProfilesEditor
     }
 
     /// <summary>
-    /// Конфликт черновика с базой: профиль изменился относительно базы (добавлены/удалены/изменены
-    /// правила по Describe) — текст различий; null — конфликт не обнаружен (профиль не изменился
-    /// либо удалён другим клиентом: удаление обрабатывает существующий путь патча «не найден»).
+    /// Конфликт черновика с базой: машинное структурное сравнение правил (RuleStructure) —
+    /// порядок массива, дубликаты и неизвестные поля значимы. Профиль изменён относительно базы —
+    /// текст различий; профиль удалён извне — тоже конфликт (черновик сохраняется, патч не
+    /// отправляется, решение за пользователем); null — конфликт не обнаружен (профиль не изменился
+    /// либо правки соседних профилей объединяются).
     /// </summary>
     private static string? CheckRuleConflict(RoutingProfilesData fresh, RuleDraftBaseline baseline)
     {
         if (!fresh.Profiles.TryGetValue(baseline.ProfileId, out var profile))
-            return null;
-        var diff = RuleDiffLines(baseline.Descriptions, [.. profile.Rules.Select(r => r.Describe())]);
-        if (diff.Count == 0)
+        {
+            // Профиль удалён извне: черновик сохраняется в редакторе, запись не отправляется.
+            return $"Профиль {baseline.ProfileId} удалён извне после открытия черновика.\n"
+                + "Запись остановлена: черновик не отправлен. Перечитайте профиль "
+                + "(«Загрузить версию ядра») или решите судьбу черновика — молча не решаем.";
+        }
+        if (RuleStructure.RulesEqual(baseline.Rules, profile.Rules))
             return null; // профиль не изменился: правки соседних профилей объединяются
         var lines = new List<string>
         {
             $"Профиль {baseline.ProfileId} изменён другим клиентом после открытия черновика:",
         };
-        lines.AddRange(diff.Select(d => "Другой клиент — " + d));
-        lines.Add("Запись остановлена: черновик не отправлен, чужие изменения не перетираются.");
+        lines.AddRange(RuleStructure.DiffText(baseline.Rules, profile.Rules).Select(d => "Другой клиент — " + d));
+        lines.Add("Запись остановлена: черновик не отправлен, чужие изменения не перетираются. "
+            + "Выберите: «Загрузить версию ядра» или «Оставить мой черновик».");
         return string.Join("\n", lines);
     }
 
-    /// <summary>Строки различий наборов описаний правил (добавленные/удалённые) для текста конфликта.</summary>
+    /// <summary>
+    /// Строки различий описаний правил для текста конфликта (показ пользователю):
+    /// порядок и дубликаты значимы — сравнение последовательное, не по множеству.
+    /// </summary>
     public static IReadOnlyList<string> RuleDiffLines(IReadOnlyList<string> baseline, IReadOnlyList<string> current)
     {
-        var baselineSet = baseline.ToHashSet();
-        var currentSet = current.ToHashSet();
+        var shared = Math.Min(baseline.Count, current.Count);
         var lines = new List<string>();
-        foreach (var rule in currentSet.Except(baselineSet)) lines.Add($"добавлено правило: {rule}");
-        foreach (var rule in baselineSet.Except(currentSet)) lines.Add($"удалено правило: {rule}");
+        for (var i = 0; i < shared; i++)
+            if (baseline[i] != current[i])
+                lines.Add($"изменено правило {i + 1}: «{baseline[i]}» → «{current[i]}»");
+        for (var i = shared; i < current.Count; i++) lines.Add($"добавлено правило {i + 1}: {current[i]}");
+        for (var i = shared; i < baseline.Count; i++) lines.Add($"удалено правило {i + 1}: {baseline[i]}");
         return lines;
     }
 

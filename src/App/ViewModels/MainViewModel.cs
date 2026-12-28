@@ -4506,13 +4506,25 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FilteredTargetOptions)));
                 if (previousId is not null && !data.Profiles.ContainsKey(previousId))
                 {
-                    // Профиль удалён другим клиентом: «Сохранить» для несуществующего не предлагаем —
-                    // черновик отбрасываем, выбираем первый из нового списка.
-                    RunDiscardDraft();
-                    _profileSwitchTargetId = null;
-                    deletedNotice = $"Профиль {previousId} удалён другим клиентом — черновик отброшен.";
+                    if (HasRuleConflict)
+                    {
+                        // Конфликт не решён: черновик и выбор переживают опрос — решение за пользователем (P1-2).
+                        deletedNotice = $"Профиль {previousId} удалён другим клиентом — черновик сохранён, запись заблокирована до решения.";
+                    }
+                    else
+                    {
+                        // Профиль удалён другим клиентом: «Сохранить» для несуществующего не предлагаем —
+                        // черновик отбрасываем, выбираем первый из нового списка.
+                        RunDiscardDraft();
+                        _profileSwitchTargetId = null;
+                        deletedNotice = $"Профиль {previousId} удалён другим клиентом — черновик отброшен.";
+                        SelectedProfile = Profiles.FirstOrDefault();
+                    }
                 }
-                SelectedProfile = Profiles.FirstOrDefault(p => p.Id == previousId) ?? Profiles.FirstOrDefault();
+                else
+                {
+                    SelectedProfile = Profiles.FirstOrDefault(p => p.Id == previousId) ?? Profiles.FirstOrDefault();
+                }
                 var catalogView = ServiceCatalogModel.Build(settings);
                 CatalogText = catalogView.CatalogText;
                 CatalogMetaText = catalogView.MetaText;
@@ -4599,7 +4611,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (profileId is not null && _profilesData.Profiles.TryGetValue(profileId, out var profile))
         {
-            _ruleDraft = [.. profile.Rules];
+            // Независимая копия правил: правки черновика не задевают данные ядра и базу сравнения (P1-2).
+            _ruleDraft = [.. profile.Rules.Select(r => r with { Raw = r.Raw?.DeepClone() as JsonObject })];
             // База черновика: правила ядра на момент загрузки (смена профиля/отбрасывание — своя база).
             _ruleBaseline = new RuleDraftBaseline(profile.Id, profile.Rules);
         }
