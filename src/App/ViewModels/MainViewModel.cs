@@ -238,8 +238,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private DateTimeOffset? _dashboardModulesFetchedAt;
     private bool _dashboardModulesFetched;
     // Пакет 6: факт системного прокси (только чтение HKCU) — читается один раз за подключение.
+    // Пакет 7: при смене generation сеанса (рестарт xray) ядро переназначает порт —
+    // закешированный адрес устаревает, факт перечитывается (чтение, не управление).
     private string? _systemProxyFact;
     private bool _systemProxyFactRead;
+    private long? _proxyGenerationAtRead;
+    // Читатель факта — экземплярный шов (параметр конструктора): статический шов
+    // SystemProxyReader.ReadFact перезаписывается параллельными тестами других классов.
+    private readonly Func<string?>? _systemProxyFactReader;
     // Пакет 6: поколение сеанса на момент получения health-отчёта — для отметки устаревших результатов.
     private long? _healthGenerationAtFetch;
     private DashboardBuilderViewModel? _dashboardBuilder;
@@ -301,9 +307,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _gameProbeText = "Не проверено: цель игры не задана.";
 
     public MainViewModel(ICoreGateway gateway, string coreDir, string testDir, string? updaterExePath = null,
-        ClientSettings? clientSettings = null, IComponentLocator? locator = null, ComponentInstaller? installer = null)
+        ClientSettings? clientSettings = null, IComponentLocator? locator = null, ComponentInstaller? installer = null,
+        Func<string?>? systemProxyFactReader = null)
     {
         _gateway = gateway;
+        _systemProxyFactReader = systemProxyFactReader;
         _clientSettings = clientSettings ?? new ClientSettings();
         _locator = locator ?? new ComponentLocator();
         _installer = installer ?? new ComponentInstaller();
@@ -2413,13 +2421,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>
     /// Факт системного прокси (только чтение HKCU, пакет 6): читается один раз за подключение;
     /// при обрыве кэш сбрасывается (факт старого подключения не показываем).
+    /// Пакет 7: при смене generation сеанса (рестарт xray/демона) перечитываем — ядро
+    /// обновляет ProxyServer на новый порт, старый закешированный адрес неактуален.
     /// </summary>
     private string? ReadSystemProxyFact()
     {
-        if (!_systemProxyFactRead)
+        var generation = _gateway.IsConnected ? _monitor.Current.Generation : null;
+        if (!_systemProxyFactRead || (generation is { } gen && gen != _proxyGenerationAtRead))
         {
             _systemProxyFactRead = true;
-            _systemProxyFact = SystemProxyReader.Read();
+            _proxyGenerationAtRead = generation;
+            _systemProxyFact = (_systemProxyFactReader ?? SystemProxyReader.Read)();
         }
         return _systemProxyFact;
     }
@@ -2645,6 +2657,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 // Пакет 6: факт системного прокси и health-привязка — к старой сессии не относятся.
                 _systemProxyFactRead = false;
                 _systemProxyFact = null;
+                _proxyGenerationAtRead = null;
                 _healthGenerationAtFetch = null;
             }
             RaiseSessionCanExecute();
