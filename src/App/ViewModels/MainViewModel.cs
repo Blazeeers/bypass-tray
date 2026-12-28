@@ -2522,7 +2522,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             e.Event.Topic,
             EventSeverityClassifier.FromTopic(e.Event.Topic),
             e.ReceivedAt,
-            $"seq {e.Event.Seq}")).ToList();
+            EventMessageFormatter.Format(e.Event))).ToList();
         EventRows = EventFilterModel.Filter(all, ParseTimeRange(_eventTimeRangeLabel), ParseSeverity(_eventSeverityLabel), DateTimeOffset.Now);
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EventsCountText)));
     }

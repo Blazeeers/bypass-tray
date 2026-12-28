@@ -1,3 +1,7 @@
+using System.Text.Json.Nodes;
+using BypassTray.Application.Abstractions;
+using BypassTray.Ipc.Transport;
+
 namespace BypassTray.Application.Scenarios;
 
 /// <summary>Важность события (этап 5): фильтр по важности — все / важные / ошибки.</summary>
@@ -127,4 +131,68 @@ public static class EventFilterModel
             (cutoff is null || e.ReceivedAt >= cutoff)
             && (severity is null || e.Severity == severity)).ToList();
     }
+}
+
+/// <summary>
+/// Честный текст события (пакет 8): automation.action различает «политика
+/// применена» (ok=true) и «действие не выполнено» (ok=false); причина
+/// escalation — «сервис уведён через VPN, доступность проверяется», а не сбой.
+/// Прочие темы сохраняют прежний вид (seq N).
+/// </summary>
+public static class EventMessageFormatter
+{
+    public static string Format(CoreEvent evt)
+    {
+        var seq = $"seq {evt.Seq}";
+        if (evt.Topic != "automation.action" || evt.Data is not JsonObject data)
+            return seq;
+        var action = ActionLabel(JsonNodeHelpers.GetString(data["action"]));
+        var target = JsonNodeHelpers.GetString(data["target"]);
+        var group = JsonNodeHelpers.GetString(data["group"]);
+        var reason = JsonNodeHelpers.GetString(data["reason"]);
+        var ok = data["ok"] is JsonValue ov && ov.TryGetValue(out bool okValue) && okValue;
+        var what = string.IsNullOrEmpty(target) ? action : $"{action} ({target})";
+        if (!string.IsNullOrEmpty(group))
+            what += $", группа: {group}";
+        var reasonText = string.IsNullOrEmpty(reason) ? string.Empty : "; причина: " + ReasonText(reason);
+        return ok
+            ? $"Действие выполнено: {what}{reasonText} ({seq})"
+            : $"Действие не выполнено: {what}{reasonText} ({seq})";
+    }
+
+    private static string ActionLabel(string action) => action switch
+    {
+        "reconfigure_xray" => "перенастройка движка (xray)",
+        "enable_overrides" => "включение оверрайдов",
+        "remove_overrides" => "снятие оверрайдов",
+        "service_start" => "запуск службы",
+        "service_stop" => "остановка службы",
+        "service_restart" => "перезапуск службы",
+        "audit_routes" => "аудит маршрутов",
+        "tun_start" => "включение TUN",
+        "tun_stop" => "выключение TUN",
+        _ => action,
+    };
+
+    private static string ReasonText(string reason) => reason switch
+    {
+        "escalation" => "политика эскалации применена: сервис уведён через VPN, доступность ресурса проверяется",
+        "escalation_recover" => "эскалация снята: восстановление подтверждено или смена сети",
+        "zapret_off" => "zapret выключен: домены уведены через VPN (политика применена)",
+        "user_on" => "пользователь включил zapret: оверрайды сняты",
+        "user_off" => "пользователь выключил zapret",
+        "zapret_heal" => "автоподъём zapret",
+        "tgws_heal" => "автоперезапуск tg-ws-proxy",
+        "settings" => "смена настроек",
+        "catalog" => "смена каталога",
+        "user" => "намерение пользователя",
+        "forced" => "принудительный режим",
+        "stream_fallback" => "резерв потока",
+        "tun" => "TUN",
+        "applied" => "применено",
+        "restart_failed" => "отказ перезапуска (сбой)",
+        "executor_unavailable" => "исполнитель недоступен — не выполнялось",
+        "waiting_for_tunnel_health" => "ожидание здоровья туннеля — отложено",
+        _ => reason,
+    };
 }

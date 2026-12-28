@@ -67,6 +67,9 @@ public sealed class FakeGateway : ICoreGateway
         remove { CoreEventReceivedRemoves++; _coreEventReceived -= value; }
     }
 
+    /// <summary>Поднять событие ядра в журнал VM (тесты подписки/журнала).</summary>
+    public void RaiseCoreEvent(CoreEvent evt) => _coreEventReceived?.Invoke(evt);
+
     public Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken, string? componentsDirectory = null) =>
         Task.CompletedTask;
 

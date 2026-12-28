@@ -40,6 +40,30 @@ public static class AutomationModel
     /// <summary>Подпись правила профиля с path=auto (НЕ связывать с пресетом automatic).</summary>
     public static string RuleAutoLabel => "Правило: авто по проверкам";
 
+    /// <summary>
+    /// Честная подпись последнего действия ядра (automation.last_action):
+    /// сырой код ядра показывается только если перевод неизвестен (пакет 8).
+    /// </summary>
+    public static string ActionLabel(string action) => action switch
+    {
+        "reconfigure_xray" => "перенастройка движка (xray)",
+        _ => action,
+    };
+
+    /// <summary>
+    /// Честная подпись причины последнего действия (automation.last_reason):
+    /// «применено» — политика применена движку, это не сбой; отказ/невыполнение
+    /// формулируются как отказ (пакет 8). Сырой код — если перевод неизвестен.
+    /// </summary>
+    public static string ReasonLabel(string reason) => reason switch
+    {
+        "applied" => "применено (политика применена движку)",
+        "restart_failed" => "отказ перезапуска (сбой)",
+        "executor_unavailable" => "исполнитель недоступен — перенастройка не выполнялась",
+        "waiting_for_tunnel_health" => "ожидание здоровья туннеля — перенастройка отложена",
+        _ => reason,
+    };
+
     public static AutomationView Build(JsonNode? settingsResult, JsonNode? routingResult, JsonNode? reachStatus)
     {
         var settings = settingsResult?["settings"] as JsonObject;
@@ -80,7 +104,8 @@ public static class AutomationModel
         var selfHealing = new StringBuilder("самовосстановление: ");
         selfHealing.Append(fallback is null ? NoData : $"fallback={fallback}");
         if (lastAction is not null)
-            selfHealing.Append($"; последнее действие: {lastAction}" + (lastReason is null ? string.Empty : $" ({lastReason})"));
+            selfHealing.Append($"; последнее действие: {ActionLabel(lastAction)}"
+                + (lastReason is null ? string.Empty : $"; причина: {ReasonLabel(lastReason)}"));
         else
             selfHealing.Append("; действий не было");
 
