@@ -64,7 +64,7 @@ public sealed class FakeGateway : ICoreGateway
         remove { CoreEventReceivedRemoves++; _coreEventReceived -= value; }
     }
 
-    public Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken) =>
+    public Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken, string? componentsDirectory = null) =>
         Task.CompletedTask;
 
     public Task DisconnectAsync(CancellationToken cancellationToken) => Task.CompletedTask;

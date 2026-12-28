@@ -24,12 +24,21 @@ public static class DaemonLauncher
     public const string ExeFileName = "bypass-manager.exe";
     private const int MaxStdErrChars = 4096;
 
-    /// <summary>Строит предложение запуска; exePath=null — путь неизвестен (предложение без EXE).</summary>
-    public static DaemonLaunchProposal? BuildProposal(string? exePath, string dataDir)
+    /// <summary>
+    /// Строит предложение запуска; exePath=null — путь неизвестен (предложение без EXE).
+    /// componentsDir (каталог ядра -components) добавляется, если не пустой.
+    /// </summary>
+    public static DaemonLaunchProposal? BuildProposal(string? exePath, string dataDir, string? componentsDir = null)
     {
         if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
             return null;
-        return new DaemonLaunchProposal(exePath, ["serve", "-data-dir", dataDir]);
+        var arguments = new List<string> { "serve", "-data-dir", dataDir };
+        if (!string.IsNullOrEmpty(componentsDir))
+        {
+            arguments.Add("-components");
+            arguments.Add(componentsDir);
+        }
+        return new DaemonLaunchProposal(exePath, arguments);
     }
 
     /// <summary>

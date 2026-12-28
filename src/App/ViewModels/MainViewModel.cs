@@ -947,10 +947,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => SetField(ref _diagnosticsHint, value);
     }
 
+    /// <summary>Полоса ошибки в подвале видна только при наличии последней ошибки.</summary>
+    public bool HasError => !string.IsNullOrEmpty(LastError);
+
     public string? LastError
     {
         get => _lastError;
-        private set => SetField(ref _lastError, value);
+        private set
+        {
+            if (SetField(ref _lastError, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasError)));
+        }
     }
 
     public ScreenId? LastErrorScreen
@@ -1850,7 +1857,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         try
         {
-            await _gateway.ConnectAsync(CoreDirText, TestDirText, CancellationToken.None);
+            await _gateway.ConnectAsync(CoreDirText, TestDirText, CancellationToken.None, _installer.ComponentsDirectory);
             // P1-4: источник плитки — каталог подключённого ядра; данные старого каталога не показываем.
             _connectedCoreSource = DashboardProfileSource.Normalize(CoreDirText);
             ResetProfilesCache();

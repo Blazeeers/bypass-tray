@@ -27,6 +27,8 @@ public sealed class CoreGateway : ICoreGateway
 
     private string _coreDirectory = string.Empty;
     private string _testDirectory = string.Empty;
+    private string _componentsDirectory = string.Empty;
+    private string? _stagedComponents;
     private int _generation;
     private EndpointInfo? _endpoint;
     private HelloResult? _hello;
@@ -87,13 +89,19 @@ public sealed class CoreGateway : ICoreGateway
         return _snapshot;
     }
 
-    public async Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken)
+    public async Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken, string? componentsDirectory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(coreDirectory);
         _coreDirectory = coreDirectory;
         _testDirectory = testDirectory;
+        _componentsDirectory = componentsDirectory ?? string.Empty;
         _userDisconnect = false;
-        _proposal = DaemonLauncher.BuildProposal(_coreExePath, coreDirectory);
+        // Плоский каталог для ядра (-components): движки из подпапок + nodes.json из data-dir.
+        var staged = string.IsNullOrEmpty(componentsDirectory)
+            ? null
+            : CoreComponentsStage.Prepare(coreDirectory, componentsDirectory);
+        _stagedComponents = staged;
+        _proposal = DaemonLauncher.BuildProposal(_coreExePath, coreDirectory, staged);
         SetState(CoreConnectionState.Connecting);
 
         var endpoint = EndpointFile.TryRead(coreDirectory, out var endpointError);
@@ -200,7 +208,7 @@ public sealed class CoreGateway : ICoreGateway
 
     public async Task RelaunchDaemonAsync(CancellationToken cancellationToken)
     {
-        var proposal = _proposal ?? DaemonLauncher.BuildProposal(_coreExePath, _coreDirectory);
+        var proposal = _proposal ?? DaemonLauncher.BuildProposal(_coreExePath, _coreDirectory, _stagedComponents);
         if (proposal is null)
             throw new CoreDaemonNotRunningException(
                 "Путь к bypass-manager.exe неизвестен: укажите его в настройках клиента.", null);

@@ -52,7 +52,9 @@ public interface ICoreGateway
 
     Task<AppSnapshot> GetSnapshotAsync(CancellationToken cancellationToken);
 
-    Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken);
+    /// <summary>Подключиться к ядру; componentsDirectory — каталог компонентов приложения
+    /// (для -components ядра; пустой — каталог не передаётся).</summary>
+    Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken, string? componentsDirectory = null);
 
     /// <summary>Отключиться от ядра (команда stop, если соединение активно).</summary>
     Task DisconnectAsync(CancellationToken cancellationToken);

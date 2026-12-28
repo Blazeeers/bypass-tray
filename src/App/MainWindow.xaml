@@ -393,18 +393,21 @@
         <Border Grid.Row="2" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="0,1,0,0"
                 Padding="2,8,2,0" Margin="0,8,0,0">
             <DockPanel LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left" Text="&#x26A0;" FontFamily="Segoe UI Symbol"
-                           Foreground="{DynamicResource Error}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"
-                           Text="{Binding LastError, FallbackValue='Ошибок нет'}"
-                           Foreground="{DynamicResource Error}" TextTrimming="CharacterEllipsis" MaxWidth="520"
-                           ToolTip="{Binding LastError}"/>
-                <Button DockPanel.Dock="Left" Style="{StaticResource GhostButton}" Content="Копировать" Margin="0,0,4,0" Padding="8,2"
-                        Command="{Binding CopyErrorCommand}"
-                        ToolTip="Скопировать обезличенную ошибку (без токенов, путей и доменов)"/>
-                <Button DockPanel.Dock="Left" Style="{StaticResource GhostButton}" Content="Открыть объект" Padding="8,2"
-                        Command="{Binding OpenErrorObjectCommand}"
-                        ToolTip="Перейти к экрану, связанному с ошибкой"/>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center"
+                            Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="&#x26A0;" FontFamily="Segoe UI Symbol"
+                               Foreground="{DynamicResource Error}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    <TextBlock VerticalAlignment="Center" Margin="0,0,8,0"
+                               Text="{Binding LastError}"
+                               Foreground="{DynamicResource Error}" TextTrimming="CharacterEllipsis" MaxWidth="520"
+                               ToolTip="{Binding LastError}"/>
+                    <Button Style="{StaticResource GhostButton}" Content="Копировать" Margin="0,0,4,0" Padding="8,2"
+                            Command="{Binding CopyErrorCommand}"
+                            ToolTip="Скопировать обезличенную ошибку (без токенов, путей и доменов)"/>
+                    <Button Style="{StaticResource GhostButton}" Content="Открыть объект" Padding="8,2"
+                            Command="{Binding OpenErrorObjectCommand}"
+                            ToolTip="Перейти к экрану, связанному с ошибкой"/>
+                </StackPanel>
                 <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center"
                            Text="{Binding LastUpdatedText, StringFormat='Обновлено: {0}'}" Foreground="{DynamicResource Text.Tertiary}"/>
             </DockPanel>

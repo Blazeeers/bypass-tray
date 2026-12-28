@@ -345,7 +345,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
             {
                 try
                 {
-                    await _gateway.ConnectAsync(DataDirText, DataDirText, CancellationToken.None);
+                    await _gateway.ConnectAsync(DataDirText, DataDirText, CancellationToken.None, _installer.ComponentsDirectory);
                 }
                 catch (CoreDaemonNotRunningException ex)
                 {
