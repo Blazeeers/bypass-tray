@@ -1,0 +1,237 @@
+﻿ID;Экран;Действие;Предусловие;Вызов API/локальное действие;Подтверждение;Ошибка;Rust-модуль;Тест;Результат;Артефакт;Источник
+P001;Трей;Открыть;пункт меню всегда активен;локально (ShowWindow);окно показано и активировано;—;tray;NOT RUN;NOT RUN;;src\App\TrayIcon.cs:26
+P002;Трей;Двойной клик по иконке;всегда;локально (ShowWindow);окно показано;—;tray;NOT RUN;NOT RUN;;src\App\TrayIcon.cs:35
+P003;Трей;Подключиться к ядру;активен при ConnectCore/RefreshConnection;core.hello + state.get + events.subscribe;индикатор «Ядро» обновлён;ошибка подключения классифицируется;tray + ipc-bridge;NOT RUN;NOT RUN;;src\App\TrayIcon.cs:27, src\App\TrayMenuModel.cs:12
+P004;Трей;Запустить сеанс;активен при StartSession;connection.start;сеанс Running;BUSY/OUTCOME_UNKNOWN;tray + state;NOT RUN;NOT RUN;;src\App\TrayIcon.cs:28
+P005;Трей;Остановить сеанс;активен при StopSession;connection.stop;сеанс остановлен;BUSY;tray + state;NOT RUN;NOT RUN;;src\App\TrayIcon.cs:29
+P006;Трей;Выйти — «Да» (оставить соединение);диалог YesNoCancel;локально (Shutdown);приложение закрыто, ядро работает;—;tray;NOT RUN;NOT RUN;;src\App\App.xaml.cs:216
+P007;Трей;Выйти — «Нет» (сначала stop ядру);диалог YesNoCancel;connection.stop затем Shutdown;выход после остановки;«Не удалось остановить ядро» — выход отменён;tray;NOT RUN;NOT RUN;;src\App\App.xaml.cs:216-240
+P008;Трей;Выйти — «Отмена»;диалог YesNoCancel;локально;ничего не меняется;—;tray;NOT RUN;NOT RUN;;src\App\App.xaml.cs:229
+P009;Трей;Подсказка состояния;обновление по снимку;локально (BuildSessionPresentation);подсказка «Bypass Tray — …» до 63 символов;—;tray;NOT RUN;NOT RUN;;src\App\TrayIcon.cs:38, src\App\App.xaml.cs (UpdateTray)
+P010;Трей;Закрытие окна → свёрнуть в трей;настройка MinimizeToTrayOnClose;локально (Closing → Cancel + Hide);окно скрыто, опрос графа остановлен;—;tray;NOT RUN;NOT RUN;;src\App\App.xaml.cs (OnWindowClosing)
+P011;Трей;Закрытие окна → выход;MinimizeToTrayOnClose=false;локально (Shutdown);приложение закрыто, соединение сохранено;—;tray;NOT RUN;NOT RUN;;src\App\App.xaml.cs (OnWindowClosing)
+P012;Трей;Перезапустить сеанс (Rust R3);Connected + Running;connection.restart;сеанс перезапущен;—;tray;NOT RUN;NOT RUN;;apps\tray\src\menu.rs:57 (в C# такого пункта нет)
+P013;Трей;Подменю «Профиль» (Rust R3);профиль в снимке;profiles.apply (будущее);профиль применён;—;tray;NOT RUN;NOT RUN;;apps\tray\src\menu.rs:66 (в C# нет)
+P014;Трей;Выход — 4 исхода (Rust R3);Running → диалог;локально;CloseWindow/ExitKeepConnection/ExitStopSession/Cancel;ошибка StopSession → трей остаётся, запись в лог;tray;NOT RUN;NOT RUN;;apps\tray\src\exit.rs
+P015;Диалог;Второй экземпляр;Mutex по каталогу занят;локально;сообщение + активация первого окна;—;ui;NOT RUN;NOT RUN;;src\App\App.xaml.cs:80
+P016;Диалог;Запуск демона не запущен;endpoint.json нет или не отвечает;предложение + Process.Start (serve -data-dir);демон запущен, endpoint появился;таймаут ожидания endpoint;ipc-bridge;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:2205, src\Application\Core\DaemonLauncher.cs
+P017;Диалог;Подтверждение panic.disable_all;кнопка аварийного отключения;panic.disable_all;panic_disabled=true;BUSY;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:2351
+P018;Диалог;Подтверждение panic.resume;аварийный режим;panic.resume;panic_disabled снят, сеанс остановлен;OUTCOME_UNKNOWN;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:2377
+P019;Диалог;Запуск теста качества;цель выбрана;quality.test;задание запущено;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:2499
+P020;Диалог;Опасное действие плитки;action.IsDangerous;по действию плитки;действие выполнено;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:3652
+P021;Диалог;Уход из черновика профиля;несохранённые изменения;локально;сохранить/отбросить/остаться;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:5839
+P022;Диалог;Выбор при переключении профиля;несохранённые изменения;локально;Да/Нет/Отмена;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:5884
+P023;Диалог;Перезапуск для pending-профиля;profile_pending;connection.restart;изменения применены;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:6175
+P024;Диалог;Включение модуля;модуль выбран;modules.enable (+modules.plan);модуль включён;зависимости показаны в диалоге;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:6705
+P025;Диалог;Отключение модуля;модуль выбран;modules.disable;модуль отключён;предупреждение при активном сеансе;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:6722
+P026;Диалог;Показать tg-ws ссылку;явное действие;modules.credentials.get;tg:// ссылка показана один раз;предупреждение о доверенном клиенте;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:6886, src\Application\Scenarios\TgwsModel.cs:88
+P027;Диалог;Запуск сравнения zapret2;zapret активен;modules.runtime.stop/start + modules.profiles.select;результат сравнения;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:6916
+P028;Диалог;Сброс reachability;кнопка сброса;reachability.reset;кеш сброшен, статус перечитан;«состав теряемых данных ядро не описывает»;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7624
+P029;Диалог;Применение маршрутов;audit пройден;routes.apply;маршруты применены;STALE_REVISION;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7683
+P030;Диалог;Откат маршрутов;кнопка отката;routes.rollback;маршруты откачены;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7706
+P031;Диалог;Экспорт переноса;путь задан;transfer.export;файл экспорта создан;предупреждение при include_secrets;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7794
+P032;Диалог;Применение переноса;план готов;migration.tray.apply;перенос применён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7814
+P033;Диалог;Импорт переноса;файл проанализирован;transfer.import;import_id получен;VERIFY_FAILED;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7854
+P034;Диалог;Откат импорта переноса;import_id есть;transfer.restore;импорт откачен;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7885
+P035;Диалог;Сохранение политики обновлений;поля заданы;updater.policy.set;политика сохранена;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7942
+P036;Диалог;Установка обновления;кандидат найден;updater.install;комплект обновлён;VERIFY_FAILED/DATA_INCOMPATIBLE;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7985
+P037;Диалог;Откат обновления;transaction есть;updater.rollback;комплект откачен;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:8011
+P038;Диалог;Транзакция core.prepare/commit/abort;transaction_id;core.prepare_update/commit_update/abort_update;состояние транзакции;UPDATE_IN_PROGRESS;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:8070
+P039;Окно;Мастер настройки (5 шагов);первый запуск или кнопка;локально + core.health/routing.state/modules.list;OnboardingCompleted=true;—;ui;NOT RUN;NOT RUN;;src\App\WizardWindow.xaml, src\App\ViewModels\WizardViewModel.cs
+P040;Окно;Конструктор главной;«Настроить главную»;локально (черновик);вид применён атомарно;ошибка записи — окно остаётся;ui;NOT RUN;NOT RUN;;src\App\Views\DashboardBuilderWindow.xaml.cs:48
+P041;Окно;Карточка деталей графа;вершина выбрана;локально + reachability.explain;детали показаны;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:4201
+P042;Окно;Форма правила маршрутизации;профиль открыт;settings.patch (черновик);правило сохранено;конфликт ревизии;ui;NOT RUN;NOT RUN;;src\Application\Scenarios\RoutingRuleForm.cs
+P043;Главная;Подключить/Отключить (ToggleConnect);единая модель с F2 и треем;core.hello;индикатор «Ядро» обновлён;устаревшее нажатие отменяется;tray + ipc-bridge;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1756
+P044;Главная;Основная кнопка действия;доступно действие;connection.start/stop (по состоянию);действие выполнено;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1760-1762
+P045;Главная;Повтор при устаревшем снимке;IsStale;state.get;снимок обновлён;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1765
+P046;Главная;Обновить данные;кнопка;state.get;данные обновлены;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1766
+P047;Главная;Пауза просмотра;окно видно;локально;опрос остановлен;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1841
+P048;Главная;Сравнение (вид);режим сравнения;локально;сравнение показано;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1842
+P049;Главная;Фильтр графа;граф виден;локально;фильтр применён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1839
+P050;Главная;Объяснить вершину графа;вершина выбрана;reachability.explain;причина показана;«Ядро не сообщило причину» при отсутствии;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1840
+P051;Главная;Действие баннера проблемы;есть проблема;локально или по действию;переход или действие;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:4190
+P052;Главная;Закрыть детали графа;детали открыты;локально;детали закрыты;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:4201
+P053;Главная;Ответ «Разрешить один раз»;action_required;routing.respond;решение передано;устаревшее действие отклоняется;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1829
+P054;Главная;Ответ «Сменить профиль»;action_required;routing.respond;профиль сменён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1830
+P055;Главная;Ответ «Игнорировать»;action_required;routing.respond;запрошено проигнорировано;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1831
+P056;Главная;Перезапуск для pending;profile_pending;connection.restart;применено новое поколение;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1835
+P057;Главная;Открыть конструктор;кнопка «Настроить главную»;локально;окно конструктора;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:3947
+P058;Сеанс;Панель готовности;после hello;core.health;readiness storage/worker/config/session;config_missing показан;state;NOT RUN;NOT RUN;;src\Application\Scenarios\CoreMonitor.cs:84
+P059;Узлы VPN;Выбрать узел;узел в каталоге;connection.select;узел выбран (active_node);STALE_REVISION/BUSY;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1767, CoreMonitor.cs:167
+P060;Узлы VPN;Обновить узлы;подключение;connection.nodes + quality.nodes;каталог и качество обновлены;«Серверов нет» при пустом каталоге;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1768
+P061;Узлы VPN;Импорт nodes.json;файл выбран;catalog.update + state.get + connection.nodes;каталог обновлён;VERIFY_FAILED;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1770, VpnNodesImport.cs:162
+P062;Узлы VPN;Тест скорости;цель есть;quality.test;задание запущено;цели не настроены;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1771
+P063;Узлы VPN;Отменить тест;задание активно;jobs.cancel;задание отменено;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1772
+P064;Узлы VPN;История качества;кнопка;quality.history;история показана;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1773
+P065;Узлы VPN;Проба матрицы;строка матрицы выбрана;локально (bypass-probe.exe);результат ячейки;«нет контрольной цели» при пустых targets;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1860
+P066;Узлы VPN;UDP-эхо (игровой порт);кнопка;локально (bypass-probe.exe echo-server);эхо подтверждено;реальная игра — ручной шаг;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1863
+P067;Профили;Обновить профили;подключение;settings.get + routing.state;список и routing_active обновлены;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1780
+P068;Профили;Создать профиль;кнопка;settings.patch (черновик);профиль в черновике;конфликт имени;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1781
+P069;Профили;Переименовать профиль;профиль выбран;settings.patch;имя изменено;повтор имени;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1782
+P070;Профили;Дублировать профиль;профиль выбран;settings.patch;копия создана;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1783
+P071;Профили;Удалить профиль;профиль выбран;settings.patch;профиль удалён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1784
+P072;Профили;Применить профиль;профиль выбран;settings.patch + routing.state;профиль активен (routing_active);deferred/pending;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1787
+P073;Профили;Отбросить черновик;есть черновик;локально;черновик сброшен;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1790
+P074;Профили;Добавить правило;профиль открыт;settings.patch (черновик);правило в черновике;значение вне схемы;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1791
+P075;Профили;Изменить правило;правило выбрано;settings.patch;правило обновлено;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1792
+P076;Профили;Удалить правило;правило выбрано;settings.patch;правило удалено;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1793
+P077;Профили;Дублировать правило;правило выбрано;settings.patch;копия правила;дубликат отклоняется;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1796
+P078;Профили;Записать профили;черновик готов;settings.patch;записано;STALE_REVISION → черновик;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1803
+P079;Профили;Переприменить черновик;STALE;settings.patch (свежая ревизия);черновик применён;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1804
+P080;Профили;Закрепить на главной;профиль выбран;локально (настройки);плитка профиля на главной;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:772
+P081;Профили;Конфликт — перечитать;STALE_REVISION;settings.get;свежие данные;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1821
+P082;Профили;Конфликт — оставить своё;STALE_REVISION;settings.patch;своя версия записана;чужие изменения не перетираются;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1824
+P083;Профили;Сохранить режим подключения;режим выбран;settings.patch (mode);режим сохранён;несовместимый профиль;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1818
+P084;Профили;Обновить профили подключения;кнопка;profiles.list;список профилей подключения;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1809, ConnectionProfiles.cs:95
+P085;Профили;Создать профиль подключения;кнопка;profiles.list + settings.patch;профиль создан;дубликат;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1812
+P086;Профили;Применить профиль подключения;профиль выбран;profiles.apply;профиль применён;BUSY;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1815, ConnectionProfiles.cs:220
+P087;Автоматика;Сохранить автоматику;пресет выбран;settings.patch (automation);пресет сохранён;конфликт ревизии;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1825, RoutingAutomation.cs:254
+P088;Автоматика;Отбросить правки автоматики;есть правки;локально;правки сброшены;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1828
+P089;Каталог;Откат каталога;импорт был;service_catalog.import (откат);каталог откачен;VERIFY_FAILED;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1833, ServiceCatalogModel.cs:174
+P090;Каталог;Объяснить решение;решение есть;reachability.explain;путь и причина;цели не настроены;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1834
+P091;Модули;Обновить модули;подключение;modules.list;список модулей;пустой список на свежем профиле;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1848
+P092;Модули;Проверить модуль;модуль выбран;modules.plan + modules.get + modules.profiles.* + modules.runtime.*;карточка проверена;зависимости и отказ показаны;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1849, ModuleCards.cs:229
+P093;Модули;Отменить проверку;задание активно;jobs.cancel;проверка отменена;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1850
+P094;Модули;Включить модуль;модуль выбран;modules.enable;модуль включён;зависимости;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1851
+P095;Модули;Отключить модуль;модуль выбран;modules.disable;модуль отключён;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1852
+P096;Модули;Запустить модуль;модуль остановлен;modules.runtime.start;модуль запущен;VERIFY_FAILED;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1853
+P097;Модули;Остановить модуль;модуль запущен;modules.runtime.stop;модуль остановлен;отмена остановки;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1854
+P098;Модули;Перезапустить модуль;модуль запущен;modules.runtime.restart;модуль перезапущен;OUTCOME_UNKNOWN;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1855
+P099;Модули;Выбрать профиль модуля;профили есть;modules.profiles.select;профиль выбран;FEATURE_UNAVAILABLE (tgws);state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1856
+P100;Модули;Обновить настройки модуля;настройки открыты;modules.settings.update;настройки сохранены;маскирование secret;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1857
+P101;Модули;Показать tg-ws ссылку;явное действие;modules.credentials.get;ссылка показана один раз;токен из endpoint.json;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1858
+P102;Модули;Сравнение zapret2;zapret активен;modules.runtime.stop/start + modules.profiles.select;стратегия восстановлена;модуль не установлен;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1859
+P103;Проверки;Запустить проверки;цели заданы;checks.run;задание запущено;пустой список отклоняется;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7161, ChecksModel.cs:204
+P104;Проверки;Отменить задание;задание активно;jobs.cancel;отменено;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7162
+P105;Проверки;Обновить готовность;кнопка;health.get;отчёт готовности;старый отчёт без generation;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7163
+P106;Проверки;Запустить health.run;items заданы;health.run;результат пробы;«off» без причины (core-followups п.2);state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7164
+P107;Проверки;Обновить достижимость;кнопка;reachability.status;effective_mode и reason;поля нет при пустых целях;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7165
+P108;Проверки;Объяснить достижимость;host/port/transport;reachability.explain;путь и причина;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7166
+P109;Проверки;Сбросить достижимость;подтверждение;reachability.reset;кеш сброшен;состав потерь не описан;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7167
+P110;Испытания;Прогон T01–T19;кнопка прогона;локально (TestRunner);отчёт прогона;стенд и ручной режим — «Не проверено»;ui;NOT RUN;NOT RUN;;src\Application\Testing\TestRunner.cs, ScenarioCatalog.cs
+P111;События;Журнал событий;после подписки;events.subscribe;события с seq;пропуск → resync;ipc-bridge;NOT RUN;NOT RUN;;src\Ipc\Transport\EventStore.cs
+P112;События;Фильтр событий;журнал открыт;локально (EventFilters);фильтр применён;—;ui;NOT RUN;NOT RUN;;src\Application\Scenarios\EventFilters.cs
+P113;Маркеры;Обновить маркеры;подключение;state.get + core.health + routing.state + modules.list + jobs.list;таблица маркеров;7 полей не наблюдалось;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1844, MarkerInspector.cs
+P114;Маркеры;Закрепить маркер;маркер выбран;локально (буфер обмена, маскирование);значение в буфере;чувствительные скрыты;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1845
+P115;Контракт;Обновить контракт;подключение;state.get (capabilities) + локальный каталог;таблица 79 методов;«нет capability» до подключения;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7198, ContractTable.cs
+P116;Контракт;Открыть экран контракта;рейл;локально (навигация);экран открыт;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7199
+P117;Сеть;Обновить сеть;подключение;networks.list + routes.list;запомненные решения и слои;адаптеров ОС нет (core-gaps);state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7169, NetworkModel.cs:54
+P118;Сеть;Audit маршрутов;кнопка;routes.audit;предпросмотр (dry_run);—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7170, NetworkModel.cs:142
+P119;Сеть;Полный audit;кнопка;routes.audit;полный предпросмотр;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7171
+P120;Сеть;Применить маршруты;audit;routes.apply;применено;изменение маршрутов машины запрещено условием;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7172
+P121;Сеть;Откатить маршруты;кнопка;routes.rollback;откачено;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7173
+P122;Сеть;Права elevated;кнопка;system.elevated;статус прав;PERMISSION_DENIED без UAC;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7174
+P123;Сеть;Установка DRoute;кнопка;droute.install;установка;FEATURE_UNAVAILABLE (лабораторная сборка);state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7175
+P124;Сеть;Удаление DRoute;кнопка;droute.uninstall;удаление;FEATURE_UNAVAILABLE;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7176
+P125;Сеть;Guard arm;кнопка;guard.arm;взведён;только Linux;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7177
+P126;Сеть;Снимок до TUN;кнопка;локально (NetworkSnapshotReader);снимок адаптеров/DNS/маршрутов;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1861
+P127;Сеть;Снимок после TUN;снимок был;локально;diff показан;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:1862
+P128;Перенос;План переноса;кнопка;migration.tray.plan;план;каталог трея ядром не задан;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7179, MigrationModel.cs
+P129;Перенос;Применить перенос;план;migration.tray.apply;применено;OUTCOME_UNKNOWN;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7181
+P130;Перенос;Анализ файла;путь;transfer.analyze;результат анализа;VERIFY_FAILED;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7182, MigrationModel.cs:157
+P131;Перенос;Откат импорта;import_id;transfer.restore;откачено;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7184
+P132;Обновления;Подключиться к апдейтеру;путь EXE;updater.hello;соединение;EXE отсутствует в bin ядра;ipc-bridge;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7186, UpdaterClient.cs
+P133;Обновления;Запустить апдейтер;путь EXE;локально (процесс);процесс запущен;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7187
+P134;Обновления;Прочитать политику;соединение;updater.policy.get;политика показана;—;state;NOT RUN;NOT RUN;;src\Application\Scenarios\UpdateModel.cs:45
+P135;Обновления;Сохранить политику;поля;updater.policy.set;сохранено;PERMISSION_DENIED;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7188
+P136;Обновления;Прочитать статус;соединение;updater.status;статус;—;state;NOT RUN;NOT RUN;;src\Application\Scenarios\UpdateModel.cs:95
+P137;Обновления;Проверить обновления;кнопка;updater.check;кандидат;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7189
+P138;Обновления;Установить обновление;кандидат;updater.install;комплект обновлён;VERIFY_FAILED;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7190
+P139;Обновления;Откатить обновление;transaction;updater.rollback;откачено;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7191
+P140;Обновления;Обновить модули;kit_dir;updater.modules.apply;модули обновлены;kit_dir только явное действие;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7192
+P141;Обновления;Откатить модули;кнопка;updater.modules.rollback;откачено;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7193
+P142;Обновления;Подготовить транзакцию;transaction_id;core.prepare_update;подготовлено;UPDATE_IN_PROGRESS;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7194
+P143;Обновления;Зафиксировать транзакцию;transaction_id;core.commit_update;зафиксировано;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7195
+P144;Обновления;Прервать транзакцию;transaction_id;core.abort_update;прервано;—;state;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:7196
+P145;Компоненты;Поиск компонентов;кнопка;локально (ComponentLocator);таблица компонентов;чужие EXE не запускаются;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:4151
+P146;Компоненты;Отменить загрузку;загрузка;локально;загрузка отменена;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:4155
+P147;Компоненты;Перейти к модулям;кнопка;локально (навигация);экран «Модули»;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:4156
+P148;Настройки;Сохранить настройки;правка;локально (файл настроек);сохранено;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:761
+P149;Настройки;Сбросить настройки;кнопка;локально;сброшено;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:762
+P150;Настройки;Сменить тему;кнопка;локально;палитра заменена;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:4641
+P151;Настройки;Запустить мастер;кнопка;локально;мастер открыт;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\MainViewModel.cs:4116
+P152;О программе;Состояние системы;подключение;core.health + версии;версии ядра и клиента;—;state;NOT RUN;NOT RUN;;src\Application\Core\CoreVersionProbe.cs
+P153;Конструктор;Добавить тип плитки;галерея;локально;плитка в черновике;повтор недопустимого типа;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:50
+P154;Конструктор;Удалить плитку;плитка выбрана;локально;плитка удалена;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:51
+P155;Конструктор;Перенос вверх;плитка выбрана;локально;порядок изменён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:52
+P156;Конструктор;Перенос вниз;плитка выбрана;локально;порядок изменён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:53
+P157;Конструктор;Выбрать плитку;галерея;локально;выделение;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:54
+P158;Конструктор;Размер плитки;плитка выбрана;локально;размер изменён;неподходящий размер отключён с объяснением;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:56
+P159;Конструктор;Обновить профили;пикер профилей;локально (событие VM);список профилей;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:57
+P160;Конструктор;Отменить изменение;стек снимков;локально;изменение возвращено;«Отменять нечего» при пустом стеке;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:58
+P161;Конструктор;Готово;черновик;локально (атомарное применение);вид применён;ошибка записи — окно остаётся;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:59
+P162;Конструктор;Отмена;черновик;локально;черновик выброшен;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:60
+P163;Конструктор;Применить пресет;пресет выбран;локально;вид заменён (в копии);—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:61
+P164;Конструктор;Сохранить пресет как;имя;локально;копия вида;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:62
+P165;Конструктор;Переключить вид;вид выбран;локально;черновик переключён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:63
+P166;Конструктор;Копия активного вида;имя;локально;копия создана;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:64
+P167;Конструктор;Переименовать вид;имя;локально;имя изменено;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:65
+P168;Конструктор;Удалить вид;вид выбран;локально;вид удалён;последний → «Простой»;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:66
+P169;Конструктор;Сбросить вид;вид выбран;локально;состав пресета;виртуальный пресет не сбрасывается;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:67
+P170;Конструктор;Профиль группы вверх;группа;локально;порядок изменён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:68
+P171;Конструктор;Профиль группы вниз;группа;локально;порядок изменён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:69
+P172;Конструктор;Действие в панель;панель;локально;кнопка добавлена;дубликат игнорируется;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:70
+P173;Конструктор;Действие из панели;панель;локально;кнопка удалена;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:71
+P174;Конструктор;Действие вверх;панель;локально;порядок изменён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:72
+P175;Конструктор;Действие вниз;панель;локально;порядок изменён;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\DashboardBuilderViewModel.cs:73
+P176;Мастер;Далее;шаг;локально (OnboardingController);следующий шаг;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:160
+P177;Мастер;Назад;шаг;локально;предыдущий шаг;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:161
+P178;Мастер;Пропустить;шаг;локально;OnboardingCompleted=true, подключение не инициируется;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:162
+P179;Мастер;Открыть Bypass Tray;шаг «Готово»;локально;мастер закрыт, подключение инициировано;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:163
+P180;Мастер;Найти снова;шаг «Ядро»;локально (ComponentLocator);путь и версия ядра;«ядро не найдено»;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:164
+P181;Мастер;Указать файл ядра;диалог;локально;путь записан;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:165
+P182;Мастер;Изменить каталог данных;диалог;локально;каталог записан, права проверены;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:166
+P183;Мастер;Проверить подключение;шаг «Проверка»;core.health + routing.state + modules.list;таблица проверок;ошибка не блокирует переход;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:167
+P184;Мастер;Взять найденный;компонент найден;локально (ComponentInstaller);копия в каталог компонентов;ошибка установки — текст;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:168
+P185;Мастер;Указать файл компонента;диалог;локально;компонент принят;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:169
+P186;Мастер;Загрузить компонент;реальный источник;локально (загрузка);компонент установлен;«укажите файл вручную» иначе;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:170
+P187;Мастер;Открыть модули;шаг «Компоненты»;локально (навигация);экран «Модули»;—;ui;NOT RUN;NOT RUN;;src\App\ViewModels\WizardViewModel.cs:171
+P188;Плитка;Статус и подключение;раскладка;core.health + state.get;готовность и захват;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:78
+P189;Плитка;Граф сети;раскладка;connections.list (опрос);активные потоки relay;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:81
+P190;Плитка;Готовность;раскладка;core.health.readiness;готовность сервисов;config_missing;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:84
+P191;Плитка;Что идёт через ядро;раскладка;GraphTraffic (сводка потоков);сводка захвата;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:87
+P192;Плитка;Узлы и качество;раскладка;quality.nodes;узлы и rx/tx;каталог пуст;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:90
+P193;Плитка;Последние события;раскладка;events.subscribe;журнал событий;буфер ограничен;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:93
+P194;Плитка;Паника / аварийное отключение;раскладка;panic.disable_all (с подтверждением);кнопка;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:96
+P195;Плитка;Автоматика сейчас;раскладка;settings.automation + routing.state;текущее состояние;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:99
+P196;Плитка;Профиль маршрутизации;раскладка;settings.routing_profiles;клик делает профиль активным;чужой каталог — «Привязать»;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:102
+P197;Плитка;Избранные профили;раскладка;закреплённые профили;группа;«Выбрать профили» при пустоте;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:104
+P198;Плитка;Действие;раскладка;каталог DashboardActions;кнопка действия;«нет действий» при пустоте;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:106
+P199;Плитка;Панель действий;раскладка;группа кнопок DashboardActions;панель;«нет действий» при пустоте;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:108
+P200;Плитка;Модули;раскладка;modules.list;компактная сводка;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:110
+P201;Вид главной;Минимум;пресет;локально;только шапка;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:122
+P202;Вид главной;Простой;пресет;локально;шапка + граф + ссылка настройки;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:125
+P203;Вид главной;Мои профили;пресет;локально;избранное + граф + готовность;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:128
+P204;Вид главной;Диагностика;пресет;локально;граф + узлы + модули + события;—;ui;NOT RUN;NOT RUN;;src\Application\Settings\DashboardBuilder.cs:134
+P205;Испытание;T01 Запуск без компонентов;IntegrationDaemon;core.health + modules.list;диагностика доступна;пройден (RealDaemonScenarioTests);ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T01
+P206;Испытание;T02 Дроблёные кадры, неверный токен, несовместимая версия;AutoNoNetwork;FakeCoreServer;отказы понятны, токен не утекает;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T02
+P207;Испытание;T03 Пропуск событий и перезапуск;AutoNoNetwork;FakeCoreServer;resync, instance не смешивается;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T03
+P208;Испытание;T04 Двойной start и потеря ответа;AutoNoNetwork;FakeGateway;одна операция, восстановление сверкой;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T04
+P209;Испытание;T05 Создать A и B, изменить A, перезапустить;AutoNoNetwork;FakeGateway;B и чужие ключи сохранены;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T05
+P210;Испытание;T06 Конкурентная правка;AutoNoNetwork;FakeGateway;STALE → черновик → повтор;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T06
+P211;Испытание;T07 Manual → Profile → Automatic;AutoNoNetwork;FakeGateway;пресеты и профиль проверены;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T07
+P212;Испытание;T08 Остановка основного пути;ControlledBench;наблюдение потока;резерв или отказ;Не проверено — стенд недоступен;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T08
+P213;Испытание;T09 Строгий VPN и недоступный узел;ControlledBench;перехват трафика;прямого запроса нет;Не проверено — стенд недоступен;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T09
+P214;Испытание;T10 TGWS: отключение и восстановление;ControlledBench;modules.runtime.status;слушатель и адаптер разделены;Не проверено — модуль не установлен;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T10
+P215;Испытание;T11 Сравнение zapret2;ControlledBench;замеры DNS/TCP/TLS/HTTP;стратегия восстановлена;Не проверено — модуль и цели недоступны;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T11
+P216;Испытание;T12 Разные процессы и игровые порты;ControlledBench;connections.list + правила;доказательства не перемешаны;Не проверено — стенд недоступен;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T12
+P217;Испытание;T13 TUN, отказ UAC и штатная остановка;Manual;NetworkSnapshotReader;сеть восстановлена;Не проверено — TUN без прав;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T13
+P218;Испытание;T14 Panic и resume;IntegrationDaemon;panic.disable_all + panic.resume;panic_disabled переключается;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T14
+P219;Испытание;T15 Перенос, неправильная подпись и откат;AutoNoNetwork;transfer.analyze/import;VERIFY_FAILED, данные не изменены;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T15
+P220;Испытание;T16 Отмена задания и выход в трей;AutoNoNetwork;jobs.cancel + SetVisible;опрос остановлен;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T16
+P221;Испытание;T17 Экспорт с контрольными секретами;AutoNoNetwork;RunReport;секретов в отчёте нет;пройден;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T17
+P222;Испытание;T18 Потеря сети, сон и пробуждение;Manual;EventStore;IsStale и повторная сверка;Не проверено — ручной шаг;ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T18
+P223;Испытание;T19 Длительная работа и нагрузка;AutoNoNetwork;FakeCoreServer (200 вызовов);нет накопления;пройден частично (длительная нагрузка — ручной шаг);ui;NOT RUN;NOT RUN;;src\Application\Testing\ScenarioCatalog.cs:T19
+P224;Маркеры;Поля маркеров (34);подключение;8 групп источников (IPC, Готовность, Сеанс, Политика, Достижимость, Модули, Операции, Качество);таблица с обработчиком;27 наблюдались, 7 нет;ui;NOT RUN;NOT RUN;;docs\markers.md
+P225;Маркеры;Коды ошибок (17);ответ с ошибкой;CoreErrorClassifier (все коды реестра);русское пояснение;3 наблюдались на реальном демоне;state;NOT RUN;NOT RUN;;docs\markers.md, src\Application\Core\CoreError.cs
+P226;Маркеры;Состояния заданий (8, терминальных 3);задание;обёртки jobs.*;состояние показано;пустые списки на реальном демоне;state;NOT RUN;NOT RUN;;docs\markers.md
+P227;Клавиатура;Alt/Ctrl+1..9, 0, -, =;окно в фокусе;локально (ScreenCatalog.ByKey);экраны 1..12;в поля ввода не перехватывается;ui;NOT RUN;NOT RUN;;src\App\MainWindow.xaml.cs:101
+P228;Клавиатура;Alt/Ctrl+стрелки;окно в фокусе;локально (Cycle);переключение по кругу, скрытые пропущены;—;ui;NOT RUN;NOT RUN;;src\App\MainWindow.xaml.cs:144-150
+P229;Клавиатура;F2;окно в фокусе;единая модель с треем (подключение или start/stop);действие выполнено;устаревшее нажатие отменяется;tray;NOT RUN;NOT RUN;;src\App\MainWindow.xaml.cs:189
+P230;Клавиатура;Esc;открыт элемент;локально;сначала закрывается открытое, затем снимает выбор;в поля ввода не перехватывается;ui;NOT RUN;NOT RUN;;src\App\MainWindow.xaml.cs:158
+# методы без UI
+# zapret.restart — в приложении не вызывается (сценарий zapret2 использует modules.runtime.stop/start, coverage.md)
+# zapret.set_strategy — в приложении не вызывается (coverage.md)
+# zapret.sweep — в приложении не вызывается (coverage.md)
+# tgws.restart — не вызывается подряд с modules.runtime.restart (coverage.md, семантика этапа 6)
+# Примечание: coverage.md перечисляет 7 «без обработчика»; profiles.list/profiles.apply (ConnectionProfiles.cs:95/220, пакет C3) и catalog.update (VpnNodesImport.cs:162, импорт nodes.json) в текущем коде имеют обработчики — сводка coverage.md устарела.
