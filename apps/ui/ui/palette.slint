@@ -1,0 +1,38 @@
+// Дизайн-система Атласа 3.0 (START.md A1): токены двух тем и геометрия.
+// Точные hex — из A1; перепутать их нельзя: пара значений зафиксирована
+// Rust-тестом `palette_constants_match_atlas` (apps/ui/src/model.rs).
+export global Palette {
+    // Тёмная тема.
+    out property <color> dark-bg: #0E161B;
+    out property <color> dark-panel: #172229;
+    out property <color> dark-inset: #131E24;
+    out property <color> dark-text: #EFF8FA;
+    out property <color> dark-text-secondary: #9EB0BA;
+    out property <color> dark-accent: #64EFCE;
+    out property <color> dark-accent-text: #09221C;
+    out property <color> dark-border: #30404A;
+    out property <color> dark-warning: #FFCD83;
+    out property <color> dark-error: #FF9393;
+    out property <color> dark-data2: #92AFFF;
+    // Светлая тема.
+    out property <color> light-bg: #F3F7F8;
+    out property <color> light-panel: #FFFFFF;
+    out property <color> light-inset: #E9F1F2;
+    out property <color> light-text: #13232B;
+    out property <color> light-text-secondary: #455D67;
+    out property <color> light-accent: #006D5A;
+    out property <color> light-accent-text: #FFFFFF;
+    out property <color> light-border: #C6D4D9;
+    out property <color> light-warning: #885200;
+    out property <color> light-error: #AC2036;
+    out property <color> light-data2: #3458B4;
+    // Геометрия: эталон 1360×900 DIP, минимум 760×480.
+    out property <length> header-height: 68px;
+    out property <length> tabs-height: 56px;
+    out property <length> field-height: 40px;
+    out property <length> gap: 12px;
+    out property <length> gap-lg: 20px;
+    out property <length> radius-panel: 16px;
+    out property <length> radius-control: 10px;
+    out property <length> border-width: 1px;
+}

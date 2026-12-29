@@ -1,0 +1,315 @@
+//! [`UiModel`]: снимок [`StateSnapshot`] (JSON из pipe) → подписи, чипы,
+//! баннер, тосты. Разметка Slint логики не содержит — только эти данные.
+
+use ipc_bridge::protocol::Outcome;
+use serde_json::Value;
+
+/// Профиль для списка на «Главной» (источник имён — `profiles.list`, будущий
+/// этап; пока `id`/`name` из снимка `state.get`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileItem {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+}
+
+/// Данные экрана: чипы, баннер, тост, список профилей, статусы карточек.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiModel {
+    pub link_chip: String,
+    pub session_chip: String,
+    pub banner_text: String,
+    /// 0 — нет баннера, 1 — предупреждение, 2 — ошибка.
+    pub banner_tone: u8,
+    /// Потеря связи с треем: контент затенён, снимок помечен неактуальным.
+    pub link_lost: bool,
+    pub snapshot_stale: bool,
+    pub profiles: Vec<ProfileItem>,
+    pub core_state: String,
+    pub core_version: String,
+    pub session_running: bool,
+}
+
+/// Вид `LinkState` из JSON (внешний тег serde: строка или объект).
+fn variant_key(value: &Value) -> String {
+    if let Some(text) = value.as_str() {
+        return text.to_string();
+    }
+    if let Some(object) = value.as_object()
+        && let Some(key) = object.keys().next()
+    {
+        return key.clone();
+    }
+    String::new()
+}
+
+/// Чип статуса ядра: все [`LinkState`](state::LinkState).
+pub fn link_chip(link: &Value) -> String {
+    match variant_key(link).as_str() {
+        "connected" => "Подключено к ядру".to_string(),
+        "connecting" => "Подключение…".to_string(),
+        "reconnecting" => "Переподключение…".to_string(),
+        // "disconnected" и неизвестные виды — ядро недоступно.
+        _ => "Ядро недоступно".to_string(),
+    }
+}
+
+/// Чип статуса сеанса: все [`SessionState`](state::SessionState).
+pub fn session_chip(session: &Value) -> String {
+    match variant_key(session).as_str() {
+        "stopped" => "Сеанс остановлен".to_string(),
+        "starting" => "Запуск…".to_string(),
+        "running" => "Сеанс работает".to_string(),
+        "stopping" => "Остановка…".to_string(),
+        // "unknown" и неизвестные виды — данных нет.
+        _ => "Нет данных".to_string(),
+    }
+}
+
+/// Баннер состояния (ТЗ §3): потеря pipe — ошибка; `link != Connected` —
+/// ошибка «Нет связи с треем»; `stale` — предупреждение «Данные устарели».
+pub fn banner(pipe_connected: bool, snapshot: Option<&Value>) -> (String, u8) {
+    if !pipe_connected {
+        return ("Нет связи с треем".to_string(), 2);
+    }
+    let Some(snapshot) = snapshot else {
+        return (String::new(), 0);
+    };
+    if variant_key(&snapshot["link"]) != "connected" {
+        return ("Нет связи с треем".to_string(), 2);
+    }
+    if snapshot["stale"].as_bool().unwrap_or(false) {
+        return ("Данные устарели".to_string(), 1);
+    }
+    (String::new(), 0)
+}
+
+/// Снимок + состояние pipe → модель экрана.
+pub fn map_snapshot(snapshot: Option<&Value>, pipe_connected: bool) -> UiModel {
+    let (banner_text, banner_tone) = banner(pipe_connected, snapshot);
+    let Some(snapshot) = snapshot else {
+        return UiModel {
+            link_chip: "Ядро недоступно".to_string(),
+            session_chip: "Нет данных".to_string(),
+            banner_text,
+            banner_tone,
+            link_lost: !pipe_connected,
+            snapshot_stale: false,
+            profiles: Vec::new(),
+            core_state: "Ядро недоступно".to_string(),
+            core_version: String::new(),
+            session_running: false,
+        };
+    };
+    let profile = &snapshot["profile"];
+    let id = profile["id"].as_str().unwrap_or_default().to_string();
+    let name = profile["name"].as_str().unwrap_or_default().to_string();
+    let profiles = if id.is_empty() && name.is_empty() {
+        Vec::new()
+    } else {
+        vec![ProfileItem {
+            id: id.clone(),
+            name: if name.is_empty() { id } else { name },
+            active: profile["active"].as_bool().unwrap_or(false),
+        }]
+    };
+    let link = &snapshot["link"];
+    let session = &snapshot["session"];
+    UiModel {
+        link_chip: link_chip(link),
+        session_chip: session_chip(session),
+        banner_text,
+        banner_tone,
+        link_lost: !pipe_connected,
+        snapshot_stale: snapshot["stale"].as_bool().unwrap_or(false),
+        profiles,
+        core_state: link_chip(link),
+        // Версии ядра в снимке `state.get` нет — поле остаётся пустым.
+        core_version: String::new(),
+        session_running: variant_key(session) == "running",
+    }
+}
+
+/// Тост по итогу команды (`ack`): текст без секретов.
+pub fn ack_toast(kind: &str, outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Busy => "Команда уже выполняется".to_string(),
+        Outcome::StaleRevision { .. } => "STALE_REVISION — перечитано".to_string(),
+        Outcome::Applied { .. } if kind == "ApplyProfile" => "Профиль применён".to_string(),
+        Outcome::Applied { .. } => "Команда выполнена".to_string(),
+        Outcome::OutcomeUnknown { reconciled } => {
+            format!("Исход неизвестен, сеанс: {reconciled}")
+        }
+        Outcome::Failed { message, .. } => format!("Ошибка: {message}"),
+    }
+}
+
+/// Строка `UI SMOKE OK` (автотест запуска).
+pub fn smoke_line(renderer: &str, theme: &str) -> String {
+    format!("UI SMOKE OK renderer={renderer} theme={theme}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn snapshot(link: Value, session: Value, stale: bool) -> Value {
+        json!({
+            "seq": 1,
+            "link": link,
+            "session": session,
+            "stale": stale,
+            "last_success_at": null,
+            "config_rev": 3,
+            "generation": 1,
+            "instance_id": null,
+            "session_generation": null,
+            "profile": {"id": "default", "name": "Повседневный", "active": true},
+            "mode": null,
+            "routing_mode": null,
+            "last_error": null,
+        })
+    }
+
+    /// Пара значений палитры из START.md A1: перепутать наборы нельзя.
+    #[test]
+    fn palette_constants_match_atlas() {
+        let palette = include_str!("../ui/palette.slint");
+        assert!(palette.contains("#0E161B"), "тёмный фон");
+        assert!(palette.contains("#64EFCE"), "тёмный акцент");
+        assert!(palette.contains("#F3F7F8"), "светлый фон");
+        assert!(palette.contains("#006D5A"), "светлый акцент");
+        assert!(palette.contains("header-height: 68px"));
+        assert!(palette.contains("tabs-height: 56px"));
+    }
+
+    #[test]
+    fn link_chips_for_all_link_states() {
+        let connected = json!("connected");
+        assert_eq!(link_chip(&connected), "Подключено к ядру");
+        assert_eq!(link_chip(&json!("connecting")), "Подключение…");
+        assert_eq!(link_chip(&json!("disconnected")), "Ядро недоступно");
+        let reconnecting = json!({"reconnecting": {"attempt": 2, "next_retry_ms": 1000}});
+        assert_eq!(link_chip(&reconnecting), "Переподключение…");
+        assert_eq!(link_chip(&json!("bogus")), "Ядро недоступно");
+    }
+
+    #[test]
+    fn session_chips_for_all_session_states() {
+        assert_eq!(session_chip(&json!("stopped")), "Сеанс остановлен");
+        assert_eq!(session_chip(&json!("starting")), "Запуск…");
+        assert_eq!(session_chip(&json!("running")), "Сеанс работает");
+        assert_eq!(session_chip(&json!("stopping")), "Остановка…");
+        assert_eq!(session_chip(&json!("unknown")), "Нет данных");
+        assert_eq!(
+            session_chip(&json!({"error": {"message": "x"}})),
+            "Нет данных"
+        );
+    }
+
+    #[test]
+    fn banner_texts_and_tones() {
+        // Потеря pipe — ошибка, даже при живом снимке.
+        assert_eq!(
+            banner(
+                false,
+                Some(&snapshot(json!("connected"), json!("stopped"), false))
+            ),
+            ("Нет связи с треем".to_string(), 2)
+        );
+        // link != Connected — ошибка.
+        assert_eq!(
+            banner(
+                true,
+                Some(&snapshot(json!("disconnected"), json!("stopped"), false))
+            ),
+            ("Нет связи с треем".to_string(), 2)
+        );
+        // stale — предупреждение.
+        assert_eq!(
+            banner(
+                true,
+                Some(&snapshot(json!("connected"), json!("stopped"), true))
+            ),
+            ("Данные устарели".to_string(), 1)
+        );
+        // Всё в порядке — баннера нет.
+        assert_eq!(
+            banner(
+                true,
+                Some(&snapshot(json!("connected"), json!("running"), false))
+            ),
+            (String::new(), 0)
+        );
+    }
+
+    #[test]
+    fn map_snapshot_profiles_and_flags() {
+        let value = snapshot(json!("connected"), json!("running"), true);
+        let model = map_snapshot(Some(&value), true);
+        assert_eq!(model.session_chip, "Сеанс работает");
+        assert!(model.session_running);
+        assert!(model.snapshot_stale);
+        assert!(!model.link_lost);
+        assert_eq!(model.profiles.len(), 1);
+        assert_eq!(model.profiles[0].name, "Повседневный");
+        assert!(model.profiles[0].active);
+        // Без снимка — пустая модель, «Нет данных».
+        let empty = map_snapshot(None, true);
+        assert_eq!(empty.session_chip, "Нет данных");
+        assert!(empty.profiles.is_empty());
+    }
+
+    #[test]
+    fn ack_toasts_busy_stale_applied() {
+        assert_eq!(
+            ack_toast("ApplyProfile", &Outcome::Busy),
+            "Команда уже выполняется"
+        );
+        assert_eq!(
+            ack_toast(
+                "ApplyProfile",
+                &Outcome::StaleRevision {
+                    config_rev: Some(4)
+                }
+            ),
+            "STALE_REVISION — перечитано"
+        );
+        assert_eq!(
+            ack_toast("ApplyProfile", &Outcome::Applied { value: json!({}) }),
+            "Профиль применён"
+        );
+        assert_eq!(
+            ack_toast("StartSession", &Outcome::Applied { value: json!({}) }),
+            "Команда выполнена"
+        );
+        assert_eq!(
+            ack_toast(
+                "StartSession",
+                &Outcome::OutcomeUnknown {
+                    reconciled: "running".into()
+                }
+            ),
+            "Исход неизвестен, сеанс: running"
+        );
+        assert_eq!(
+            ack_toast(
+                "Refresh",
+                &Outcome::Failed {
+                    kind: "DISCONNECTED".into(),
+                    message: "нет связи".into()
+                }
+            ),
+            "Ошибка: нет связи"
+        );
+    }
+
+    #[test]
+    fn smoke_line_format() {
+        assert_eq!(
+            smoke_line("software", "dark"),
+            "UI SMOKE OK renderer=software theme=dark"
+        );
+    }
+}

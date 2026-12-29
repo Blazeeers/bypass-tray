@@ -1,0 +1,492 @@
+// Оболочка R4: шапка 68, второй ряд вкладок 56, StateBanner, срез «Главная».
+// Логика — в Rust (UiModel): разметка только из свойств и колбэков.
+import { Palette } from "palette.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export struct ProfileItem {
+    id: string,
+    name: string,
+    active: bool,
+}
+
+// Цвета темы (A1) — тернарные выражения по Palette.dark-*/light-*.
+// Табличные цифры: Slint 1.19 не даёт font-features шрифта — не включены.
+
+// Индикатор статуса: точка + текст; два разных чипа (ядро / сеанс) не смешиваются.
+component StatusChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> dark;
+    in property <color> dot: dark ? Palette.dark-accent : Palette.light-accent;
+    height: 32px;
+    width: chipLabel.preferred-width + 44px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    // Роль «status» в AccessibleRole 1.19 нет; имя передаёт Text.
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+        alignment: LayoutAlignment.center;
+        Rectangle {
+            background: root.dot;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+        }
+        chipLabel := Text {
+            text: root.text;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Баннер состояния: тон ошибки/предупреждения (UI35 частично).
+component StateBanner inherits Rectangle {
+    in property <string> text;
+    in property <int> tone: 2; // 1 — предупреждение, 2 — ошибка
+    in property <bool> dark;
+    height: 44px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    border-width: Palette.border-width;
+    border-color: tone == 1
+        ? (dark ? Palette.dark-warning : Palette.light-warning)
+        : (dark ? Palette.dark-error : Palette.light-error);
+    HorizontalLayout {
+        padding-left: Palette.gap-lg;
+        padding-right: Palette.gap-lg;
+        alignment: LayoutAlignment.start;
+        Text {
+            text: root.text;
+            color: tone == 1
+                ? (dark ? Palette.dark-warning : Palette.light-warning)
+                : (dark ? Palette.dark-error : Palette.light-error);
+            font-family: "Segoe UI";
+            font-size: 15px;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Кнопка дизайн-системы: кольцо фокуса 2 DIP, Enter/Space, доступная роль.
+component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> dark;
+    in property <bool> primary: false;
+    in property <bool> outlined: false;
+    in property <bool> selected: false;
+    callback clicked();
+    height: Palette.field-height;
+    width: label.preferred-width + 32px;
+    border-radius: Palette.radius-control;
+    background: root.primary
+        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
+        : (root.selected || root.outlined
+            ? (root.dark ? Palette.dark-inset : Palette.light-inset)
+            : Colors.transparent);
+    border-width: scope.has-focus
+        ? 2px
+        : (root.outlined ? Palette.border-width : 0px);
+    border-color: scope.has-focus
+        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
+        : (root.dark ? Palette.dark-border : Palette.light-border);
+    accessible-role: AccessibleRole.button;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: LayoutAlignment.center;
+        label := Text {
+            text: root.text;
+            color: root.primary
+                ? (root.dark ? Palette.dark-accent-text : Palette.light-accent-text)
+                : (root.selected
+                    ? (root.dark ? Palette.dark-text : Palette.light-text)
+                    : (root.dark ? Palette.dark-text-secondary : Palette.light-text-secondary));
+            font-family: "Segoe UI";
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+    }
+    scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Вкладки раздела (второй ряд 56 DIP); <900 — прокрутка.
+component SectionTabs inherits Rectangle {
+    in property <[string]> tabs;
+    in property <int> current;
+    in property <bool> dark;
+    in property <bool> scrollable: false;
+    callback changed(int);
+    height: Palette.tabs-height;
+    background: dark ? Palette.dark-bg : Palette.light-bg;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    ScrollView {
+        enabled: root.scrollable;
+        HorizontalLayout {
+            padding-left: Palette.gap-lg;
+            padding-right: Palette.gap-lg;
+            spacing: 8px;
+            alignment: LayoutAlignment.start;
+            for t[idx] in root.tabs : VerticalLayout {
+                spacing: 4px;
+                ActionButton {
+                    text: t;
+                    dark: root.dark;
+                    selected: idx == root.current;
+                    clicked => { root.changed(idx); }
+                }
+                Rectangle {
+                    height: 2px;
+                    background: idx == root.current
+                        ? (dark ? Palette.dark-accent : Palette.light-accent)
+                        : Colors.transparent;
+                }
+            }
+        }
+    }
+}
+
+// Карточка панели: заголовок 14/20 вторичным, тело 15/21.
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <bool> dark;
+    border-radius: Palette.radius-panel;
+    background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    VerticalLayout {
+        padding: Palette.gap-lg;
+        spacing: Palette.gap;
+        Text {
+            text: root.title;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 14px;
+            font-weight: 600;
+        }
+        @children
+    }
+}
+
+// Экран-заглушка раздела (контент — следующие этапы).
+component SectionStub inherits Rectangle {
+    in property <string> title;
+    in property <bool> dark;
+    VerticalLayout {
+        padding: Palette.gap-lg;
+        spacing: Palette.gap;
+        Text {
+            text: root.title;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 30px;
+            font-weight: 600;
+        }
+        Text {
+            text: "Нет данных";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+        }
+    }
+}
+
+component SessionCard inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> session-running;
+    in property <bool> loading;
+    in property <bool> snapshot-stale;
+    Card {
+        title: "Сеанс";
+        dark: root.dark;
+        VerticalLayout {
+            spacing: Palette.gap;
+            Text {
+                text: root.loading ? "Загрузка…" : (root.snapshot-stale ? "Сеанс работает — данные неактуальны" : (root.session-running ? "Сеанс работает" : "Сеанс остановлен"));
+                color: root.dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+            }
+        }
+    }
+}
+
+component ProfilesCard inherits Rectangle {
+    in property <bool> dark;
+    in property <[ProfileItem]> profiles;
+    callback apply-profile(string);
+    Card {
+        title: "Профили";
+        dark: root.dark;
+        VerticalLayout {
+            spacing: Palette.gap;
+            if root.profiles.length == 0 : Text {
+                text: "Нет данных";
+                color: root.dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 14px;
+            }
+            for p in root.profiles : HorizontalLayout {
+                spacing: Palette.gap;
+                Text {
+                    text: p.active ? "✓ " + p.name : p.name;
+                    color: p.active
+                        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
+                        : (root.dark ? Palette.dark-text : Palette.light-text);
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+                ActionButton {
+                    text: "Применить";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.apply-profile(p.id); }
+                }
+            }
+        }
+    }
+}
+
+component CoreCard inherits Rectangle {
+    in property <bool> dark;
+    in property <string> core-state;
+    in property <string> core-version;
+    in property <bool> loading;
+    Card {
+        title: "Ядро";
+        dark: root.dark;
+        VerticalLayout {
+            spacing: Palette.gap;
+            Text {
+                text: root.loading ? "Загрузка…" : root.core-state;
+                color: root.dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+            }
+            if root.core-version != "" : Text {
+                text: "Версия: " + root.core-version;
+                color: root.dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 12px;
+            }
+        }
+    }
+}
+
+// Срез «Главная» (UI01 частично): Сеанс / Профили / Ядро + «Проверить всё».
+component MainSlice inherits Rectangle {
+    in property <bool> dark;
+    in property <string> page-title;
+    in property <bool> session-running;
+    in property <[ProfileItem]> profiles;
+    in property <string> core-state;
+    in property <string> core-version;
+    in property <bool> snapshot-stale;
+    in property <bool> loading;
+    callback start-session();
+    callback stop-session();
+    callback apply-profile(string);
+    callback refresh();
+    VerticalLayout {
+        padding: root.width < 900px ? 16px : (root.width < 1150px ? 24px : Palette.gap-lg);
+        spacing: Palette.gap-lg;
+        Text {
+            text: root.page-title;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 30px;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: Palette.gap;
+            ActionButton {
+                text: root.session-running ? "Остановить сеанс" : "Начать сеанс";
+                dark: root.dark;
+                primary: true;
+                clicked => {
+                    if (root.session-running) {
+                        root.stop-session();
+                    } else {
+                        root.start-session();
+                    }
+                }
+            }
+            ActionButton {
+                text: "Проверить всё";
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.refresh(); }
+            }
+        }
+        if root.width < 900px : VerticalLayout {
+            spacing: Palette.gap-lg;
+            SessionCard { dark: root.dark; session-running: root.session-running; loading: root.loading; snapshot-stale: root.snapshot-stale; }
+            ProfilesCard { dark: root.dark; profiles: root.profiles; apply-profile(id) => { root.apply-profile(id); } }
+            CoreCard { dark: root.dark; core-state: root.core-state; core-version: root.core-version; loading: root.loading; }
+        }
+        if root.width >= 900px : HorizontalLayout {
+            spacing: Palette.gap-lg;
+            SessionCard { dark: root.dark; session-running: root.session-running; loading: root.loading; snapshot-stale: root.snapshot-stale; }
+            ProfilesCard { dark: root.dark; profiles: root.profiles; apply-profile(id) => { root.apply-profile(id); } }
+            CoreCard { dark: root.dark; core-state: root.core-state; core-version: root.core-version; loading: root.loading; }
+        }
+    }
+}
+
+export component AppShell inherits Window {
+    in property <bool> dark: true;
+    in property <string> link-chip: "Ядро недоступно";
+    in property <string> session-chip: "Нет данных";
+    in property <[string]> sections: ["Главная", "Маршруты", "Подключения", "Диагностика", "Настройки"];
+    in property <int> current-section: 0;
+    in property <bool> sections-open: true;
+    in property <string> banner-text: "";
+    in property <int> banner-tone: 0;
+    in property <bool> link-lost: false;
+    in property <bool> snapshot-stale: false;
+    in property <string> toast: "";
+    in property <[ProfileItem]> profiles: [];
+    in property <string> core-state: "Ядро недоступно";
+    in property <string> core-version: "";
+    in property <bool> session-running: false;
+    in property <bool> loading: true;
+    in property <string> page-title: "Схема подключения";
+    callback section-changed(int);
+    callback sections-toggled();
+    callback theme-toggled();
+    callback apply-profile(string);
+    callback start-session();
+    callback stop-session();
+    callback refresh();
+
+    width: 1360px;
+    height: 900px;
+    background: dark ? Palette.dark-bg : Palette.light-bg;
+
+    VerticalLayout {
+        spacing: 0;
+        // Шапка 68 DIP: название, чипы ядра и сеанса, кнопка темы.
+        Rectangle {
+            height: Palette.header-height;
+            background: dark ? Palette.dark-panel : Palette.light-panel;
+            border-width: Palette.border-width;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+            HorizontalLayout {
+                padding-left: Palette.gap-lg;
+                padding-right: Palette.gap-lg;
+                spacing: Palette.gap;
+                alignment: LayoutAlignment.space-between;
+                Text {
+                    text: "Bypass Tray";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 18px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: Palette.gap;
+                    alignment: LayoutAlignment.end;
+                    if root.width < 900px : ActionButton {
+                        text: "Разделы";
+                        dark: root.dark;
+                        outlined: true;
+                        clicked => { root.sections-toggled(); }
+                    }
+                    StatusChip { text: root.link-chip; dark: root.dark; }
+                    StatusChip { text: root.session-chip; dark: root.dark; dot: dark ? Palette.dark-data2 : Palette.light-data2; }
+                    ActionButton {
+                        text: root.dark ? "Светлая" : "Тёмная";
+                        dark: root.dark;
+                        outlined: true;
+                        clicked => { root.theme-toggled(); }
+                    }
+                }
+            }
+        }
+        // Второй ряд 56 DIP: вкладки разделов.
+        if root.sections-open || root.width >= 900px : SectionTabs {
+            tabs: root.sections;
+            current: root.current-section;
+            dark: root.dark;
+            scrollable: root.width < 900px;
+            changed(idx) => { root.section-changed(idx); }
+        }
+        // Контент: баннер, тост, экран раздела; при потере связи — затенение.
+        Rectangle {
+            background: dark ? Palette.dark-bg : Palette.light-bg;
+            VerticalLayout {
+                spacing: 0;
+                if root.banner-text != "" : HorizontalLayout {
+                    height: 56px;
+                    padding-left: Palette.gap-lg;
+                    padding-right: Palette.gap-lg;
+                    padding-top: Palette.gap;
+                    StateBanner {
+                        text: root.banner-text;
+                        tone: root.banner-tone;
+                        dark: root.dark;
+                    }
+                }
+                if root.toast != "" : HorizontalLayout {
+                    height: 40px;
+                    padding-left: Palette.gap-lg;
+                    padding-right: Palette.gap-lg;
+                    Text {
+                        text: root.toast;
+                        color: dark ? Palette.dark-data2 : Palette.light-data2;
+                        font-family: "Segoe UI";
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.current-section == 0 : MainSlice {
+                    dark: root.dark;
+                    page-title: root.page-title;
+                    session-running: root.session-running;
+                    profiles: root.profiles;
+                    core-state: root.core-state;
+                    core-version: root.core-version;
+                    snapshot-stale: root.snapshot-stale;
+                    loading: root.loading;
+                    start-session => { root.start-session(); }
+                    stop-session => { root.stop-session(); }
+                    apply-profile(id) => { root.apply-profile(id); }
+                    refresh => { root.refresh(); }
+                }
+                if root.current-section != 0 : SectionStub {
+                    title: root.sections[root.current-section];
+                    dark: root.dark;
+                }
+            }
+            // Потеря связи с треем: контент затенён, снимок помечен неактуальным.
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: #000000;
+                opacity: root.link-lost ? 0.35 : 0;
+            }
+        }
+    }
+}
