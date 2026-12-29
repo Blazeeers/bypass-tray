@@ -7,6 +7,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 |---|---|---|---|---|---|---|---|
 | R1 | 26da9ea85abf570e5bb5f5aaf877c7c9e7f759e5 | Qwen Code CLI | DONE | Cargo.toml, rust-toolchain.toml, .gitignore (правка), Cargo.lock, crates/protocol/{Cargo.toml,src/{lib,rpc,frame}.rs}, crates/core-client/{Cargo.toml,src/{lib,endpoint,error,client}.rs}, apps/{tray,ui}/.gitkeep | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked | fmt: 0; clippy: 0 (warning cargo про неиспользуемый workspace-dep windows-sys); test: 28 passed (16 core-client + 12 protocol), 0 failed; build release: 0 | P2: apps/tray — каркас tray-приложения (состояние, переподключение, call_with_retry поверх core-client); apps/ui — slint-каркас |
 | R2 | 644211d73aff01a539aa2931ec245db5d12515c2 | Qwen Code CLI | DONE | Cargo.toml (uuid в workspace.dependencies), Cargo.lock, crates/state/{Cargo.toml,README.md,src/{lib,api,model,machine,commands,fake,live}.rs,tests/app_state.rs}, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked | fmt: 0; clippy: 0; test: 42 passed (14 state + 16 core-client + 12 protocol), 0 failed; build release: 0 | P3: apps/tray — каркас, подключённый к AppState (LiveCoreApi + endpoint.json) |
+| R3 | b57e109 | Qwen Code CLI | DONE | Cargo.toml (apps/tray в members, rt-multi-thread и windows-sys в workspace.dependencies), Cargo.lock, crates/ipc-bridge/{Cargo.toml,src/{lib,protocol,session,bridge}.rs,tests/pipe.rs}, apps/tray/{Cargo.toml,src/{main,args,menu,exit,log,win32,app}.rs}, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked | fmt: 0; clippy: 0; test: 87 passed (28 tray + 17 ipc-bridge + 14 state + 16 core-client + 12 protocol), 0 failed; build release: 0; cargo tree -p tray: нет slint/winit/wgpu; tray.exe --smoke: «SMOKE OK pid=31256 pipe=\\.\pipe\bypass-tray-ui-1», код 0 | P4: apps/ui — Slint UI (клиент pipe, снимки, намерения); экран выбора выхода; свой .ico для трея |
 
 Примечания к R1:
 
@@ -39,3 +40,28 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   служебное поле); зафиксировано тестом 14.
 - Гонка коалесценции между поколениями: полёт опроса хранится с эпохой; ответ
   старого поколения отбрасывается (тест 8), новый полёт не ждёт чужой.
+
+Примечания к R3:
+
+- `windows-sys` 0.61.2 (не 0.59.0 из примечаний R1 — в lock/registry только
+  0.61.2). `ProcessIdToSessionId` и `WTSGetActiveConsoleSessionId` в 0.61.2
+  живут в `Win32_System_RemoteDesktop` (не Threading/SystemServices, как в ТЗ) —
+  перечень фич подогнан под фактическое расположение модулей.
+- `LiveProvider::new(data_dir)` в state нет — трей сам читает endpoint.json
+  (`core_client::read_endpoint`) и передаёт `(endpoint, ClientConfig)` в
+  `LiveProvider::new`; файла нет → Disconnected, повтор каждые 5 с.
+- Рассылка снимков: задача читает `AppState::snapshot()` каждые 250 мс и шлёт в
+  watch-канал pipe-сервера (у AppState нет watch-канала; state не менялся).
+- `MessageBoxW` — максимум три кнопки: четыре варианта выхода разбиты на два
+  диалога («Закрыть окно» / «Выйти, оставив подключение» + уточнение про
+  остановку / «Отмена»). У трея нет видимого окна: `CloseWindow` ≡ выход без
+  остановки (фиксируется в логе).
+- Подменю «Профиль» показывает единственный активный профиль из снимка:
+  в контракте `state.get` списка профилей нет (`ProfileInfo.name` — `None`,
+  источник имён `profiles.list` — будущий этап).
+- `PipeClient::connect` повторяет при `ERROR_PIPE_BUSY` и `ERROR_FILE_NOT_FOUND`
+  (инстанцию канала создаёт асинхронная задача `serve`).
+- В `[workspace.dependencies]` tokio добавлена фича `rt-multi-thread`
+  (runtime трея многопоточный: pipe-сервер + состояние + опрос).
+- Токен не логируется: журнал получает только готовые сообщения; `EndpointInfo`
+  маскирует токен в Debug (тест `endpoint_token_never_logged`).

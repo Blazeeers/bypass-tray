@@ -1,0 +1,361 @@
+//! Приложение трея: [`AppState`] (единственное соединение с ядром),
+//! pipe-сервер (снимки + намерения UI), команды через CommandGuard, запуск UI.
+//!
+//! Трей владеет соединением AppState; UI получает только снимки через pipe.
+//! Токен не логируется: в журнал идут готовые сообщения без содержимого
+//! endpoint.json и параметров `core.hello`.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use core_client::{ClientConfig, read_endpoint};
+use ipc_bridge::bridge::IntentHandler;
+use ipc_bridge::protocol::{
+    Intent as WireIntent, Outcome as WireOutcome, RespondAction as WireRespondAction,
+};
+use serde_json::Value;
+use state::live::LiveProvider;
+use state::{
+    AppState, CommandOutcome, Config, CoreCallError, Intent, RespondActionKind, StateSnapshot,
+    new_operation_id,
+};
+use tokio::sync::watch;
+use windows_sys::Win32::Foundation::HWND;
+
+use crate::log::TrayLog;
+
+/// Интервал повторной попытки подключения к ядру (endpoint.json может появиться позже).
+const CONNECT_RETRY: Duration = Duration::from_secs(5);
+/// Интервал чтения снимка AppState для рассылки по каналу.
+const SNAPSHOT_POLL: Duration = Duration::from_millis(250);
+
+/// Общие данные трея (доступ из окна и задач runtime).
+pub struct AppShared {
+    /// Слой состояния создаётся при первом успешном чтении endpoint.json.
+    pub state: Mutex<Option<Arc<AppState<LiveProvider>>>>,
+    /// Подписка на видимость: держит poll-цикл AppState живым (Drop — остановка).
+    pub subscription: Mutex<Option<state::Subscription<LiveProvider>>>,
+    /// Последний снимок (окно читает для подсказки/меню/выхода).
+    pub latest: Mutex<StateSnapshot>,
+    /// Последняя модель меню (id пунктов «Профиль»).
+    pub menu_model: Mutex<Vec<crate::menu::MenuEntry>>,
+    pub log: Arc<TrayLog>,
+    pub pipe_name: String,
+    pub ui_path: PathBuf,
+    pub data_dir: PathBuf,
+}
+
+impl AppShared {
+    pub fn new(data_dir: PathBuf, log: Arc<TrayLog>, pipe_name: String, ui_path: PathBuf) -> Self {
+        Self {
+            state: Mutex::new(None),
+            subscription: Mutex::new(None),
+            latest: Mutex::new(StateSnapshot::initial()),
+            menu_model: Mutex::new(Vec::new()),
+            log,
+            pipe_name,
+            ui_path,
+            data_dir,
+        }
+    }
+
+    /// Убедиться в состоянии: endpoint.json прочитан, AppState создан и запущен.
+    /// Файла нет — ядро не запущено (снимок остаётся Disconnected), без падения.
+    pub async fn ensure_state(&self) -> Option<Arc<AppState<LiveProvider>>> {
+        {
+            let guard = self.state.lock().unwrap();
+            if let Some(state) = guard.clone() {
+                return Some(state);
+            }
+        }
+        let endpoint = match read_endpoint(&self.data_dir) {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                self.log.warn(&format!("ядро не запущено: {error}"));
+                return None;
+            }
+        };
+        let state = Arc::new(AppState::new(
+            LiveProvider::new(endpoint, ClientConfig::default()),
+            Config::default(),
+        ));
+        // Подписка держит poll-цикл живым (видимость у трея всегда).
+        let subscription = state.subscribe();
+        {
+            let mut guard = self.state.lock().unwrap();
+            if let Some(existing) = guard.clone() {
+                return Some(existing);
+            }
+            *guard = Some(Arc::clone(&state));
+        }
+        *self.subscription.lock().unwrap() = Some(subscription);
+        if let Err(error) = state.start().await {
+            self.log
+                .warn(&format!("подключение к ядру не удалось: {error}"));
+        }
+        Some(state)
+    }
+
+    /// Цикл подключения: endpoint.json может появиться позже (ядро стартует после трея).
+    pub async fn connect_loop(&self) {
+        loop {
+            let _ = self.ensure_state().await;
+            tokio::time::sleep(CONNECT_RETRY).await;
+        }
+    }
+
+    /// «Подключиться к ядру»: Refresh через CommandGuard; если состояния нет —
+    /// `ensure_state` пробует подключение заново.
+    pub async fn connect_core(&self) {
+        let _ = self.command(Intent::Refresh).await;
+    }
+
+    /// Актуализация снимка (сон/возврат, меню).
+    pub async fn refresh(&self) {
+        let state = self.state.lock().unwrap().clone();
+        if let Some(state) = state {
+            let _ = state.refresh().await;
+        }
+    }
+
+    /// Команда: тот же путь, что и intent из UI — CommandGuard (state).
+    pub async fn command(&self, intent: Intent) -> CommandOutcome {
+        let Some(state) = self.ensure_state().await else {
+            return CommandOutcome::Failed(CoreCallError::Disconnected);
+        };
+        let outcome = state.apply_intent(intent).await;
+        self.log
+            .info(&format!("команда: {}", outcome_summary(&outcome)));
+        outcome
+    }
+
+    /// Остановить сеанс (выход «Остановить и выйти»).
+    pub async fn stop_session(&self) -> CommandOutcome {
+        self.command(Intent::StopSession {
+            operation_id: new_operation_id(),
+        })
+        .await
+    }
+
+    /// «Открыть»: запуск `ui.exe` рядом с tray.exe с аргументом `--pipe <имя>`.
+    /// Если UI уже запущен — он сам сфокусирует окно (второй экземпляр не создаётся).
+    pub fn open_ui(&self) {
+        match std::process::Command::new(&self.ui_path)
+            .arg("--pipe")
+            .arg(&self.pipe_name)
+            .spawn()
+        {
+            Ok(_) => self.log.info("UI запущен"),
+            Err(error) => self.log.error(&format!("не удалось запустить UI: {error}")),
+        }
+    }
+}
+
+/// Обработчик намерений pipe-сервера: wire-намерение → CommandGuard → итог.
+pub fn intent_handler(app: Arc<AppShared>) -> IntentHandler {
+    Arc::new(move |intent: WireIntent| {
+        let app = Arc::clone(&app);
+        Box::pin(async move {
+            let outcome = app.command(to_state_intent(intent)).await;
+            to_wire_outcome(outcome)
+        })
+    })
+}
+
+/// Цикл снимков: чтение AppState → watch-канал pipe-сервера → окно (подсказка).
+/// `hwnd` — как usize: HWND — сырой указатель (!Send), через await не передаётся.
+pub async fn snapshot_loop(app: Arc<AppShared>, hwnd: usize, snapshots: watch::Sender<Value>) {
+    let mut last_seq = u64::MAX;
+    loop {
+        tokio::time::sleep(SNAPSHOT_POLL).await;
+        let Some(state) = app.state.lock().unwrap().clone() else {
+            continue;
+        };
+        let snapshot = state.snapshot().await;
+        if snapshot.seq == last_seq {
+            continue;
+        }
+        last_seq = snapshot.seq;
+        *app.latest.lock().unwrap() = snapshot.clone();
+        let value = serde_json::to_value(&snapshot).unwrap_or(Value::Null);
+        let _ = snapshots.send(value);
+        crate::win32::post_snapshot_changed(hwnd as HWND);
+    }
+}
+
+/// Строка `SMOKE OK` (автотест запуска).
+pub fn smoke_line(pid: u32, pipe: &str) -> String {
+    format!("SMOKE OK pid={pid} pipe={pipe}")
+}
+
+/// Краткое описание итога команды для журнала (без секретов).
+pub fn outcome_summary(outcome: &CommandOutcome) -> String {
+    match outcome {
+        CommandOutcome::Applied(_) => "принято".to_string(),
+        CommandOutcome::Busy => "отклонено: команда того же вида уже в переходе".to_string(),
+        CommandOutcome::StaleRevision { config_rev } => {
+            format!("устаревшая ревизия: текущая {config_rev:?}")
+        }
+        CommandOutcome::OutcomeUnknown { reconciled } => {
+            format!(
+                "исход неизвестен, сеанс: {}",
+                session_state_name(reconciled)
+            )
+        }
+        CommandOutcome::Failed(error) => {
+            format!("ошибка {}: {}", error.kind(), error)
+        }
+    }
+}
+
+fn to_state_intent(intent: WireIntent) -> Intent {
+    match intent {
+        WireIntent::StartSession { operation_id } => Intent::StartSession { operation_id },
+        WireIntent::StopSession { operation_id } => Intent::StopSession { operation_id },
+        WireIntent::RestartSession { operation_id } => Intent::RestartSession { operation_id },
+        WireIntent::Refresh => Intent::Refresh,
+        WireIntent::ApplyProfile {
+            operation_id,
+            profile_id,
+            expected_config_rev,
+        } => Intent::ApplyProfile {
+            operation_id,
+            profile_id,
+            expected_config_rev,
+        },
+        WireIntent::RespondAction {
+            operation_id,
+            action,
+            token,
+            patch,
+            expected_config_rev,
+        } => Intent::RespondAction {
+            operation_id,
+            action: match action {
+                WireRespondAction::AllowOnce => RespondActionKind::AllowOnce,
+                WireRespondAction::ChangeProfile => RespondActionKind::ChangeProfile,
+                WireRespondAction::Ignore => RespondActionKind::Ignore,
+            },
+            token,
+            patch,
+            expected_config_rev,
+        },
+    }
+}
+
+fn to_wire_outcome(outcome: CommandOutcome) -> WireOutcome {
+    match outcome {
+        CommandOutcome::Applied(value) => WireOutcome::Applied { value },
+        CommandOutcome::Busy => WireOutcome::Busy,
+        CommandOutcome::StaleRevision { config_rev } => WireOutcome::StaleRevision { config_rev },
+        CommandOutcome::OutcomeUnknown { reconciled } => WireOutcome::OutcomeUnknown {
+            reconciled: session_state_name(&reconciled),
+        },
+        CommandOutcome::Failed(error) => WireOutcome::Failed {
+            kind: error.kind().to_string(),
+            message: error.to_string(),
+        },
+    }
+}
+
+fn session_state_name(state: &state::SessionState) -> String {
+    match state {
+        state::SessionState::Unknown => "unknown",
+        state::SessionState::Stopped => "stopped",
+        state::SessionState::Starting => "starting",
+        state::SessionState::Running => "running",
+        state::SessionState::Stopping => "stopping",
+        state::SessionState::Error { .. } => "error",
+    }
+    .to_string()
+}
+
+/// Каталог данных по умолчанию: env `BYPASS_TRAY_DATA_DIR`, иначе
+/// `%LOCALAPPDATA%\BypassTray\data`.
+pub fn default_data_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("BYPASS_TRAY_DATA_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
+    }
+    local_appdata().join("BypassTray").join("data")
+}
+
+/// Каталог журнала: `%LOCALAPPDATA%\BypassTray\logs` (не зависит от --data-dir).
+pub fn log_dir() -> PathBuf {
+    local_appdata().join("BypassTray").join("logs")
+}
+
+fn local_appdata() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// Путь `ui.exe` рядом с tray.exe.
+pub fn ui_path() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(exe
+        .parent()
+        .map(|parent| parent.join("ui.exe"))
+        .unwrap_or_else(|| PathBuf::from("ui.exe")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use state::SessionState;
+    use std::path::Path;
+
+    #[test]
+    fn smoke_line_format() {
+        assert_eq!(
+            smoke_line(4321, r"\\.\pipe\bypass-tray-ui-1"),
+            r#"SMOKE OK pid=4321 pipe=\\.\pipe\bypass-tray-ui-1"#
+        );
+    }
+
+    /// `--smoke` собирает состояние (FakeCoreApi) и печатает строку — без дисплея.
+    #[tokio::test]
+    async fn smoke_assembles_state_and_prints_line() {
+        let shared = state::fake::FakeShared::new();
+        let app_state = AppState::new(
+            state::fake::FakeProvider::new(shared.clone()),
+            Config::default(),
+        );
+        app_state.start().await.unwrap();
+        let snapshot = app_state.snapshot().await;
+        assert_eq!(snapshot.link, state::LinkState::Connected);
+        assert_eq!(snapshot.session, SessionState::Stopped);
+        let line = smoke_line(std::process::id(), &ipc_bridge::session::pipe_name(1));
+        assert!(line.starts_with("SMOKE OK pid="));
+        assert!(line.contains(&format!("pipe={}", ipc_bridge::session::pipe_name(1))));
+    }
+
+    #[test]
+    fn outcome_summary_has_no_token() {
+        let endpoint = core_client::EndpointInfo {
+            transport: "tcp".into(),
+            host: "127.0.0.1".into(),
+            port: 1,
+            token: "super-secret".into(),
+        };
+        // Ошибки endpoint/соединения не содержат токен; сводка команды — тоже.
+        let summary = outcome_summary(&CommandOutcome::Failed(CoreCallError::Disconnected));
+        assert!(summary.contains("DISCONNECTED"));
+        assert!(!summary.contains("super-secret"));
+        assert!(!format!("{endpoint:?}").contains("super-secret"));
+    }
+
+    #[test]
+    fn default_data_dir_prefers_env() {
+        // Env может быть задан в окружении теста — проверяем детерминированную часть.
+        let dir = default_data_dir();
+        if std::env::var("BYPASS_TRAY_DATA_DIR").is_ok() {
+            assert!(!dir.as_os_str().is_empty());
+        } else {
+            assert!(dir.ends_with(Path::new("BypassTray").join("data")));
+        }
+    }
+}

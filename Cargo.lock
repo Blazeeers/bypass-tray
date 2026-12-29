@@ -72,6 +72,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipc-bridge"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows-sys",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -275,6 +285,18 @@ dependencies = [
  "futures-sink",
  "pin-project-lite",
  "tokio",
+]
+
+[[package]]
+name = "tray"
+version = "0.1.0"
+dependencies = [
+ "core-client",
+ "ipc-bridge",
+ "serde_json",
+ "state",
+ "tokio",
+ "windows-sys",
 ]
 
 [[package]]
