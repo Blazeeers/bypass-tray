@@ -18,7 +18,8 @@ public enum GraphDisplayState
     /// <summary>Сеанс не запущен: «Сначала запустите сеанс».</summary>
     StartSessionFirst,
 
-    /// <summary>Сеанс работает, активных соединений пока нет.</summary>
+    /// <summary>Сеанс работает, потоков нет; конкретная причина — в EmptyText
+    /// (ошибка connections.list, режим reachability != all_captured или all_captured без потоков).</summary>
     NoConnections,
 }
 
@@ -39,7 +40,8 @@ public static class GraphDisplayStateModel
         return sessionRunning ? GraphDisplayState.NoConnections : GraphDisplayState.StartSessionFirst;
     }
 
-    public static string EmptyText(GraphDisplayState state, bool isStale, DateTimeOffset? lastSuccessAt) => state switch
+    public static string EmptyText(GraphDisplayState state, bool isStale, DateTimeOffset? lastSuccessAt,
+        string? flowsError = null, string? reachabilityMode = null) => state switch
     {
         GraphDisplayState.Paused =>
             "Отображение приостановлено. Подписка на события работает; при возврате — свежий снимок.",
@@ -49,9 +51,32 @@ public static class GraphDisplayStateModel
             "Сначала запустите сеанс — граф покажет соединения, которые передаёт ядро."
             + StaleSuffix(isStale, lastSuccessAt),
         GraphDisplayState.NoConnections =>
-            "Активных соединений пока нет." + StaleSuffix(isStale, lastSuccessAt),
+            NoConnectionsText(isStale, lastSuccessAt, flowsError, reachabilityMode),
         _ => string.Empty,
     };
+
+    /// <summary>
+    /// Пустой список connections.list — конкретная причина, а не «соединений нет»:
+    /// ошибка метода, режим reachability != all_captured (ограничение ядра: relay
+    /// flowproxy монтируется только в all_captured — трафик идёт мимо relay),
+    /// all_captured без потоков, либо режим неизвестен (честный запасной текст).
+    /// </summary>
+    private static string NoConnectionsText(bool isStale, DateTimeOffset? lastSuccessAt,
+        string? flowsError, string? reachabilityMode)
+    {
+        string text;
+        if (flowsError is { Length: > 0 } error)
+            text = $"connections.list недоступен — причина: {error}.";
+        else if (reachabilityMode is null)
+            text = "Активных соединений пока нет.";
+        else if (string.Equals(reachabilityMode, "all_captured", StringComparison.Ordinal))
+            text = "Активных потоков relay сейчас нет.";
+        else
+            text = "Потоков нет: ядро отдаёт connections.list только в режиме reachability all_captured "
+                + $"(сейчас: {reachabilityMode}) — трафик идёт мимо relay ядра. "
+                + "Это ограничение ядра (issue #21), граф покажет потоки в режиме all_captured.";
+        return text + StaleSuffix(isStale, lastSuccessAt);
+    }
 
     /// <summary>
     /// Метка устаревшего последнего успешного снимка (при ошибке/потере связи).

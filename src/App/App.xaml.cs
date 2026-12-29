@@ -89,7 +89,13 @@ public partial class App : System.Windows.Application
         var token = _activationLoop.Token;
         _ = Task.Run(() => ActivationLoopAsync(token));
 
-        _gateway = new CoreGateway(new SystemClock(), coreExePath: _settings.CoreExePath);
+        // Пакет C1: файловый журнал клиента (%LOCALAPPDATA%\BypassTray\logs): запуск, версия,
+        // аргументы; ошибки подключения/запуска демона, stderr, смены сеанса и RPC-ошибки
+        // пишет шлюз. Секреты не логируются (аргументы запуска демона токена не содержат).
+        var clientLog = new BypassTray.Diagnostics.Logging.ClientFileLog();
+        clientLog.Info($"запуск Bypass Tray; версия {System.Reflection.Assembly.GetExecutingAssembly().GetName().Version}; "
+            + $"аргументы: {string.Join(' ', Environment.GetCommandLineArgs())}");
+        _gateway = new CoreGateway(new SystemClock(), coreExePath: _settings.CoreExePath, log: clientLog);
         // Путь апдейтера: из настроек; иначе — рядом с бинарём ядра (bypass-updater.exe).
         var updaterExePath = _settings.UpdaterExePath;
         if (string.IsNullOrEmpty(updaterExePath) && !string.IsNullOrEmpty(_settings.CoreExePath))
@@ -275,6 +281,11 @@ public partial class App : System.Windows.Application
             ApplyWizardPaths();
             _settingsStore.Save(_settings);
             _window?.Show();
+            // Пакет C2 (п.4): после «Открыть Bypass Tray» клиент сам инициирует подключение
+            // к ядру (демон не запущен — штатный путь запуска с предложением и подтверждением);
+            // после «Пропустить» — прежнее поведение (подключение не инициируется).
+            if (wizardVm.CompletedViaFinish)
+                _ = _viewModel?.ConnectAfterWizardAsync();
             // «Открыть Bypass Tray» / «Пропустить» закрывают мастер: окно не остаётся в списке окон.
             wizard.Close();
         };

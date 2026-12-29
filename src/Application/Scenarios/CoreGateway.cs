@@ -18,11 +18,13 @@ namespace BypassTray.Application.Scenarios;
 public sealed class CoreGateway : ICoreGateway
 {
     private const string ClientVersion = "0.2.0";
+    private const string DaemonLockFileName = "daemon.lock";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan LaunchWaitTimeout = TimeSpan.FromSeconds(15);
 
     private readonly IClock _clock;
     private readonly ReconnectPolicy _reconnectPolicy;
+    private readonly BypassTray.Diagnostics.Logging.ClientFileLog? _log;
     private string? _coreExePath;
 
     private string _coreDirectory = string.Empty;
@@ -44,11 +46,13 @@ public sealed class CoreGateway : ICoreGateway
     private long _revision;
     private string? _lastError;
 
-    public CoreGateway(IClock clock, ReconnectPolicy? reconnectPolicy = null, string? coreExePath = null)
+    public CoreGateway(IClock clock, ReconnectPolicy? reconnectPolicy = null, string? coreExePath = null,
+        BypassTray.Diagnostics.Logging.ClientFileLog? log = null)
     {
         _clock = clock;
         _reconnectPolicy = reconnectPolicy ?? new ReconnectPolicy();
         _coreExePath = coreExePath;
+        _log = log;
         _snapshot = BuildSnapshot(data: null, instanceId: null, eventSeq: null);
     }
 
@@ -121,15 +125,56 @@ public sealed class CoreGateway : ICoreGateway
         {
             await ConnectCoreAsync(endpoint, _proposal, cancellationToken).ConfigureAwait(false);
         }
-        catch
+        catch (CoreDaemonNotRunningException ex)
         {
-            // Мёртвый endpoint.json (порт отвергнут), ошибка hello/протокола, таймаут или отмена —
-            // штатная ситуация «демон не отвечает»: индикатор «отключено» («подключение…» не виснет),
-            // причина без стека уходит вызывающему исключением (предложение запуска — в исключении).
+            // Демон не отвечает (порт отвергнут/таймаут): endpoint.json и daemon.lock —
+            // мусор мёртвого процесса. Удаляем только их, чтобы следующий проход (предложение
+            // запуска) не упирался в старый адрес; живой демон файлы не теряет (его листнер
+            // соединение не отвергает).
+            CleanupDeadDaemonFiles();
+            _log?.Error("подключение к ядру не удалось: " + ex.Message);
+            SetState(CoreConnectionState.Disconnected);
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Ошибка hello/протокола или таймаут — штатная ситуация: индикатор «отключено»
+            // («подключение…» не виснет), причина без стека уходит вызывающему исключением
+            // (предложение запуска — в исключении). Файлы не трогаем: демон отвечает,
+            // протокол не прошёл.
+            _log?.Error("подключение к ядру не удалось: "
+                + BypassTray.Diagnostics.Logging.ClientFileLog.Truncate(ex.Message));
             SetState(CoreConnectionState.Disconnected);
             throw;
         }
         StartReconnectLoop();
+    }
+
+    /// <summary>
+    /// Демон не отвечает: устаревшие endpoint.json и daemon.lock в каталоге данных —
+    /// файлы мёртвого процесса. Удаляем только эти два файла (best effort): процесс,
+    /// который держит блокировку, не отвечает по TCP, а живые экземпляры сюда не попадают.
+    /// </summary>
+    private void CleanupDeadDaemonFiles()
+    {
+        TryDeleteFile(Path.Combine(_coreDirectory, EndpointFile.FileName));
+        TryDeleteFile(Path.Combine(_coreDirectory, DaemonLockFileName));
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException)
+        {
+            // файл занят или недоступен — best effort
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     public Task DisconnectAsync(CancellationToken cancellationToken)
@@ -235,6 +280,7 @@ public sealed class CoreGateway : ICoreGateway
         }
 
         var previous = _endpoint;
+        _log?.Info("запуск демона: " + proposal.ExePath + " " + proposal.DisplayArguments);
         var launch = DaemonLauncher.Launch(proposal); // блокировку профиля не трогаем
         var endpoint = await DaemonLauncher
             .WaitForEndpointAsync(_coreDirectory, previous, LaunchWaitTimeout, cancellationToken, launch.Process)
@@ -247,8 +293,15 @@ public sealed class CoreGateway : ICoreGateway
                     ? $"профиль занят другим экземпляром демона: {daemonText}"
                     : $"демон завершился при запуске: {daemonText}"
                 : $"демон не дал новый endpoint.json за {LaunchWaitTimeout.TotalSeconds:0} с.";
+            // Демон не запустился: старый endpoint.json — мусор мёртвого процесса.
+            CleanupDeadDaemonFiles();
+            _log?.Error("запуск демона не удался: " + reason
+                + (daemonText.Length > 0
+                    ? "; stderr: " + BypassTray.Diagnostics.Logging.ClientFileLog.Truncate(daemonText)
+                    : string.Empty));
             throw new CoreDaemonNotRunningException("Демон ядра не запущен. " + reason, proposal);
         }
+        _log?.Info("демон запущен (pid " + launch.Process.Id + ")");
 
         _userDisconnect = false;
         SetState(CoreConnectionState.Connecting);
@@ -360,6 +413,7 @@ public sealed class CoreGateway : ICoreGateway
         _lastError = exception is null
             ? "Соединение с ядром закрыто."
             : "Обрыв связи с ядром: " + exception.Message;
+        _log?.Error(_lastError);
         PublishSnapshot();
         StartReconnectLoop();
     }
@@ -409,6 +463,18 @@ public sealed class CoreGateway : ICoreGateway
             {
                 return;
             }
+            catch (CoreDaemonNotRunningException ex)
+            {
+                // Демон не отвечает: повторять подключение к мёртвому адресу бессмысленно.
+                // Устаревшие endpoint.json/daemon.lock удаляем; запуск демона — через
+                // «Подключиться к ядру» (тот же диалог предложения запуска).
+                CleanupDeadDaemonFiles();
+                _log?.Error("переподключение: демон не отвечает: " + ex.Message);
+                _lastError = "Демон ядра не отвечает: устаревшие endpoint.json и daemon.lock удалены. "
+                    + "Нажмите «Подключиться к ядру», чтобы запустить демон заново.";
+                PublishSnapshot();
+                return;
+            }
             catch (Exception ex)
             {
                 _lastError = "Переподключение не удалось: " + ex.Message;
@@ -438,7 +504,11 @@ public sealed class CoreGateway : ICoreGateway
         var instanceId = JsonNodeHelpers.GetString(result["instance_id"]);
         var eventSeq = JsonNodeHelpers.TryGetInt64(result["event_seq"], out var seqValue) ? seqValue : 0;
         _eventStore.Reset(instanceId, eventSeq);
+        var previousSessionState = _snapshot.SessionState;
         _snapshot = BuildSnapshot(result["data"] as JsonObject, instanceId, eventSeq);
+        if (!Equals(previousSessionState, _snapshot.SessionState))
+            _log?.Info($"сеанс: {previousSessionState ?? "нет данных"} → {_snapshot.SessionState ?? "нет данных"} "
+                + $"(generation подключения {_generation})");
         SnapshotChanged?.Invoke(_snapshot);
     }
 
@@ -524,6 +594,7 @@ public sealed class CoreGateway : ICoreGateway
 
         if (outcome.IsTimeout)
         {
+            _log?.Error($"RPC {method}: таймаут");
             if (mutating)
                 return await ResolveUnknownOutcomeAsync(
                     parameters["operation_id"]?.GetValue<string>(), method, cancellationToken).ConfigureAwait(false);
@@ -533,6 +604,7 @@ public sealed class CoreGateway : ICoreGateway
         if (outcome.Error is { } error)
         {
             var info = CoreErrorClassifier.Classify(error);
+            _log?.Error($"RPC {method}: код {info.Code} — {info.Message}");
             if (info.Category == CoreErrorCategory.StaleRevision && RequiresExpectedRevision(method))
                 SaveDraft(method, parameters);
             throw new CoreCallException(info);

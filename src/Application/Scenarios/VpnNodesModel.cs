@@ -28,7 +28,14 @@ public sealed record VpnNodeView(
 /// <summary>Сборка списка узлов: connection.nodes + quality.nodes + state.get + routing.state.</summary>
 public static class VpnNodesModel
 {
-    public const string NoData = "Нет данных";
+    /// <summary>
+    /// Пакет C2 (п.6): ядро метаданные узла не всегда отдаёт — вместо «Нет данных» (звучит как сбой)
+    /// показываем «—» и поясняем, что это отсутствие данных ядра, а не ошибка клиента.
+    /// </summary>
+    public const string NoData = "—";
+
+    /// <summary>Короткая подсказка: почему в колонках «—».</summary>
+    public const string MetadataHint = "ядро не отдаёт метаданные узла (движок/доступность/скорость)";
 
     public static IReadOnlyList<VpnNodeView> Build(
         JsonNode? nodesResult,
@@ -88,6 +95,10 @@ public static class VpnNodesModel
 
         return views;
     }
+
+    /// <summary>Узел без метаданных от ядра (движок/доступность/скорость — «—»): показывать подсказку.</summary>
+    public static bool HasMissingMetadata(VpnNodeView view) =>
+        view.EngineText == NoData || view.AvailabilityText == NoData || view.SpeedText == NoData;
 
     /// <summary>Почемуquality.nodes пуст: причина для «Нет данных».</summary>
     public static string QualityEmptyReason(JsonNode? qualityResult, JsonNode? nodesResult) =>

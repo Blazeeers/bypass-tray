@@ -37,6 +37,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly CoreMonitor _monitor;
     private readonly QualityTestController _quality;
     private readonly RoutingProfilesEditor _profiles;
+    private readonly ConnectionProfilesEditor _connectionProfiles;
     private readonly RoutingAutomationEditor _automation;
     private readonly RoutingActionRequiredController _actionRequired;
     private readonly ServiceCatalogImporter _catalog;
@@ -80,6 +81,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private IReadOnlyList<string> _serviceOptions = [];
     private IReadOnlyList<string> _serviceOptionsForCombo = ["(нет)"];
     private RoutingProfileView? _selectedProfile;
+    // --- пакет C3 (пп.1–2): профиль подключения (сессии) и режим подключения (mode) ---
+    private IReadOnlyList<ConnectionProfileView> _connectionProfilesList = [];
+    private ConnectionProfileView? _selectedConnectionProfile;
+    private string _newConnectionProfileNameText = string.Empty;
+    private IReadOnlyList<ConnectionModeOption> _connectionModeOptions =
+    [
+        new(ConnectionModes.Blocked, ConnectionModes.Label(ConnectionModes.Blocked)),
+        new(ConnectionModes.All, ConnectionModes.Label(ConnectionModes.All)),
+    ];
+    private string? _selectedConnectionModeId;
+    private bool _connectionModeTouched; // выбор mode изменён пользователем и не сохранён
+    private string _connectionModeCurrentText = "Режим подключения: нет данных.";
+    private string _connectionProfilesStatusText = "Нет данных.";
+    private string _connectionProfilesErrorText = string.Empty;
+    private string _connectionProfilesPendingText = string.Empty;
+    private int _connectionProfilesEpoch;
     private IReadOnlyList<string> _ruleTexts = [];
     private string _ruleIssuesText = string.Empty;
     private string _previewText = "Изменений нет: предпросмотр появится после правки.";
@@ -319,6 +336,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _monitor = new CoreMonitor(gateway, new SystemClock());
         _quality = new QualityTestController(gateway, new SystemClock());
         _profiles = new RoutingProfilesEditor(gateway);
+        _connectionProfiles = new ConnectionProfilesEditor(gateway);
         _automation = new RoutingAutomationEditor(gateway);
         _actionRequired = new RoutingActionRequiredController(gateway, new SystemClock());
         _catalog = new ServiceCatalogImporter(gateway);
@@ -383,6 +401,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RefreshDataCommand = new RelayCommand(async () => await RefreshDataAsync(), () => !IsBusy);
         SelectNodeCommand = new RelayCommand(RunSelectNodeAsync, () => SelectedNode is not null && !IsBusy);
         RefreshNodesCommand = new RelayCommand(async () => await RunRefreshNodesAsync(), () => _gateway.IsConnected && !IsBusy);
+        ImportNodesCommand = new RelayCommand(async () => await RunImportNodesAsync(), () => _gateway.IsConnected && !IsBusy);
         RunQualityTestCommand = new RelayCommand(RunQualityTestAsync, () => _gateway.IsConnected && !IsBusy);
         CancelQualityTestCommand = new RelayCommand(RunCancelQualityTestAsync, () => _gateway.IsConnected && !IsBusy);
         ShowQualityHistoryCommand = new RelayCommand(RunQualityHistoryAsync, () => _gateway.IsConnected && !IsBusy);
@@ -432,13 +451,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
         LaunchWizardCommand = new RelayCommand(() => OpenWizardRequested?.Invoke(), () => true);
 
         // --- команды экрана «Профили» (этап 4) ---
-        RefreshProfilesCommand = new RelayCommand(async () => await RefreshProfilesAsync(), () => _gateway.IsConnected && !IsBusy);
+        RefreshProfilesCommand = new RelayCommand(
+            async () => { await RefreshProfilesAsync(); await RefreshConnectionProfilesAsync(ignoreBusy: true); },
+            () => _gateway.IsConnected && !IsBusy);
         CreateProfileCommand = new RelayCommand(RunCreateProfile, () => _gateway.IsConnected && !IsBusy);
         RenameProfileCommand = new RelayCommand(RunRenameProfile, () => SelectedProfile is not null && !IsBusy);
         DuplicateProfileCommand = new RelayCommand(RunDuplicateProfile, () => SelectedProfile is not null && !IsBusy);
         DeleteProfileCommand = new RelayCommand(RunDeleteProfile, () => SelectedProfile is not null && !IsBusy);
+        // Пакет C3 (п.4): активный профиль не применяется повторно — «Применить» неактивна.
         ApplyProfileCommand = new RelayCommand(async () => await RunApplyProfileAsync(),
-            () => SelectedProfile is not null && !IsBusy);
+            () => SelectedProfile is not null && !SelectedProfile.IsActive && !IsBusy);
         DiscardDraftCommand = new RelayCommand(RunDiscardDraft, () => HasUnsavedChanges && !IsBusy);
         AddRuleCommand = new RelayCommand(RunAddRule, () => SelectedProfile is not null && !IsBusy);
         DuplicateRuleCommand = new RelayCommand(RunDuplicateRule,
@@ -449,6 +471,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
         RemoveRuleCommand = new RelayCommand(RunRemoveRule, () => SelectedProfile is not null && SelectedRuleIndex >= 0 && !IsBusy);
         WriteProfilesCommand = new RelayCommand(async () => await RunWriteProfilesAsync(), () => _gateway.IsConnected && !IsBusy);
         ReapplyProfilesCommand = new RelayCommand(async () => await RunReapplyProfilesAsync(), () => _profiles.HasDraft && !IsBusy);
+        // Пакет C3 (пп.1–2): профиль подключения и режим — секция экрана «Профили».
+        RefreshConnectionProfilesCommand = new RelayCommand(
+            async () => await RefreshConnectionProfilesAsync(), () => _gateway.IsConnected && !IsBusy);
+        CreateConnectionProfileCommand = new RelayCommand(
+            async () => await RunCreateConnectionProfileAsync(), () => _gateway.IsConnected && !IsBusy);
+        ApplyConnectionProfileCommand = new RelayCommand(
+            async () => await RunApplyConnectionProfileAsync(),
+            () => SelectedConnectionProfile is not null && !SelectedConnectionProfile.IsActive && !IsBusy);
+        SaveConnectionModeCommand = new RelayCommand(
+            async () => await RunSaveConnectionModeAsync(),
+            () => _gateway.IsConnected && !IsBusy && ConnectionModes.IsValid(SelectedConnectionModeId));
         ResolveConflictReloadCommand = new RelayCommand(RunResolveConflictReload, () => HasRuleConflict && !IsBusy);
         ResolveConflictKeepMineCommand = new RelayCommand(RunResolveConflictKeepMine, () => HasRuleConflict && !IsBusy);
         SaveAutomationCommand = new RelayCommand(async () => await RunSaveAutomationAsync(), () => _gateway.IsConnected && !IsBusy);
@@ -759,6 +792,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _nodesSummaryText;
         private set => SetField(ref _nodesSummaryText, value);
     }
+
+    /// <summary>
+    /// Пакет C2 (п.6): подсказка, когда ядро не отдаёт метаданные узла (в колонках «—»):
+    /// «ядро не отдаёт метаданные узла (движок/доступность/скорость)». Пусто — метаданные есть.
+    /// </summary>
+    public string NodesMetadataHintText
+    {
+        get => _nodesMetadataHintText;
+        private set => SetField(ref _nodesMetadataHintText, value);
+    }
+
+    private string _nodesMetadataHintText = string.Empty;
 
     /// <summary>Последние события из журнала (виджет «Последние события» и экран «События»).</summary>
     public string RecentEventsText
@@ -1099,7 +1144,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (value?.Id == previousId)
             {
                 if (SetField(ref _selectedProfile, value))
+                {
                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCreateAsCopy)));
+                    ApplyProfileCommand.RaiseCanExecuteChanged();
+                }
                 return;
             }
             // Несохранённые изменения: сохранить/отбросить/остаться. Отмена и «Сохранить»
@@ -1111,9 +1159,102 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 LoadRuleDraft(value?.Id);
                 ClearRuleConflict(); // смена профиля: у нового профиля своя база и свой конфликт
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCreateAsCopy)));
+                // Пакет C3 (п.4): «Применить» переоценивается при смене выбора —
+                // без перевыбора строки (кнопка была неактивна до UIA-выбора).
+                ApplyProfileCommand.RaiseCanExecuteChanged();
             }
         }
     }
+
+    // --- свойства секции «Профиль подключения» (пакет C3, пп.1–2) ---
+
+    /// <summary>Профили подключения (сессии): profiles.list — id + имя, отметка активного.</summary>
+    public IReadOnlyList<ConnectionProfileView> ConnectionProfiles
+    {
+        get => _connectionProfilesList;
+        private set => SetField(ref _connectionProfilesList, value);
+    }
+
+    public ConnectionProfileView? SelectedConnectionProfile
+    {
+        get => _selectedConnectionProfile;
+        set
+        {
+            if (SetField(ref _selectedConnectionProfile, value))
+                ApplyConnectionProfileCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string NewConnectionProfileName
+    {
+        get => _newConnectionProfileNameText;
+        set
+        {
+            if (SetField(ref _newConnectionProfileNameText, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NewConnectionProfileIdPreview)));
+                CreateConnectionProfileCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>Идентификатор будущего профиля подключения: транслит названия (латиница/цифры/дефис).</summary>
+    public string NewConnectionProfileIdPreview =>
+        _newConnectionProfileNameText.Trim().Length == 0
+            ? string.Empty
+            : RoutingProfileIds.Generate(_newConnectionProfileNameText, ConnectionProfiles.Select(p => p.Id));
+
+    public IReadOnlyList<ConnectionModeOption> ConnectionModeOptions
+    {
+        get => _connectionModeOptions;
+        private set => SetField(ref _connectionModeOptions, value);
+    }
+
+    /// <summary>Выбранный режим подключения (blocked/all); null — не задан/не выбран.</summary>
+    public string? SelectedConnectionModeId
+    {
+        get => _selectedConnectionModeId;
+        set
+        {
+            if (SetField(ref _selectedConnectionModeId, value))
+            {
+                _connectionModeTouched = true;
+                SaveConnectionModeCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>Текущий режим подключения из ядра (settings.get); «не задан», если ключа нет.</summary>
+    public string ConnectionModeCurrentText
+    {
+        get => _connectionModeCurrentText;
+        private set => SetField(ref _connectionModeCurrentText, value);
+    }
+
+    public string ConnectionProfilesStatusText
+    {
+        get => _connectionProfilesStatusText;
+        private set => SetField(ref _connectionProfilesStatusText, value);
+    }
+
+    public string ConnectionProfilesErrorText
+    {
+        get => _connectionProfilesErrorText;
+        private set => SetField(ref _connectionProfilesErrorText, value);
+    }
+
+    /// <summary>Подпись отложенного применения профиля («будет применён после остановки/перезапуска сеанса»).</summary>
+    public string ConnectionProfilesPendingText
+    {
+        get => _connectionProfilesPendingText;
+        private set => SetField(ref _connectionProfilesPendingText, value);
+    }
+
+    /// <summary>Пустой список профилей подключения: подсказка «без него сеанс не запустится».</summary>
+    public string ConnectionProfilesEmptyHint =>
+        ConnectionProfiles.Count == 0 && _gateway.IsConnected
+            ? "Профиль подключения не создан — без него сеанс не запустится."
+            : string.Empty;
 
     public IReadOnlyList<string> RuleTexts
     {
@@ -1625,6 +1766,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand RefreshDataCommand { get; }
     public RelayCommand SelectNodeCommand { get; }
     public RelayCommand RefreshNodesCommand { get; }
+    /// <summary>«Импорт узлов…» (пакет C2, п.6): nodes.json → каталог данных → catalog.update → перескладка.</summary>
+    public RelayCommand ImportNodesCommand { get; }
     public RelayCommand RunQualityTestCommand { get; }
     public RelayCommand CancelQualityTestCommand { get; }
     public RelayCommand ShowQualityHistoryCommand { get; }
@@ -1659,6 +1802,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommandParam<int> RemoveRuleAtCommand { get; }
     public RelayCommand WriteProfilesCommand { get; }
     public RelayCommand ReapplyProfilesCommand { get; }
+
+    // --- команды секции «Профиль подключения» экрана «Профили» (пакет C3, пп.1–2) ---
+
+    /// <summary>Перечитать список профилей подключения и режим (profiles.list + settings.get).</summary>
+    public RelayCommand RefreshConnectionProfilesCommand { get; }
+
+    /// <summary>«Создать профиль…»: settings.patch полным списком profiles.</summary>
+    public RelayCommand CreateConnectionProfileCommand { get; }
+
+    /// <summary>«Применить»: profiles.apply (активный профиль не применяется повторно).</summary>
+    public RelayCommand ApplyConnectionProfileCommand { get; }
+
+    /// <summary>«Сохранить» режим подключения: settings.patch {"mode": ...}.</summary>
+    public RelayCommand SaveConnectionModeCommand { get; }
 
     /// <summary>«Загрузить версию ядра»: черновик заменяется правилами ядра, конфликт снят.</summary>
     public RelayCommand ResolveConflictReloadCommand { get; }
@@ -1841,7 +1998,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 await RefreshDataAsync();
                 break;
             case SessionPrimaryAction.Configure:
-                Navigate(ScreenCatalog.ById(ScreenId.Settings));
+                // Пакет C3 (п.3): «Настроить» ведёт к недостающей настройке —
+                // каталог узлов пуст, нужна настройка узлов («Узлы VPN»); иначе — «Профили»
+                // (секция профиля подключения и режима).
+                Navigate(ScreenCatalog.ById(ConfigureNavigation.TargetScreenId(_monitor.Current.Nodes.Count == 0)));
                 break;
         }
     }
@@ -1895,6 +2055,24 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     /// <summary>Отмена идущего прохода подключения (выход из приложения, пакет 5).</summary>
     public void CancelConnectPass() => _connectCts?.Cancel();
+
+    // --- пакет C2 (п.4): подключение к ядру после мастера ---
+    // После «Открыть Bypass Tray» клиент сам инициирует подключение: демон не запущен —
+    // штатный путь запуска с предложением и подтверждением (как «Подключиться к ядру»),
+    // без запусков «Нет связи с ядром». Одна попытка за сессию; пропуск мастера и отказ
+    // от запуска — прежнее поведение (подключение не навязывается).
+    private bool _postWizardConnectStarted;
+
+    /// <summary>Подключение после завершения мастера: один ручной проход (с предложением запуска демона).</summary>
+    public Task ConnectAfterWizardAsync()
+    {
+        if (_postWizardConnectStarted)
+            return Task.CompletedTask;
+        _postWizardConnectStarted = true;
+        if (_gateway.IsConnected || _gateway.UserDisconnected)
+            return Task.CompletedTask; // уже подключено / пользователь отключился — не навязываем
+        return RunConnectPassAsync(auto: false);
+    }
 
     /// <summary>
     /// Один проход подключения: при идущем проходе вызывающий присоединяется к нему —
@@ -1986,12 +2164,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Шов подтверждения «не готово» (тесты): null — реальный MessageBox.</summary>
+    public Func<string, string?, bool>? NotReadyConfirmOverride { get; set; }
+
     private bool ConfirmIfNotReady(string action, string? state)
     {
+        // Пакет C1: вопрос «не готово» — только у реально работающего/переходного сеанса.
+        // Остановка при degraded/stopped/failed: сеанс не работает, стоп безопасен — без вопроса.
+        if (action == "остановить сеанс" && state is "degraded" or "stopped" or "failed")
+            return true;
         var readiness = _monitor.Current.Readiness;
         var configReady = readiness?.Config.Value == "готов";
         if (configReady && state is "running" or "stopped")
             return true;
+        if (NotReadyConfirmOverride is { } seam)
+            return seam(action, state);
         var answer = MessageBox.Show(
             $"Что-то не готово (состояние сеанса: {state ?? "нет данных"}; конфигурация: {(configReady ? "готова" : "не готова")}).\n"
             + $"{action} всё равно?",
@@ -2020,7 +2207,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 "Bypass Tray — запуск ядра", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (answer != MessageBoxResult.Yes)
             {
-                SetLastError("Подключение отменено: демон ядра не запущен.", ScreenId.About);
+                SetLastError("Демон ядра не запущен: запуск отменён. "
+                    + "Нажмите «Подключиться к ядру», чтобы запустить демон заново.", ScreenId.About);
                 return;
             }
             try
@@ -2063,18 +2251,37 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool CanRunSession => _gateway.IsConnected && !IsBusy && !_session.IsOperationInFlight;
 
     private async void RunStartSessionAsync() =>
-        await RunSessionActionAsync(_session.StartAsync, "Запуск сеанса", SessionOperationKind.Starting);
+        await RunSessionActionAsync(_session.StartAsync, "Запуск сеанса", SessionOperationKind.Starting, prepareComponents: true);
     private async void RunStopSessionAsync() =>
         await RunSessionActionAsync(_session.StopAsync, "Остановка сеанса", SessionOperationKind.Stopping);
     private async void RunRestartSessionAsync() =>
         await RunSessionActionAsync(_session.RestartAsync, "Перезапуск сеанса", SessionOperationKind.Starting);
 
+    /// <summary>Шов перескладки core-components (тесты, пакет C2 п.5): null — реальный CoreComponentsStage.</summary>
+    public Func<string, string, PreparedResult>? ComponentsPrepareOverride { get; set; }
+
     private async Task RunSessionActionAsync(
         Func<CancellationToken, Task<SessionCommandResult>> action, string title,
-        SessionOperationKind operation = SessionOperationKind.Idle)
+        SessionOperationKind operation = SessionOperationKind.Idle, bool prepareComponents = false)
     {
         if (IsBusy)
             return;
+        if (prepareComponents)
+        {
+            // Пакет C2 (п.5): перед connection.start core-components перескладываются —
+            // nodes.json и движки актуальны; не Ready — start не отправляем (причина видна).
+            var prepared = (ComponentsPrepareOverride ?? CoreComponentsStage.PrepareResult)(
+                CoreDirText, _installer.ComponentsDirectory);
+            if (!prepared.Ready)
+            {
+                var reason = "Компоненты не подготовлены: " + prepared.Error
+                    + " connection.start не отправлен.";
+                StatusMessage = reason;
+                StatusMessageScreen = ScreenId.Session;
+                SetLastError(reason, ScreenId.Session);
+                return;
+            }
+        }
         _operation = operation;
         IsBusy = true;
         try
@@ -2209,6 +2416,63 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Шов выбора файла nodes.json (тесты, пакет C2 п.6): null — реальный OpenFileDialog.</summary>
+    public Func<string?>? NodesFilePickerOverride { get; set; }
+
+    private async Task RunImportNodesAsync()
+    {
+        if (IsBusy)
+            return;
+        var path = NodesFilePickerOverride is { } picker
+            ? picker()
+            : ShowNodesFileDialog();
+        if (!string.IsNullOrWhiteSpace(path))
+            await ImportNodesFromFileAsync(path!);
+    }
+
+    private static string? ShowNodesFileDialog()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Загрузите nodes.json (объект {\"id\": {...}})",
+            Filter = "nodes.json|nodes.json|JSON-файлы|*.json|Все файлы|*.*",
+        };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    /// <summary>
+    /// Импорт nodes.json (пакет C2, п.6): копия в каталог данных (резерв .bak) → catalog.update
+    /// (rev из connection.nodes, expected_config_rev из state.get) → перескладка core-components →
+    /// «Перечитать» (connection.nodes). Ошибки — честным текстом; содержимое узлов не печатается.
+    /// </summary>
+    public async Task ImportNodesFromFileAsync(string filePath)
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var result = await VpnNodesImport.ImportAsync(
+                _gateway, CoreDirText, _installer.ComponentsDirectory, filePath);
+            StatusMessage = result.Message;
+            StatusMessageScreen = ScreenId.VpnNodes;
+            if (result.Success)
+            {
+                LastError = null;
+                LastErrorScreen = null;
+                await _monitor.RefreshAsync(CancellationToken.None); // «Перечитать»: connection.nodes
+            }
+            else
+            {
+                SetLastError(result.Message, ScreenId.VpnNodes);
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     private async void RunSelectNodeAsync()
     {
         if (IsBusy || SelectedNode is not { } node)
@@ -2323,6 +2587,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 {
                     await _monitor.RefreshAsync(CancellationToken.None);
                     await RefreshProfilesAsync();
+                    // Пакет C3 (п.1): секция «Профиль подключения» — в том же цикле опроса.
+                    await RefreshConnectionProfilesAsync();
                     // Пакет 6: плитка «Модули» — внутри существующего цикла (с частотой не выше 30 с).
                     await RefreshModulesTileAsync();
                     // Маркеры обновляются, когда вкладка «Маркеры» открыта (экран «Система»).
@@ -2357,6 +2623,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         SessionDetail = view.Readiness?.SessionDetail ?? "нет данных";
         Nodes = view.Nodes;
         NodesSummaryText = BuildNodesSummary(view);
+        // Пакет C2 (п.6): ядро не отдаёт метаданные узла — подсказка вместо «Нет данных» в колонках.
+        NodesMetadataHintText = view.Nodes.Any(VpnNodesModel.HasMissingMetadata)
+            ? VpnNodesModel.MetadataHint
+            : string.Empty;
         var activeNode = view.Nodes.FirstOrDefault(n => n.IsActive);
         DashboardNodeText = activeNode is null
             ? "узел: не выбран"
@@ -2423,6 +2693,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// при обрыве кэш сбрасывается (факт старого подключения не показываем).
     /// Пакет 7: при смене generation сеанса (рестарт xray/демона) перечитываем — ядро
     /// обновляет ProxyServer на новый порт, старый закешированный адрес неактуален.
+    /// Пакет C1: кэш также сбрасывается при смене состояния сеанса в новом снимке
+    /// (авторестарт xray может не менять generation — порт уже другой).
     /// </summary>
     private string? ReadSystemProxyFact()
     {
@@ -2641,7 +2913,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void ApplySnapshot(AppSnapshot snapshot)
     {
+        // Пакет C1: смена состояния сеанса (авторестарт xray/смена поколения) — факт
+        // системного прокси перечитываем: ядро переназначает ProxyServer на новый порт,
+        // закешированный адрес старого сеанса неактуален (пилюля «Захват» показывает факт).
+        var previousSessionState = _lastSnapshot?.SessionState;
         _lastSnapshot = snapshot;
+        if (_gateway.IsConnected && !Equals(previousSessionState, snapshot.SessionState))
+            _systemProxyFactRead = false;
         // Смена IsConnected (подключение/обрыв) — общий гейт большинства команд: полный репейзер,
         // иначе кнопки с гейтом IsConnected остаются в состоянии, вычисленном при загрузке (этап 16).
         var connectedNow = _gateway.IsConnected;
@@ -2659,6 +2937,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 _systemProxyFact = null;
                 _proxyGenerationAtRead = null;
                 _healthGenerationAtFetch = null;
+                // Пакет C3 (п.1): данные профиля подключения к старой сессии не относятся.
+                _connectionProfilesEpoch++;
+                ConnectionProfiles = [];
+                SelectedConnectionProfile = null;
+                _connectionModeTouched = false;
+                _selectedConnectionModeId = null;
+                ConnectionModeCurrentText = "Режим подключения: нет данных.";
+                ConnectionProfilesPendingText = string.Empty;
+                ConnectionProfilesStatusText = "Нет данных.";
+                ConnectionProfilesErrorText = string.Empty;
             }
             RaiseSessionCanExecute();
             // Этап 3А: доступность каталога действий зависит от соединения — перерисовать плитки.
@@ -4432,7 +4720,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var state = BypassTray.Application.Graph.GraphDisplayStateModel.Resolve(
             _gateway.IsConnected, sessionRunning, flows.Count, IsViewPaused);
         DashboardGraphEmptyText = BypassTray.Application.Graph.GraphDisplayStateModel.EmptyText(
-            state, _graph.IsStale, _graph.LastSuccessAt);
+            state, _graph.IsStale, _graph.LastSuccessAt, _graph.FlowsError, _graph.ReachabilityMode);
         DashboardGraphUpdatedText = _graph.Current is { } model
             ? "последний ответ: " + model.BuiltAt.ToLocalTime().ToString("HH:mm:ss")
               + (_graph.IsStale ? " · устарел" : string.Empty)
@@ -5083,7 +5371,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
             var targetView = Profiles.FirstOrDefault(p => p.Id == switchTarget);
             if (targetView is not null)
                 SelectedProfile = targetView;
+            _postSaveSelectProfileId = null;
         }
+        else if (_postSaveSelectProfileId is { } savedId && outcome.Success)
+        {
+            // Пакет C3 (п.4): созданный/продублированный профиль выбирается автоматически —
+            // «Применить» доступна без перевыбора строки.
+            var savedView = Profiles.FirstOrDefault(p => p.Id == savedId);
+            if (savedView is not null)
+                SelectedProfile = savedView;
+            _postSaveSelectProfileId = null;
+        }
+        ApplyProfileCommand.RaiseCanExecuteChanged();
     }
 
     private async Task RunReapplyProfilesAsync()
@@ -5202,6 +5501,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             ApplyProfileChange(RoutingProfilesEditor.CreateProfilePatch(id, name), $"Создан профиль {id}");
         }
+        // Пакет C3 (п.4): после успешного «Сохранить» новый профиль выбирается в списке автоматически.
+        if (_pendingPatchBuilder is not null)
+            _postSaveSelectProfileId = id;
         CreateProfileAsCopy = false;
         NewProfileName = string.Empty;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCreateAsCopy)));
@@ -5245,6 +5547,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ActionErrorText = string.Empty;
         ApplyProfileChange(RoutingProfilesEditor.DuplicateProfilePatch(profile.Id, newId),
             $"Профиль {profile.Id} продублирован в {newId}");
+        // Пакет C3 (п.4): копия выбирается в списке после успешного «Сохранить».
+        if (_pendingPatchBuilder is not null)
+            _postSaveSelectProfileId = newId;
         DuplicateIdText = string.Empty;
     }
 
@@ -5299,6 +5604,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ActionErrorText = "Есть несохранённые изменения профиля: сначала «Сохранить», затем «Применить».";
             return;
         }
+        if (profile.IsActive)
+        {
+            // Пакет C3 (п.4): активный профиль не применяется повторно.
+            ActionErrorText = $"Профиль «{profile.Name}» уже активен — применение не требуется.";
+            return;
+        }
         IsBusy = true;
         RoutingWriteOutcome outcome;
         try
@@ -5319,11 +5630,154 @@ public sealed class MainViewModel : INotifyPropertyChanged
             : "Применение не выполнено: " + outcome.Message;
     }
 
+    // --- пакет C3 (пп.1–2): профиль подключения и режим подключения (секция «Профили») ---
+
+    /// <summary>
+    /// Перечитать секцию «Профиль подключения»: список — profiles.list (свежие id/имя/активный/ревизия),
+    /// режим — settings.get (mode; нет ключа — «не задан»). Поколение данных: устаревший вызов
+    /// выходит без применения. Ошибка чтения — текст рядом с секцией, данные не меняются.
+    /// </summary>
+    private async Task RefreshConnectionProfilesAsync(bool ignoreBusy = false)
+    {
+        if (!_gateway.IsConnected || (IsBusy && !ignoreBusy))
+            return;
+        var myEpoch = ++_connectionProfilesEpoch;
+        try
+        {
+            var list = await _gateway.InvokeAsync("profiles.list", null, CancellationToken.None);
+            if (myEpoch != _connectionProfilesEpoch)
+                return;
+            var settings = await _gateway.InvokeAsync("settings.get", null, CancellationToken.None);
+            if (myEpoch != _connectionProfilesEpoch)
+                return;
+            var data = ConnectionProfilesData.FromList(list);
+            var mode = ConnectionProfilesData.ModeFromSettings(settings);
+            ApplyConnectionProfilesData(data, mode);
+            ConnectionProfilesErrorText = string.Empty;
+        }
+        catch (CoreCallException ex)
+        {
+            if (myEpoch != _connectionProfilesEpoch)
+                return;
+            ConnectionProfilesErrorText = "Не удалось прочитать профили подключения: " + ex.Error.Message;
+        }
+    }
+
+    /// <summary>Применить прочитанные данные секции к UI (выбор сохраняется по id; mode — если не тронут).</summary>
+    private void ApplyConnectionProfilesData(ConnectionProfilesData data, string? mode)
+    {
+        var previousId = SelectedConnectionProfile?.Id;
+        ConnectionProfiles = [.. data.Profiles
+            .Select(p => new ConnectionProfileView(p.Id, p.Name, p.Id == data.ActiveProfile))
+            .OrderBy(p => p.Id)];
+        SelectedConnectionProfile = ConnectionProfiles.FirstOrDefault(p => p.Id == previousId)
+            ?? ConnectionProfiles.FirstOrDefault();
+
+        ConnectionModeCurrentText = mode is null
+            ? "Режим подключения: не задан."
+            : $"Режим подключения: {mode} — {ConnectionModes.Label(mode)}.";
+        // Выбор mode следует за ядром, пока пользователь не трогал комбобокс (иначе правка теряется).
+        if (!_connectionModeTouched)
+        {
+            _selectedConnectionModeId = mode;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedConnectionModeId)));
+        }
+        SaveConnectionModeCommand.RaiseCanExecuteChanged();
+
+        ConnectionProfilesPendingText = data.Pending && data.ActiveProfile.Length > 0
+            ? $"Профиль «{data.ActiveProfile}» будет применён после остановки/перезапуска сеанса."
+            : string.Empty;
+        ConnectionProfilesStatusText =
+            $"Активный профиль подключения: {(data.ActiveProfile.Length > 0 ? data.ActiveProfile : "не выбран")}; "
+            + $"config_rev: {data.ConfigRev}.";
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ConnectionProfilesEmptyHint)));
+    }
+
+    private async Task RunCreateConnectionProfileAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        ConnectionProfilesOutcome outcome;
+        try
+        {
+            outcome = await _connectionProfiles.CreateProfileAsync(NewConnectionProfileName, CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false; // перечитывание списка не должно блокироваться собственным IsBusy
+        }
+        if (outcome.Success)
+            NewConnectionProfileName = string.Empty;
+        await RefreshConnectionProfilesAsync(ignoreBusy: true);
+        // Ошибка ставится после перечитывания: перечитывание при успехе очищает текст ошибки.
+        if (!outcome.Success)
+            ConnectionProfilesErrorText = outcome.Message;
+    }
+
+    private async Task RunApplyConnectionProfileAsync()
+    {
+        if (IsBusy)
+            return;
+        if (SelectedConnectionProfile is not { } profile)
+        {
+            ConnectionProfilesErrorText = "Выберите профиль подключения в списке.";
+            return;
+        }
+        if (profile.IsActive)
+        {
+            ConnectionProfilesErrorText = $"Профиль «{profile.Name}» уже активен — применение не требуется.";
+            return;
+        }
+        IsBusy = true;
+        ConnectionProfilesOutcome outcome;
+        try
+        {
+            outcome = await _connectionProfiles.ApplyProfileAsync(profile.Id, CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false; // перечитывание списка не должно блокироваться собственным IsBusy
+        }
+        await RefreshConnectionProfilesAsync(ignoreBusy: true);
+        // Ошибка ставится после перечитывания: перечитывание при успехе очищает текст ошибки.
+        if (!outcome.Success)
+            ConnectionProfilesErrorText = outcome.Message;
+    }
+
+    private async Task RunSaveConnectionModeAsync()
+    {
+        if (IsBusy)
+            return;
+        if (!ConnectionModes.IsValid(SelectedConnectionModeId))
+        {
+            ConnectionProfilesErrorText = "Выберите режим подключения (blocked или all).";
+            return;
+        }
+        IsBusy = true;
+        ConnectionProfilesOutcome outcome;
+        try
+        {
+            outcome = await _connectionProfiles.SaveModeAsync(SelectedConnectionModeId!, CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false; // перечитывание списка не должно блокироваться собственным IsBusy
+        }
+        if (outcome.Success)
+            _connectionModeTouched = false; // режим сохранён: следующий опрос снова следует за ядром
+        await RefreshConnectionProfilesAsync(ignoreBusy: true);
+        // Ошибка ставится после перечитывания: перечитывание при успехе очищает текст ошибки.
+        if (!outcome.Success)
+            ConnectionProfilesErrorText = outcome.Message;
+    }
+
     /// <summary>«Отбросить»: черновик и отложенный патч заменяются данными ядра.</summary>
     private void RunDiscardDraft()
     {
         _pendingPatchBuilder = null;
         _pendingPatchDescription = null;
+        _postSaveSelectProfileId = null;
         LoadRuleDraft(SelectedProfile?.Id);
         ClearRuleConflict();
         ActionErrorText = string.Empty;
@@ -5457,6 +5911,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string? _pendingPatchDescription;
     private Func<RoutingProfilesData, JsonObject>? _pendingPatchBuilder;
     private string? _profileSwitchTargetId; // профиль, на который переключатся после успешной записи
+    // Пакет C3 (п.4): профиль, выбираемый в списке после успешной записи (создание/копия) —
+    // «Применить» доступна без перевыбора строки.
+    private string? _postSaveSelectProfileId;
 
     private void RunAddRule()
     {
@@ -7657,6 +8114,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
 /// <summary>Строка списка профилей на экране «Профили».</summary>
 public sealed record RoutingProfileView(string Id, string Name, int RuleCount, bool IsActive, string Note);
+
+/// <summary>Строка списка профилей подключения (пакет C3, п.1): отметка активного — из ответа ядра.</summary>
+public sealed record ConnectionProfileView(string Id, string Name, bool IsActive);
+
+/// <summary>Вариант режима подключения (пакет C3, п.2): id (blocked/all) + подпись для комбобокса.</summary>
+public sealed record ConnectionModeOption(string Id, string Label);
 
 /// <summary>
 /// P2-6: строка блока «Избранные профили» экрана «Профили»: отметка членства в группе

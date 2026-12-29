@@ -97,6 +97,45 @@ public class DeadEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectAsync_DeadDaemon_StaleFilesRemoved_LaunchProposed()
+    {
+        // Пакет C1: демон мёртв (порт отвергнут) — endpoint.json и daemon.lock — мусор
+        // мёртвого процесса: удаляются, предложение запуска остаётся (путь запуска демона,
+        // а не тупиковое «Переподключение не удалось»).
+        var exe = Path.Combine(_dir, DaemonLauncher.ExeFileName);
+        File.WriteAllText(exe, "stub");
+        var endpointPath = WriteEndpoint(_dir, DeadPort());
+        var lockPath = Path.Combine(_dir, "daemon.lock");
+        File.WriteAllText(lockPath, "stale-lock");
+        var gateway = new CoreGateway(new SystemClock(), coreExePath: exe);
+
+        var ex = await Assert.ThrowsAsync<CoreDaemonNotRunningException>(
+            () => gateway.ConnectAsync(_dir, _dir, CancellationToken.None));
+
+        Assert.NotNull(ex.Proposal); // путь запуска: диалог «Запустить: … serve -data-dir …?»
+        Assert.Contains("serve", ex.Proposal.DisplayArguments);
+        Assert.False(File.Exists(endpointPath)); // устаревший endpoint.json удалён
+        Assert.False(File.Exists(lockPath)); // устаревший daemon.lock удалён
+    }
+
+    [Fact]
+    public async Task ConnectAsync_LiveDaemon_FilesNotTouched()
+    {
+        // Живой демон: соединение проходит — файлы каталога данных не трогаются.
+        using var server = new FakeCoreServer();
+        var lockPath = Path.Combine(server.DataDir, "daemon.lock");
+        File.WriteAllText(lockPath, "live-lock");
+        var gateway = new CoreGateway(new SystemClock());
+
+        await gateway.ConnectAsync(server.DataDir, server.DataDir, CancellationToken.None);
+
+        Assert.True(gateway.IsConnected);
+        Assert.True(File.Exists(Path.Combine(server.DataDir, EndpointFile.FileName)));
+        Assert.True(File.Exists(lockPath));
+        await gateway.DisconnectAsync(CancellationToken.None);
+    }
+
+    [Fact]
     public async Task UpdaterClient_DeadPort_Unavailable_NoThrow()
     {
         WriteEndpoint(Path.Combine(_dir, "updater"), DeadPort());

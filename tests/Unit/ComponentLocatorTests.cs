@@ -27,6 +27,43 @@ public class ComponentLocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task Search_TwoCandidates_PrefersAppComponentsDirectory()
+    {
+        // Пакет C2 (п.3): два кандидата — каталог компонентов приложения (свежий комплект)
+        // и типовой каталог (старое место). Предпочитается комплект приложения.
+        MakeFile(Path.Combine("comps", "xray", "xray.exe"));
+        MakeFile(Path.Combine("typical", "kit", "bin", "xray.exe"));
+        var locator = new ComponentLocator();
+        var hit = await locator.SearchOneAsync(ComponentCatalog.Xray, new ComponentSearchOptions
+        {
+            ComponentsDirectory = Path.Combine(_root, "comps"),
+            TypicalDirectories = [Path.Combine(_root, "typical")],
+            MaxDepth = 2,
+        }, CancellationToken.None);
+        Assert.True(hit.Found);
+        Assert.Equal(ComponentSource.LocalAppDataComponents, hit.Source);
+        Assert.Equal(Path.Combine(_root, "comps", "xray", "xray.exe"), hit.Path);
+    }
+
+    [Fact]
+    public async Task Search_ComponentsDirectoryAndCoreKit_PrefersComponentsDirectory()
+    {
+        // Пакет C2 (п.3): каталог компонентов приложения важ «рядом с ядром»
+        // (старый bypass-manager\bin не предлагается, пока найден комплект приложения).
+        MakeFile(Path.Combine("comps", "sing-box", "sing-box.exe"));
+        MakeFile(Path.Combine("kit", "bin", "sing-box.exe"));
+        var locator = new ComponentLocator();
+        var hit = await locator.SearchOneAsync(ComponentCatalog.SingBox, new ComponentSearchOptions
+        {
+            ComponentsDirectory = Path.Combine(_root, "comps"),
+            CoreExePath = Path.Combine(_root, "kit", "bypass-manager.exe"),
+        }, CancellationToken.None);
+        Assert.True(hit.Found);
+        Assert.Equal(ComponentSource.LocalAppDataComponents, hit.Source);
+        Assert.Equal(Path.Combine(_root, "comps", "sing-box", "sing-box.exe"), hit.Path);
+    }
+
+    [Fact]
     public async Task Search_FindsInAppComponentsDirectory()
     {
         var appDir = Path.Combine(_root, "app");

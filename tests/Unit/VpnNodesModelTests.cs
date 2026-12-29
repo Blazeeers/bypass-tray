@@ -5,7 +5,7 @@ using Xunit;
 
 namespace BypassTray.Unit;
 
-/// <summary>Форматирование узлов VPN: «Нет данных», pending-выбор, скорость.</summary>
+/// <summary>Форматирование узлов VPN: «—» при отсутствии метаданных ядра, pending-выбор, скорость.</summary>
 public class VpnNodesModelTests
 {
     public VpnNodesModelTests()
@@ -33,26 +33,37 @@ public class VpnNodesModelTests
     """)!.AsObject();
 
     [Fact]
-    public void MissingMetrics_NoData_NotZero_NotEmpty()
+    public void MissingMetrics_Dash_NotZero_NotEmpty()
     {
         var views = VpnNodesModel.Build(NodesResult(), QualityResult(), null, null);
         Assert.Equal(2, views.Count);
         var nodeA = views.Single(v => v.Id == "node-a");
         var nodeB = views.Single(v => v.Id == "node-b");
 
-        // Отсутствующие показатели — «Нет данных», а не 0 и не пустая строка.
-        Assert.Equal("Нет данных", nodeB.SpeedText);
-        Assert.Equal("Нет данных", nodeB.CoverageText);
-        Assert.Equal("Нет данных", nodeB.LastSeenText);
-        Assert.Equal("Нет данных", nodeB.SourceText);
-        Assert.Equal("Нет данных", nodeB.EngineText); // у node-b движок не указан
-        Assert.Equal("Нет данных", nodeB.AvailabilityText);
+        // Пакет C2 (п.6): ядро метаданные не отдаёт — «—» (не «Нет данных», не 0, не пусто).
+        Assert.Equal("—", nodeB.SpeedText);
+        Assert.Equal("—", nodeB.CoverageText);
+        Assert.Equal("—", nodeB.LastSeenText);
+        Assert.Equal("—", nodeB.SourceText);
+        Assert.Equal("—", nodeB.EngineText); // у node-b движок не указан
+        Assert.Equal("—", nodeB.AvailabilityText);
 
         Assert.Equal("xray", nodeA.EngineText);
         Assert.Equal("↓ 1,5 КБ/с ↑ 512 Б/с", nodeA.SpeedText);
         Assert.Equal("покрытие 80%", nodeA.CoverageText);
         Assert.Equal("пассивное наблюдение", nodeA.SourceText);
-        Assert.NotEqual("Нет данных", nodeA.LastSeenText); // дата оценки есть
+        Assert.NotEqual("—", nodeA.LastSeenText); // дата оценки есть
+    }
+
+    [Fact]
+    public void MissingMetadata_HintText_ExplanesDash()
+    {
+        // Пакет C2 (п.6): короткое пояснение, почему в колонках «—».
+        var views = VpnNodesModel.Build(NodesResult(), null, null, null);
+        var nodeB = views.Single(v => v.Id == "node-b");
+        Assert.True(VpnNodesModel.HasMissingMetadata(nodeB));
+        Assert.Contains("метаданные", VpnNodesModel.MetadataHint);
+        Assert.Contains("движок", VpnNodesModel.MetadataHint);
     }
 
     [Fact]

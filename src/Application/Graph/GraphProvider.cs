@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using BypassTray.Application.Abstractions;
+using BypassTray.Application.Core;
 using BypassTray.Ipc.Transport;
 
 namespace BypassTray.Application.Graph;
@@ -23,6 +24,7 @@ public sealed class GraphProvider : IGraphProvider
     private GraphModel? _current;
     private GraphFilter _filter = GraphFilter.None;
     private List<FlowInfo> _lastFlows = [];
+    private string? _flowsError;
     private JsonNode? _lastRouting;
     private JsonNode? _lastReachability;
     private JsonNode? _lastStateData;
@@ -56,6 +58,25 @@ public sealed class GraphProvider : IGraphProvider
     public IReadOnlyList<FlowInfo> CurrentFlows
     {
         get { lock (_gate) return [.. _lastFlows]; }
+    }
+
+    /// <summary>Ошибка последнего connections.list (null — ошибки нет): «ошибка» отличается от «пусто».</summary>
+    public string? FlowsError
+    {
+        get { lock (_gate) return _flowsError; }
+    }
+
+    /// <summary>Режим reachability из последнего reachability.status (effective_mode, иначе mode);
+    /// null — нет данных. Пустой список потоков при режиме != all_captured — ограничение ядра
+    /// (relay flowproxy видит потоки только в all_captured), а не «соединений нет».</summary>
+    public string? ReachabilityMode
+    {
+        get
+        {
+            lock (_gate)
+                return JsonNodeHelpers.GetString(_lastReachability?["effective_mode"])
+                    ?? JsonNodeHelpers.GetString(_lastReachability?["mode"]);
+        }
     }
 
     public event Action<GraphModel>? ModelUpdated;
@@ -300,6 +321,9 @@ public sealed class GraphProvider : IGraphProvider
     /// connections.list постранично: cursor — позиция (кодированный flow_id),
     /// next_cursor пуст на последней странице; limit 1..500.
     /// Список — только активные потоки relay (не все сокеты процесса).
+    /// Ошибка метода отличается от «пустого списка»: причина запоминается в FlowsError
+    /// (пустое состояние графа объясняет разницу), остальные методы по-прежнему
+    /// через SafeInvokeAsync («нет данных», не сбой графа).
     /// </summary>
     private async Task<List<FlowInfo>> FetchFlowsAsync(CancellationToken cancellationToken)
     {
@@ -310,7 +334,24 @@ public sealed class GraphProvider : IGraphProvider
             var parameters = new JsonObject { ["limit"] = 500 };
             if (cursor is not null)
                 parameters["cursor"] = cursor;
-            var response = await SafeInvokeAsync("connections.list", parameters, cancellationToken).ConfigureAwait(false);
+            JsonNode? response;
+            try
+            {
+                response = await _gateway.InvokeAsync("connections.list", parameters, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lock (_gate)
+                    _flowsError = ex is CoreCallException call ? call.Error.Message : ex.Message;
+                break;
+            }
+            lock (_gate)
+                _flowsError = null;
             if (response?["connections"] is not JsonArray array)
                 break;
             foreach (var item in array)

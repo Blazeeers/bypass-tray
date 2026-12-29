@@ -94,7 +94,8 @@
                     <ScrollViewer Height="420" VerticalScrollBarVisibility="Disabled"
                                   HorizontalScrollBarVisibility="{Binding DataContext.GraphModel, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource GraphScroll}}">
                         <gv:GraphCanvas x:Name="GraphViewCanvas"
-                                        Model="{Binding DataContext.GraphModel, RelativeSource={RelativeSource AncestorType=Window}}">
+                                        Model="{Binding DataContext.GraphModel, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        EmptyText="{Binding DataContext.DashboardGraphEmptyText, RelativeSource={RelativeSource AncestorType=Window}}">
                             <gv:GraphCanvas.Style>
                                 <Style TargetType="gv:GraphCanvas">
                                     <Style.Triggers>

@@ -77,9 +77,15 @@ public sealed class FakeGateway : ICoreGateway
     /// цепочки без реального сокета; реальный проход подключения покрыт Stage16AutoConnectTests.</summary>
     public bool ConnectAsyncMarksConnected { get; set; }
 
+    /// <summary>Пакет C2 (п.2): исключение для ConnectAsync (демон не запущен) — мастер
+    /// должен выполнить штатный запуск демона вместо пассивного «можно запустить».</summary>
+    public Exception? ConnectThrow { get; set; }
+
     public Task ConnectAsync(string coreDirectory, string testDirectory, CancellationToken cancellationToken, string? componentsDirectory = null)
     {
         ConnectAsyncCalls++;
+        if (ConnectThrow is not null)
+            throw ConnectThrow;
         if (ConnectAsyncMarksConnected)
             IsConnected = true;
         return Task.CompletedTask;
@@ -95,7 +101,17 @@ public sealed class FakeGateway : ICoreGateway
         StopAsyncCalls++;
         return Task.CompletedTask;
     }
-    public Task RelaunchDaemonAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Пакет C2 (п.2): счётчик и обработчик RelaunchDaemonAsync — запуск демона
+    /// в мастере/после мастера проверяется без реальных процессов.</summary>
+    public int RelaunchDaemonCalls { get; private set; }
+    public Func<CancellationToken, Task>? RelaunchHandler { get; set; }
+
+    public Task RelaunchDaemonAsync(CancellationToken cancellationToken)
+    {
+        RelaunchDaemonCalls++;
+        return RelaunchHandler?.Invoke(cancellationToken) ?? Task.CompletedTask;
+    }
 
     public Task<JsonNode?> InvokeAsync(string method, JsonObject? parameters, CancellationToken cancellationToken = default)
     {

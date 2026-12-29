@@ -74,13 +74,16 @@ public sealed class ComponentLocator : IComponentLocator
         timeoutCts.CancelAfter(options.Timeout);
         var token = timeoutCts.Token;
 
-        // Порядок источников — по приоритету: ручной выбор, приложение, компоненты, комплект ядра,
-        // PATH, типовые, legacy-zapret (установка прежней версии — резерв), реестр.
+        // Порядок источников — по приоритету (пакет C2, п.3): ручной выбор, каталог компонентов
+        // приложения (%LOCALAPPDATA%\BypassTray\components — свежие бинарники), приложение,
+        // комплект ядра, PATH, типовые, legacy-zapret (установка прежней версии — резерв), реестр.
+        // Каталог компонентов первым: старые места (bypass-manager\bin, Program Files, Desktop)
+        // не должны предлагаться, пока найден более подходящий комплект.
         var stages = new (ComponentSource Source, Func<Task<ComponentHit?>> Search)[]
         {
             (ComponentSource.Manual, () => SearchDirectoriesAsync(spec, options.ManualDirectories, depth: 1, options, token)),
-            (ComponentSource.AppDirectory, () => SearchAppDirectoriesAsync(spec, options, token)),
             (ComponentSource.LocalAppDataComponents, () => SearchComponentsDirectoryAsync(spec, options, token)),
+            (ComponentSource.AppDirectory, () => SearchAppDirectoriesAsync(spec, options, token)),
             (ComponentSource.CoreKitNeighbors, () => SearchCoreKitAsync(spec, options, token)),
             (ComponentSource.PathDirectory, () => SearchDirectoriesAsync(spec, options.PathDirectories, depth: 0, options, token)),
             (ComponentSource.TypicalDirectory, () => SearchTypicalAsync(spec, options, token)),

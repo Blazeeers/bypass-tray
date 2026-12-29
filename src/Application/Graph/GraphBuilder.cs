@@ -181,8 +181,18 @@ public static class GraphBuilder
         if (zapretMentioned)
         {
             if (!pathVertexIds.Contains("path/direct"))
-                AddPathVertex("path/direct", VertexKind.DirectPath, "Прямой путь", "нет наблюдаемых потоков",
+            {
+                // Честная подпись: если ядро вне all_captured, connections.list потоков не
+                // отдаёт вовсе — «нет наблюдаемых потоков» вводило бы в заблуждение.
+                var reachMode = JsonNodeHelpers.GetString(reachability?["effective_mode"])
+                    ?? JsonNodeHelpers.GetString(reachability?["mode"]);
+                var directSubtitle = reachMode is not null
+                    && !string.Equals(reachMode, "all_captured", StringComparison.Ordinal)
+                    ? "нет потоков: reachability " + reachMode
+                    : "нет наблюдаемых потоков";
+                AddPathVertex("path/direct", VertexKind.DirectPath, "Прямой путь", directSubtitle,
                     "direct", null, null, null, false, null);
+            }
             vertices.Add(new GraphVertex("zapret2", VertexKind.Zapret, "zapret2",
                 "обработка прямого трафика", SourcesRouting, Observed: zapretConfirmed, Level: 4));
             edgeSet.Add(new GraphEdge("path/direct", "zapret2", EdgeStyle.RuleDashed, Observed: zapretConfirmed));

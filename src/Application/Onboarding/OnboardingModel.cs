@@ -115,7 +115,11 @@ public sealed record WizardComponentRow(
     string? Version,
     bool IsServiceModule,
     bool HasDownloadSource,
-    bool IsInstalled)
+    bool IsInstalled,
+    // Пакет C2 (п.3): источник поиска сохраняется — «Использовать» записывает честный источник,
+    // а не «ручной выбор» (ручной — только кнопка «Указать файл…»); значение по умолчанию —
+    // для строк без поиска (не найден/установлен).
+    ComponentSource Source = ComponentSource.AppDirectory)
 {
     public string StateText => Found
         ? (IsInstalled ? "установлен" : "найден")
@@ -172,7 +176,8 @@ public static class WizardComponentRows
             installed?.Version ?? hit.Version,
             spec.IsServiceModule,
             hasDownloadSource?.Invoke(spec) ?? ComponentInstaller.ResolveSources(spec.Id, settings).Count > 0,
-            installed is not null);
+            installed is not null,
+            hit.Source);
     }
 
     public static string BuildSummaryText(IReadOnlyList<WizardComponentRow> rows)

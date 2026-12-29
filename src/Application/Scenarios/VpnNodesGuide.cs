@@ -27,6 +27,8 @@ public static class VpnNodesGuide
             ? "каталоге данных ядра (data-dir)"
             : $"каталоге данных ядра: {dataDir}";
         return "Как подготовить каталог узлов:\n"
+            + "0. Быстрый путь: кнопка «Импорт узлов…» — выбор файла nodes.json "
+            + "(копия в каталог данных с резервом .bak, catalog.update, перескладка компонентов).\n"
             + $"1. Файл: {CatalogFileName} в {where}.\n"
             + "2. Формат: {\"rev\": <число>, \"nodes\": [{\"id\": \"...\", \"name\": \"...\", \"endpoint?\": \"host:port\"}]}; "
             + "поля probe/probe2/data_probe — опциональные контрольные цели (см. docs/api.md ядра).\n"

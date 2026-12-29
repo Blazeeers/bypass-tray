@@ -23,11 +23,28 @@
                 <Button DockPanel.Dock="Right" Content="Выбрать узел" Padding="10,4"
                         Command="{Binding DataContext.SelectNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
                 <Button DockPanel.Dock="Right" Content="Перечитать" Padding="10,4" Margin="0,0,8,0"
-                        ToolTip="Перечитать каталог узлов (connection.nodes). Запись узла из UI недоступна: метод записи отсутствует в контракте — каталог готовится локальным файлом (см. инструкцию ниже)."
+                        ToolTip="Перечитать каталог узлов (connection.nodes). Каталог готовится локальным файлом nodes.json — кнопкой «Импорт узлов…» или вручную (см. инструкцию ниже)."
                         Command="{Binding DataContext.RefreshNodesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                <Button DockPanel.Dock="Right" Content="Импорт узлов…" Padding="10,4" Margin="0,0,8,0"
+                        ToolTip="Загрузить nodes.json (объект {&quot;id&quot;: {...}}): копия в каталог данных (резерв nodes.json.bak), catalog.update, перескладка компонентов, перечитывание списка."
+                        Command="{Binding DataContext.ImportNodesCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
             </DockPanel>
             <TextBlock Text="{Binding DataContext.NodesGuideText, RelativeSource={RelativeSource AncestorType=Window}}"
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <!-- Пакет C2 (п.6): ядро не отдаёт метаданные узла — короткая подсказка (в колонках «—»). -->
+            <TextBlock Text="{Binding DataContext.NodesMetadataHintText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.NodesMetadataHintText, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
             <!-- Пустое состояние «нет серверов»: объяснение + инструкция, без чтения JSON (этап 5). -->
             <Border Background="{DynamicResource Surface.2}" BorderBrush="{DynamicResource Border}"
                     BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">

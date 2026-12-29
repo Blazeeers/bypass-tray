@@ -276,8 +276,26 @@ public sealed class SessionController
                 return await ResolveUnknownAsync(operationId, method, cancellationToken).ConfigureAwait(false);
 
             default:
-                return new SessionCommandResult(SessionCommandOutcome.Error, info.Message);
+                return new SessionCommandResult(SessionCommandOutcome.Error, WithNodeConfigHint(info));
         }
+    }
+
+    /// <summary>
+    /// Пакет C2 (п.5): connection.start упал с EXECUTOR_START_FAILED / stage node_config_invalid —
+    /// ядро не смогло запустить исполнителя из-за конфигурации узлов. Текст ошибки дополняем
+    /// подсказкой: nodes.json в каталоге данных + перескладка компонентов при переподключении.
+    /// </summary>
+    private static string WithNodeConfigHint(CoreErrorInfo info)
+    {
+        var text = info.Message;
+        var marker = string.Join(' ', info.Kind, info.ReasonCode, info.Reason, info.Detail);
+        if (marker.Contains("node_config_invalid", StringComparison.OrdinalIgnoreCase)
+            || marker.Contains("EXECUTOR_START_FAILED", StringComparison.OrdinalIgnoreCase))
+        {
+            text += " Проверьте, что nodes.json лежит в каталоге данных; компоненты перескладываются "
+                + "при переподключении к ядру (перезапуск демона — кнопка «Подключиться к ядру»).";
+        }
+        return text;
     }
 
     /// <summary>OUTCOME_UNKNOWN: сверяем operations.get и state.get; повтор с новым ID запрещён.</summary>

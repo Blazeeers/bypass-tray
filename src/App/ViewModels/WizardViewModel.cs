@@ -24,9 +24,13 @@ public sealed class WizardViewModel : INotifyPropertyChanged
     private readonly ClientSettings _settings;
     private readonly string _defaultDataDir;
     private readonly OnboardingController _controller = new();
+    private readonly CoreVersionProbe _coreVersionProbe = new();
+    // Пакет C2 (п.1): версия ядра кэшируется на время мастера по пути EXE —
+    // повторный «Найти снова» не запускает процесс заново; смена пути — новая проба.
+    private (string? Path, string Text)? _coreVersionCache;
     private string _themeChoiceText = "Тёмная";
     private string _coreExeText = string.Empty;
-    private string _coreVersionText = "версия: нет данных";
+    private string _coreVersionText = "версия: не определена (поиск ядра не выполнялся)";
     private string _coreStatusText = "Поиск ядра не выполнялся.";
     private string _dataDirText = string.Empty;
     private string _dataDirCheckText = string.Empty;
@@ -71,6 +75,13 @@ public sealed class WizardViewModel : INotifyPropertyChanged
     public event Action? ChangeDataDirRequested;
     public event Action<string>? PickComponentFileRequested;
     public event Action? OpenModulesRequested;
+
+    /// <summary>
+    /// Пакет C2 (п.4): мастер завершён кнопкой «Открыть Bypass Tray» (Finish), а не «Пропустить».
+    /// App по этому флагу инициирует подключение к ядру после мастера; при пропуске — прежнее
+    /// поведение (подключение не инициируется).
+    /// </summary>
+    public bool CompletedViaFinish { get; private set; }
 
     public IReadOnlyList<OnboardingStepInfo> Steps => OnboardingController.Steps;
 
@@ -214,6 +225,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
         _controller.Skip();
         // «Пропустить» — тоже завершение мастера: OnboardingCompleted=true и сохранение,
         // иначе мастер показывался бы при каждом запуске (правило: пока не завершён/пропущен).
+        // CompletedViaFinish не ставится: после пропуска подключение к ядру не инициируется (п.4).
         if (CurrentStep == OnboardingStep.Done && !_settings.OnboardingCompleted)
         {
             ApplyWizardSettings();
@@ -239,6 +251,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
 
     private void Finish()
     {
+        CompletedViaFinish = true; // п.4: App инициирует подключение к ядру после «Открыть Bypass Tray»
         ApplyWizardSettings();
         _controller.Finish(_settings, () => Finished?.Invoke());
         RaiseStepChanged();
@@ -264,11 +277,13 @@ public sealed class WizardViewModel : INotifyPropertyChanged
             if (hit.Found)
             {
                 CoreExeText = hit.Path!;
-                CoreVersionText = "версия: " + (hit.Version ?? "нет данных") + "; источник: " + hit.SourceText;
+                CoreVersionText = "версия: " + await ResolveCoreVersionAsync(hit) + "; источник: " + hit.SourceText;
                 CoreStatusText = "Ядро найдено: " + hit.Path;
             }
             else
             {
+                _coreVersionCache = null;
+                CoreVersionText = "версия: не определена (ядро не найдено)";
                 CoreStatusText = "bypass-manager.exe не найден — укажите его вручную.";
             }
             await CheckDaemonRespondingAsync();
@@ -281,6 +296,31 @@ public sealed class WizardViewModel : INotifyPropertyChanged
         {
             IsBusy = false;
         }
+    }
+
+    /// <summary>
+    /// Пакет C2 (п.1): честная версия найденного ядра — проба «bypass-manager.exe version»
+    /// (или «bypass-ctl version», если он рядом); при неудаче — причина («exe ответил ошибкой: …»),
+    /// а не «нет данных» без причины. Результат кэшируется на время мастера по пути EXE.
+    /// </summary>
+    private async Task<string> ResolveCoreVersionAsync(ComponentHit hit)
+    {
+        if (_coreVersionCache is { } cache && cache.Path == hit.Path)
+            return cache.Text;
+        string text;
+        try
+        {
+            var probe = await _coreVersionProbe.ProbeAsync(hit.Path!, CancellationToken.None);
+            text = probe.Version
+                ?? hit.Version // FileVersionInfo — запасной честный источник
+                ?? "не определена (exe ответил ошибкой: " + (probe.Error ?? "нет ответа") + ")";
+        }
+        catch (Exception ex)
+        {
+            text = "не определена (exe ответил ошибкой: " + ex.Message + ")";
+        }
+        _coreVersionCache = (hit.Path, text);
+        return text;
     }
 
     private async Task CheckDaemonRespondingAsync()
@@ -333,8 +373,14 @@ public sealed class WizardViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>Шаг «Проверка»: подключение и core.health; ошибка не блокирует переход.</summary>
-    private async Task RunCheckConnectionAsync()
+    /// <summary>
+    /// Шаг «Проверка»: подключение и core.health; ошибка не блокирует переход.
+    /// Пакет C2 (п.2): демон не запущен — клиент сам выполняет штатный запуск демона
+    /// (тот же путь, что и «Подключиться к ядру»: предложение + PrepareResult + Launch +
+    /// WaitForEndpointAsync), ждёт endpoint и выполняет проверку по-настоящему;
+    /// ошибка запуска (stderr демона) — честным текстом в строке «демон».
+    /// </summary>
+    public async Task RunCheckConnectionAsync()
     {
         IsBusy = true;
         StatusText = "Проверка подключения…";
@@ -349,13 +395,12 @@ public sealed class WizardViewModel : INotifyPropertyChanged
                 }
                 catch (CoreDaemonNotRunningException ex)
                 {
-                    rows.Add(new WizardCheckRow("демон", false,
-                        ex.Message + (string.IsNullOrWhiteSpace(_coreExeText)
-                            ? string.Empty
-                            : " Можно запустить: " + _coreExeText)));
-                    CheckRows = rows;
-                    StatusText = "Демон не отвечает — можно продолжить без подключения.";
-                    return;
+                    if (!await TryLaunchDaemonAsync(rows, ex.Message, CancellationToken.None))
+                    {
+                        CheckRows = rows;
+                        StatusText = "Демон не отвечает — можно продолжить без подключения.";
+                        return;
+                    }
                 }
             }
 
@@ -411,6 +456,32 @@ public sealed class WizardViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Пакет C2 (п.2): запуск демона, если он не запущен — штатный путь «Подключиться к ядру»:
+    /// путь найденного EXE — в шлюз (предложение запуска), RelaunchDaemonAsync выполняет
+    /// BuildProposal + PrepareResult + Launch + WaitForEndpointAsync и подключение.
+    /// Ошибка запуска (включая stderr демона) — честным текстом в строке «демон».
+    /// </summary>
+    private async Task<bool> TryLaunchDaemonAsync(List<WizardCheckRow> rows, string notRunningReason, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(CoreExeText))
+                _gateway.UpdateCoreExePath(CoreExeText);
+            await _gateway.RelaunchDaemonAsync(cancellationToken);
+            if (_gateway.IsConnected)
+                return true;
+            rows.Add(new WizardCheckRow("демон", false,
+                "Запуск демона не дал подключения (" + notRunningReason + ")."));
+            return false;
+        }
+        catch (Exception launchEx)
+        {
+            rows.Add(new WizardCheckRow("демон", false, "Не удалось запустить демон: " + launchEx.Message));
+            return false;
+        }
+    }
+
     private void BuildSummary()
     {
         SummaryText =
@@ -426,7 +497,12 @@ public sealed class WizardViewModel : INotifyPropertyChanged
                 + "в разделе «Маршруты → Профили» (профиль подключения не меняется).";
     }
 
-    private async Task RunAdoptAsync(string componentId)
+    /// <summary>
+    /// «Использовать»: источник ищется честно (пакет C2, п.3) — «найдено на ПК»/«каталог
+    /// компонентов приложения»/«комплект ядра» по факту поиска; «ручной выбор» остаётся
+    /// только за «Указать файл…» (ComponentFilePickedAsync).
+    /// </summary>
+    public async Task RunAdoptAsync(string componentId)
     {
         var row = ComponentRows.FirstOrDefault(r => r.ComponentId == componentId);
         if (row?.Path is null)
@@ -435,7 +511,7 @@ public sealed class WizardViewModel : INotifyPropertyChanged
         try
         {
             await _installer.AdoptAsync(
-                new ComponentHit(componentId, true, row.Path, ComponentSource.Manual, row.Version, null, null),
+                new ComponentHit(componentId, true, row.Path, row.Source, row.Version, null, null),
                 _settings, null, CancellationToken.None);
             await ScanComponentsAsync();
         }

@@ -17,7 +17,101 @@
                     </Style.Triggers>
                 </Style>
             </StackPanel.Style>
-            <TextBlock Text="Пользовательские профили маршрутизации" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <!-- Пакет C3 (пп.1–2): профиль подключения (сессии) и режим подключения (mode).
+                 Кнопка «Настроить» в шапке ведёт сюда при нехватке mode/active_profile. -->
+            <TextBlock Text="Профиль подключения (сеанс)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="Профиль подключения — активный сеанс (settings.profiles/active_profile); режим подключения — mode в настройках ядра. Без профиля и режима сеанс не запустится. Профили маршрутизации — отдельная сущность (ниже)."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
+            <!-- Пустой список: подсказка «без него сеанс не запустится» и кнопка создания. -->
+            <TextBlock Text="{Binding DataContext.ConnectionProfilesEmptyHint, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Warning}" Margin="0,0,0,4">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.ConnectionProfilesEmptyHint, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <ListBox Height="110" ItemsSource="{Binding DataContext.ConnectionProfiles, RelativeSource={RelativeSource AncestorType=Window}}"
+                     SelectedItem="{Binding DataContext.SelectedConnectionProfile, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontWeight="SemiBold">
+                                <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" ("/><Run Text="{Binding Id, Mode=OneWay}"/><Run Text=")"/>
+                            </TextBlock>
+                            <!-- Метка «Активен» — только из ответа ядра (active_profile). -->
+                            <TextBlock Margin="8,0,0,0" Foreground="{DynamicResource Success}" Text="Активен"
+                                       Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibleCollapsed}}"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <!-- Отложенное применение: profiles.apply при работающем сеансе. -->
+            <TextBlock Text="{Binding DataContext.ConnectionProfilesPendingText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Warning}" FontSize="11" Margin="0,4,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.ConnectionProfilesPendingText, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <WrapPanel Margin="0,4,0,0">
+                <Button Content="Применить" Padding="10,4" Margin="0,0,4,0"
+                        Command="{Binding DataContext.ApplyConnectionProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="Сделать выбранный профиль подключения активным (profiles.apply); активный профиль не применяется"/>
+                <Button Content="Обновить" Padding="10,4"
+                        Command="{Binding DataContext.RefreshConnectionProfilesCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ToolTip="Перечитать профили подключения и режим (profiles.list)"/>
+            </WrapPanel>
+            <!-- Создание профиля подключения: название; идентификатор составляется транслитом. -->
+            <TextBlock Text="Новый профиль подключения" FontWeight="SemiBold" Margin="0,8,0,2"/>
+            <TextBlock Text="Название (идентификатор составляется из названия: латиница/цифры/дефис, уникальный)."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,2"/>
+            <TextBox Style="{StaticResource InputField}"
+                     Text="{Binding DataContext.NewConnectionProfileName, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"
+                     ToolTip="Например: Работа"/>
+            <TextBlock Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,2,0,0">
+                <Run Text="Идентификатор: "/><Run Text="{Binding DataContext.NewConnectionProfileIdPreview, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}"/>
+            </TextBlock>
+            <Button Content="Создать профиль…" Padding="10,4" Margin="0,4,0,0" HorizontalAlignment="Left"
+                    Command="{Binding DataContext.CreateConnectionProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                    ToolTip="settings.patch полным списком профилей подключения (текущие + новый)"/>
+            <!-- Режим подключения (mode) — п.2 ТЗ; не путать с автоматикой (экран «Автоматика»). -->
+            <TextBlock Text="Режим подключения (mode)" FontWeight="SemiBold" Margin="0,10,0,2"/>
+            <TextBlock Text="Режим подключения сеанса (settings.mode) — не путать с режимом автоматики (экран «Автоматика»)."
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,2"/>
+            <ComboBox ItemsSource="{Binding DataContext.ConnectionModeOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                      DisplayMemberPath="Label" SelectedValuePath="Id"
+                      SelectedValue="{Binding DataContext.SelectedConnectionModeId, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"
+                      ToolTip="Режим подключения: blocked — блокирующий, all — весь трафик через VPN"/>
+            <TextBlock Text="{Binding DataContext.ConnectionModeCurrentText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" FontSize="11" Margin="0,2,0,0"/>
+            <Button Content="Сохранить режим" Padding="10,4" Margin="0,4,0,0" HorizontalAlignment="Left"
+                    Command="{Binding DataContext.SaveConnectionModeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                    ToolTip="settings.patch с mode и свежей ревизией"/>
+            <TextBlock Text="{Binding DataContext.ConnectionProfilesStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
+            <TextBlock Text="{Binding DataContext.ConnectionProfilesErrorText, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Error}" Margin="0,4,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding DataContext.ConnectionProfilesErrorText, RelativeSource={RelativeSource AncestorType=Window}}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <TextBlock Text="Пользовательские профили маршрутизации" FontWeight="SemiBold" Margin="0,12,0,4"/>
             <TextBlock Text="Профиль — набор правил маршрутизации. «Активен» показывается по ответу ядра: профиль применяется кнопкой «Применить» только после «Сохранить»."
                        TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,0,0,6"/>
             <!-- Слева — список профилей и создание; справа — правила и пошаговая форма.
@@ -107,9 +201,9 @@
                                TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0"/>
 
                     <!-- Создание: достаточно названия, идентификатор составляется автоматически.
-                         Пакет 4: явно «профиль маршрутизации» — профиль подключения (сеанс) не создаётся и не меняется. -->
+                         Пакет 4: явно «профиль маршрутизации»; профиль подключения — в секции выше (пакет C3). -->
                     <TextBlock Text="Новый профиль маршрутизации" FontWeight="SemiBold" Margin="0,10,0,2"/>
-                    <TextBlock Text="Создаётся профиль маршрутизации (правила, routing_active). Профиль подключения — активный сеанс (state.profiles/active_profile) — не создаётся и не меняется."
+                    <TextBlock Text="Создаётся профиль маршрутизации (правила, routing_active). Профиль подключения (сеанс) — в секции «Профиль подключения» выше."
                                TextWrapping="Wrap" Foreground="{DynamicResource Text.Tertiary}" FontSize="11" Margin="0,2,0,0"/>
                     <TextBlock Text="Название" FontSize="11" Foreground="{DynamicResource Text.Tertiary}"/>
                     <TextBox Style="{StaticResource InputField}"
