@@ -11,3 +11,7 @@ logs/
 .vs/
 .idea/
 *.user
+
+# Rust workspace
+/target
+artifacts/rust/
