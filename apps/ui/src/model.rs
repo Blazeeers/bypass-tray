@@ -1629,6 +1629,192 @@ pub fn export_csv(rows: &[EventRow10]) -> String {
     out
 }
 
+/// Узел дерева состояния экрана 11 (ТЗ R19): путь (ключи через точку),
+/// заголовок, подпись, глубина (отступ 16 DIP), вид (0 — примитив, 1 —
+/// объект, 2 — массив), раскрытие и правый элемент (0 — текст, 1 — кнопка
+/// «Открыть»; текст — акцентом или вторичным).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node11 {
+    pub path: String,
+    pub title: String,
+    pub subtitle: String,
+    pub depth: usize,
+    pub kind: u8,
+    pub expanded: bool,
+    pub right_kind: u8,
+    pub right_accent: bool,
+    pub right_text: String,
+}
+
+/// Выбранное значение экрана 11 для правой панели: путь, тип и значение.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selected11 {
+    pub path: String,
+    pub type_label: String,
+    pub value: String,
+}
+
+/// Узлы дерева по умолчанию (эталон 11.png): `routing.state` и `automation`
+/// раскрыты, выбран примитив `preset`.
+pub const SCREEN11_DEFAULT_EXPANDED: [&str; 2] = ["routing.state", "routing.state.automation"];
+pub const SCREEN11_DEFAULT_SELECTED: &str = "routing.state.automation.preset";
+
+/// Источник дерева экрана 11 (ТЗ R19): кэш `routing.state` (REAL); без
+/// него — фикстура `fixtures::screen_11` (FIXTURE).
+pub fn screen_11_tree(data: &UiData) -> Value {
+    match data.get("routing.state") {
+        Some(value) => json!({"routing.state": value}),
+        None => crate::fixtures::screen_11()["tree"].clone(),
+    }
+}
+
+/// Подпись узла по ключу (ТЗ R19): неизвестный ключ — без подписи.
+fn description_11(key: &str) -> &'static str {
+    match key {
+        "routing.state" => "Состояние маршрутизации",
+        "automation" => "Настройки автоматизации",
+        "preset" => "Выбранный режим",
+        "custom" => "Есть свои изменения",
+        "pool" => "Узлы",
+        "nodes" => "Узлы пула",
+        "state" => "Состояние сеанса",
+        "session" => "Состояние",
+        "profile" => "Профиль",
+        "id" => "Идентификатор",
+        "name" => "Имя",
+        "mode" => "Режим",
+        "active_profile" => "Активный профиль",
+        "config_rev" => "Ревизия конфигурации",
+        "rules_applied" => "Применённых правил",
+        _ => "",
+    }
+}
+
+/// Тип значения (ТЗ R19): Строка / Логическое / Число / Объект / Массив / Null.
+pub fn value_type_11(value: &Value) -> &'static str {
+    match value {
+        Value::String(_) => "Строка",
+        Value::Bool(_) => "Логическое",
+        Value::Number(_) => "Число",
+        Value::Object(_) => "Объект",
+        Value::Array(_) => "Массив",
+        Value::Null => "Null",
+    }
+}
+
+/// Значение для дерева и правой панели: примитив — как есть (bool/число —
+/// текстом), объект — «Объект», массив — «Массив N», null — «Null».
+pub fn value_text_11(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::Object(_) => "Объект".to_string(),
+        Value::Array(items) => format!("Массив {}", items.len()),
+        Value::Null => "Null".to_string(),
+    }
+}
+
+fn walk_11(json: &Value, path: &str, depth: usize, expanded: &[String], out: &mut Vec<Node11>) {
+    let Some(object) = json.as_object() else {
+        return;
+    };
+    for (key, value) in object {
+        let child_path = if path.is_empty() {
+            key.clone()
+        } else {
+            format!("{path}.{key}")
+        };
+        let expandable = value.is_object() || value.is_array();
+        let is_expanded = expandable && expanded.iter().any(|path| path == &child_path);
+        let (right_kind, right_accent, right_text) = if !expandable {
+            (0, value.is_string(), value_text_11(value))
+        } else if !is_expanded {
+            (1, false, String::new())
+        } else if depth == 0 {
+            (0, true, "Открыто".to_string())
+        } else {
+            (0, false, value_text_11(value))
+        };
+        out.push(Node11 {
+            path: child_path.clone(),
+            title: key.clone(),
+            subtitle: description_11(key).to_string(),
+            depth,
+            kind: if !expandable {
+                0
+            } else if value.is_object() {
+                1
+            } else {
+                2
+            },
+            expanded: is_expanded,
+            right_kind,
+            right_accent,
+            right_text,
+        });
+        if expandable && is_expanded {
+            walk_11(value, &child_path, depth + 1, expanded, out);
+        }
+    }
+}
+
+/// Видимые строки дерева (ТЗ R19): ключи JSON-объекта с отступом по глубине;
+/// дочерние узлы видны только при раскрытых родителях.
+pub fn screen_11_rows(tree: &Value, expanded: &[String]) -> Vec<Node11> {
+    let mut out = Vec::new();
+    walk_11(tree, "", 0, expanded, &mut out);
+    out
+}
+
+/// Раскрыть/свернуть узел дерева по клику на строку-узел.
+pub fn screen_11_toggle(expanded: &mut Vec<String>, path: &str) {
+    match expanded.iter().position(|node| node == path) {
+        Some(index) => {
+            expanded.remove(index);
+        }
+        None => expanded.push(path.to_string()),
+    }
+}
+
+/// Кнопка «Открыть» (ТЗ R19): раскрыть узел и выбрать его.
+pub fn screen_11_open(expanded: &mut Vec<String>, selected: &mut Option<String>, path: &str) {
+    if !expanded.iter().any(|node| node == path) {
+        expanded.push(path.to_string());
+    }
+    *selected = Some(path.to_string());
+}
+
+/// Узел по пути (ключи через точку); `None` — пути нет в дереве. Ключ
+/// может сам содержать точку («routing.state»), поэтому шаг — самое
+/// длинное совпадение ключа с префиксом остатка пути.
+fn node_at_11<'a>(tree: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut node = tree;
+    let mut rest = path;
+    while !rest.is_empty() {
+        let object = node.as_object()?;
+        let head = (0..rest.len()).rev().find(|len| {
+            let tail = &rest[len + 1..];
+            (tail.is_empty() || tail.starts_with('.')) && object.contains_key(&rest[..=*len])
+        })?;
+        node = object.get(&rest[..=head])?;
+        let tail = &rest[head + 1..];
+        rest = if tail.is_empty() { "" } else { &tail[1..] };
+    }
+    Some(node)
+}
+
+/// Правая панель экрана 11 (ТЗ R19): путь, тип и значение выбранного узла;
+/// `None` — путь не выбран или отсутствует в дереве.
+pub fn screen_11_selected(tree: &Value, path: &str) -> Option<Selected11> {
+    let node = node_at_11(tree, path)?;
+    Some(Selected11 {
+        path: path.to_string(),
+        type_label: value_type_11(node).to_string(),
+        value: value_text_11(node),
+    })
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -2537,6 +2723,145 @@ mod tests {
             export_csv(&[secret]),
             "time,source,level,event,result\n[скрыто]\n"
         );
+    }
+
+    /// Экран 11: дерево из JSON — пути, глубины, виды и правые элементы
+    /// (эталон 11.png: routing.state раскрыт, automation раскрыт, pool свёрнут).
+    #[test]
+    fn screen_11_rows_build_tree_from_json() {
+        let tree = crate::fixtures::screen_11()["tree"].clone();
+        let expanded: Vec<String> = SCREEN11_DEFAULT_EXPANDED
+            .iter()
+            .map(|path| path.to_string())
+            .collect();
+        let rows = screen_11_rows(&tree, &expanded);
+        let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "routing.state",
+                "routing.state.automation",
+                "routing.state.automation.preset",
+                "routing.state.automation.custom",
+                "routing.state.pool",
+                "state",
+                "profile"
+            ]
+        );
+        assert_eq!(rows[0].depth, 0);
+        assert_eq!(rows[1].depth, 1);
+        assert_eq!(rows[2].depth, 2);
+        assert_eq!(rows[0].kind, 1);
+        assert_eq!(rows[2].kind, 0);
+        // Правый элемент: корень раскрыт — «Открыто» акцентом; automation —
+        // «Объект» вторичным; preset — значение акцентом; custom — вторичным;
+        // pool свёрнут — кнопка «Открыть».
+        assert_eq!(rows[0].right_text, "Открыто");
+        assert!(rows[0].right_accent);
+        assert_eq!(rows[0].right_kind, 0);
+        assert_eq!(rows[1].right_text, "Объект");
+        assert!(!rows[1].right_accent);
+        assert_eq!(rows[2].right_text, "automatic");
+        assert!(rows[2].right_accent);
+        assert_eq!(rows[3].right_text, "false");
+        assert!(!rows[3].right_accent);
+        assert_eq!(rows[4].right_kind, 1);
+        // Подписи узлов — как в эталоне.
+        assert_eq!(rows[0].subtitle, "Состояние маршрутизации");
+        assert_eq!(rows[1].subtitle, "Настройки автоматизации");
+        assert_eq!(rows[2].subtitle, "Выбранный режим");
+        assert_eq!(rows[3].subtitle, "Есть свои изменения");
+        assert_eq!(rows[4].subtitle, "Узлы");
+    }
+
+    /// Экран 11: раскрытие — свёрнутый корень скрывает детей; toggle и open.
+    #[test]
+    fn screen_11_toggle_and_open() {
+        let tree = crate::fixtures::screen_11()["tree"].clone();
+        let mut expanded: Vec<String> = SCREEN11_DEFAULT_EXPANDED
+            .iter()
+            .map(|path| path.to_string())
+            .collect();
+        let rows = screen_11_rows(&tree, &expanded);
+        assert_eq!(rows.len(), 7);
+        screen_11_toggle(&mut expanded, "routing.state");
+        let rows = screen_11_rows(&tree, &expanded);
+        let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+        assert_eq!(paths, ["routing.state", "state", "profile"]);
+        screen_11_toggle(&mut expanded, "routing.state");
+        assert_eq!(screen_11_rows(&tree, &expanded).len(), 7);
+        // «Открыть» раскрывает узел и выбирает его.
+        let mut selected = Some(SCREEN11_DEFAULT_SELECTED.to_string());
+        screen_11_open(&mut expanded, &mut selected, "routing.state.pool");
+        assert!(expanded.iter().any(|path| path == "routing.state.pool"));
+        assert_eq!(selected.as_deref(), Some("routing.state.pool"));
+        let rows = screen_11_rows(&tree, &expanded);
+        assert!(
+            rows.iter()
+                .any(|row| row.path == "routing.state.pool.nodes")
+        );
+    }
+
+    /// Экран 11: тип и значение по узлу — строка/логическое/число/объект/
+    /// массив/null; путь выбранного узла совпадает с JSON.
+    #[test]
+    fn screen_11_selected_path_and_types() {
+        let tree = crate::fixtures::screen_11()["tree"].clone();
+        let preset = screen_11_selected(&tree, SCREEN11_DEFAULT_SELECTED).unwrap();
+        assert_eq!(preset.path, "routing.state.automation.preset");
+        assert_eq!(preset.type_label, "Строка");
+        assert_eq!(preset.value, "automatic");
+        let custom = screen_11_selected(&tree, "routing.state.automation.custom").unwrap();
+        assert_eq!(custom.type_label, "Логическое");
+        assert_eq!(custom.value, "false");
+        assert_eq!(
+            screen_11_selected(&tree, "routing.state.pool")
+                .unwrap()
+                .type_label,
+            "Объект"
+        );
+        assert_eq!(
+            screen_11_selected(&tree, "routing.state.pool.nodes")
+                .unwrap()
+                .type_label,
+            "Массив"
+        );
+        assert_eq!(
+            screen_11_selected(&tree, "routing.state.pool.nodes")
+                .unwrap()
+                .value,
+            "Массив 3"
+        );
+        let number = json!({"count": 12});
+        assert_eq!(value_type_11(&number["count"]), "Число");
+        assert_eq!(value_text_11(&number["count"]), "12");
+        assert_eq!(value_type_11(&json!(null)), "Null");
+        assert_eq!(value_text_11(&json!(null)), "Null");
+        assert!(screen_11_selected(&tree, "routing.state.missing").is_none());
+    }
+
+    /// Экран 11: выбор строки-примитива заполняет правую панель (путь, тип,
+    /// значение); выбор свёрнутого узла «Открыть» — путь узла и его тип.
+    #[test]
+    fn screen_11_row_select_fills_right_panel() {
+        let tree = crate::fixtures::screen_11()["tree"].clone();
+        let expanded: Vec<String> = SCREEN11_DEFAULT_EXPANDED
+            .iter()
+            .map(|path| path.to_string())
+            .collect();
+        let rows = screen_11_rows(&tree, &expanded);
+        let preset_row = rows
+            .iter()
+            .find(|row| row.path == SCREEN11_DEFAULT_SELECTED)
+            .unwrap();
+        assert_eq!(preset_row.kind, 0);
+        let selected = screen_11_selected(&tree, &preset_row.path).unwrap();
+        assert_eq!(selected.path, "routing.state.automation.preset");
+        assert_eq!(selected.type_label, "Строка");
+        assert_eq!(selected.value, "automatic");
+        // Источник без кэша routing.state — фикстура (FIXTURE).
+        let data = UiData::default();
+        assert_eq!(screen_11_tree(&data), tree);
     }
 
     #[test]

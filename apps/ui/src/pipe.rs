@@ -154,6 +154,10 @@ pub struct Shared {
     pub screen10_stream: Vec<model::EventRow10>,
     pub screen10_stream_idx: usize,
     pub screen10_trickle_at: Option<std::time::Instant>,
+    /// Экран 11 (ТЗ R19): раскрытые узлы дерева состояния и выбранный путь
+    /// (None — ничего не выбрано).
+    pub screen11_expanded: Vec<String>,
+    pub screen11_selected: Option<String>,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -173,6 +177,11 @@ impl Shared {
             screen09_rows: model::screen_09_rows(),
             screen10_buffer: model::screen_10_rows(),
             screen10_stream: model::screen_10_stream(),
+            screen11_expanded: model::SCREEN11_DEFAULT_EXPANDED
+                .iter()
+                .map(|path| path.to_string())
+                .collect(),
+            screen11_selected: Some(model::SCREEN11_DEFAULT_SELECTED.to_string()),
             ..Default::default()
         }
     }

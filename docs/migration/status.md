@@ -23,6 +23,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R16 | 7d761a1 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 08 (dark+light), 01/02/03/04/05/06/07/40/14/18 | fmt: 0; clippy: 0; test: 195 passed (72 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=26760 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 08` (dark+light) и 01/02/03/04/05/06/07/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R17 | a731c01 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 09 (dark+light), 01/02/03/04/05/06/40/14/18 | fmt: 0; clippy: 0; test: 199 passed (76 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=34024 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 09` (dark+light) и 01/02/03/04/05/06/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R18 | 5ebd699 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 10 (dark+light), 01/02/03/04/05/06/09/40/14/18 | fmt: 0; clippy: 0; test: 202 passed (79 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=34220 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 10` (dark+light) и регрессия 01/02/03/04/05/06/09/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R19 | d4b5d64 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/{Cargo.toml,README.md}, Cargo.lock, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 11 (dark+light), 01/02/03/04/05/06/09/10/40/14/18 | fmt: 0; clippy: 0; test: 206 passed (83 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=14264 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 11` (dark+light) и регрессия 01/02/03/04/05/06/09/10/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -318,3 +319,28 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   таблицы занимает остаток высоты (19 строк требуют прокрутки), в эталоне под
   пятью строками пустой фон. (5) Уровень строки — цветная точка (ошибка/
   предупреждение), не колонка (ТЗ допускает).
+
+Примечания к R19:
+
+- Экран 11 «Маркеры»: дерево строится из JSON-объекта — кэш `routing.state`
+  (REAL, обёрнут в корень «routing.state»); без кэша — фикстура
+  `fixtures::screen_11` (FIXTURE; `--capture` всегда FIXTURE). Порядок ключей
+  — как в источнике: в `apps/ui/Cargo.toml` у serde_json включена фича
+  `preserve_order` (по умолчанию serde_json сортирует ключи как BTreeMap;
+  фича унифицируется на workspace — итерация по объектам в других крейтах не
+  зависит от порядка: сверено).
+- Правый элемент строки: корень раскрыт — акцентом «Открыто»; свёрнутый
+  раскрываемый узел — outlined-кнопка «Открыть» (раскрывает и выбирает);
+  раскрытый вложенный узел — вторичным тип «Объект»/«Массив N»; примитив —
+  значение (строки акцентом, bool/числа вторичным). Знаки ▼/▶ (U+25BC/U+25B6):
+  ▾/▸ в программном рендерере не отрисовываются (как R12).
+- «Копировать»/«Скопировать путь»: путь выбранного значения в буфер обмена
+  Win32 (CF_UNICODETEXT, `Win32_System_DataExchange`/`Ole`/`Memory`); буфер
+  недоступен — тост «Скопировано». Ничего не выбрано — молча (ТЗ случай не
+  описывает). Поле «Значение» для объекта/массива — «Объект»/«Массив N»
+  (ТЗ не задаёт значение для не-примитивов).
+- Отклонения от ТЗ/эталона 11.png: ширины панелей 2/3 и 1/3 контента (эталон
+  ≈830/435 при 1360 DIP, ТЗ — ≈630/330), как на экранах 09/10; левая панель
+  занимает остаток высоты (дерево прокручивается), в эталоне под пятью
+  строками пустой фон; подписи узлов — по ключу из встроенной карты
+  (`description_11`), неизвестный ключ — без подписи.

@@ -457,6 +457,102 @@ pub fn apply_screen_10(
     ui.set_s10_paused(data.paused);
 }
 
+/// Данные экрана 11 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_11(
+    ui: &AppShell,
+    rows: &[model::Node11],
+    selected: Option<&model::Selected11>,
+) {
+    let rows: Vec<crate::TreeNode11> = rows
+        .iter()
+        .map(|row| crate::TreeNode11 {
+            path: row.path.clone().into(),
+            title: row.title.clone().into(),
+            subtitle: row.subtitle.clone().into(),
+            depth: row.depth as i32,
+            kind: row.kind as i32,
+            expanded: row.expanded,
+            right_kind: row.right_kind as i32,
+            right_accent: row.right_accent,
+            right_text: row.right_text.clone().into(),
+        })
+        .collect();
+    ui.set_s11_rows(slint::ModelRc::from(rows.as_slice()));
+    match selected {
+        Some(selected) => {
+            ui.set_s11_selected(true);
+            ui.set_s11_path(selected.path.clone().into());
+            ui.set_s11_type(selected.type_label.clone().into());
+            ui.set_s11_value(selected.value.clone().into());
+        }
+        None => {
+            ui.set_s11_selected(false);
+            ui.set_s11_path(String::new().into());
+            ui.set_s11_type(String::new().into());
+            ui.set_s11_value(String::new().into());
+        }
+    }
+}
+
+/// Копирование строки в буфер обмена Windows (ТЗ R19 «Копировать»):
+/// CF_UNICODETEXT. `false` — буфер недоступен (вызывающий показывает тост
+/// «Скопировано»).
+fn copy_to_clipboard(text: &str) -> bool {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    };
+    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+    // SAFETY: вызовы буфера обмена Win32 с валидным дескриптором окна.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 || EmptyClipboard() == 0 {
+            CloseClipboard();
+            return false;
+        }
+        let encoded: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let handle = GlobalAlloc(GMEM_MOVEABLE, encoded.len() * 2);
+        let result = if handle.is_null() {
+            false
+        } else {
+            let ptr = GlobalLock(handle) as *mut u16;
+            if ptr.is_null() {
+                GlobalFree(handle);
+                false
+            } else {
+                std::ptr::copy_nonoverlapping(encoded.as_ptr(), ptr, encoded.len());
+                GlobalUnlock(handle);
+                // При успехе владение дескриптором переходит буферу обмена.
+                if SetClipboardData(CF_UNICODETEXT.into(), handle).is_null() {
+                    GlobalFree(handle);
+                    false
+                } else {
+                    true
+                }
+            }
+        };
+        CloseClipboard();
+        result
+    }
+}
+
+/// «Копировать»/«Скопировать путь» (ТЗ R19): путь выбранного значения в
+/// буфер обмена; ничего не выбрано — молча; буфер недоступен — тост
+/// «Скопировано».
+fn copy_selected_path(shared: &mut pipe::Shared) {
+    let Some(path) = shared.screen11_selected.as_deref() else {
+        return;
+    };
+    let copied = copy_to_clipboard(path);
+    shared.toast = if copied {
+        "Путь скопирован".to_string()
+    } else {
+        "Скопировано".to_string()
+    };
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -1137,6 +1233,55 @@ fn main() {
         }
     });
 
+    // Экран 11 (ТЗ R19): «Обновить» перечитывает routing.state и тостом
+    // подтверждает; клик по строке раскрывает узел или выбирает примитив;
+    // «Открыть» раскрывает и выбирает; «Копировать» — путь в буфер обмена.
+    let shared_s11 = Arc::clone(&shared);
+    ui.on_s11_refresh(move || {
+        let mut shared = shared_s11.lock().unwrap();
+        shared.toast = "Обновлено".to_string();
+        shared
+            .queue
+            .push_back(QueuedIntent::Query("routing.state".to_string()));
+    });
+    let shared_s11 = Arc::clone(&shared);
+    ui.on_s11_row_clicked(move |index| {
+        let mut shared = shared_s11.lock().unwrap();
+        let tree = model::screen_11_tree(&shared.data);
+        let rows = model::screen_11_rows(&tree, &shared.screen11_expanded);
+        let Some(row) = rows.get(index.max(0) as usize) else {
+            return;
+        };
+        if row.kind != 0 {
+            model::screen_11_toggle(&mut shared.screen11_expanded, &row.path);
+        } else {
+            shared.screen11_selected = Some(row.path.clone());
+        }
+    });
+    let shared_s11 = Arc::clone(&shared);
+    ui.on_s11_open(move |index| {
+        let mut shared = shared_s11.lock().unwrap();
+        let tree = model::screen_11_tree(&shared.data);
+        let rows = model::screen_11_rows(&tree, &shared.screen11_expanded);
+        let Some(row) = rows.get(index.max(0) as usize) else {
+            return;
+        };
+        let pipe::Shared {
+            screen11_expanded,
+            screen11_selected,
+            ..
+        } = &mut *shared;
+        model::screen_11_open(screen11_expanded, screen11_selected, &row.path);
+    });
+    let shared_s11 = Arc::clone(&shared);
+    ui.on_s11_copy(move || {
+        copy_selected_path(&mut shared_s11.lock().unwrap());
+    });
+    let shared_s11 = Arc::clone(&shared);
+    ui.on_s11_copy_path(move || {
+        copy_selected_path(&mut shared_s11.lock().unwrap());
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1426,6 +1571,9 @@ fn main() {
                 // Экран 10: вкладка «События» без заглушки.
                 let show10 = stub.is_empty() && screen == "10";
                 ui.set_show_10(show10);
+                // Экран 11: вкладка «Маркеры» без заглушки.
+                let show11 = stub.is_empty() && screen == "11";
+                ui.set_show_11(show11);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1645,6 +1793,17 @@ fn main() {
                         model::screen_10_source_label(shared.screen10_source),
                         model::screen_10_level_label(shared.screen10_level),
                     );
+                }
+                // Данные экрана 11: дерево из кэша routing.state (REAL), без
+                // него — фикстура (FIXTURE); раскрытие и выбор — локальные.
+                if show11 {
+                    let tree = model::screen_11_tree(&shared.data);
+                    let rows = model::screen_11_rows(&tree, &shared.screen11_expanded);
+                    let selected = shared
+                        .screen11_selected
+                        .as_deref()
+                        .and_then(|path| model::screen_11_selected(&tree, path));
+                    apply_screen_11(&ui, &rows, selected.as_ref());
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

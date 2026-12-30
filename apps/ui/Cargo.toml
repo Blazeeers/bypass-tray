@@ -13,7 +13,9 @@ path = "src/main.rs"
 ipc-bridge = { path = "../../crates/ipc-bridge" }
 state = { path = "../../crates/state", default-features = false }
 serde = { workspace = true }
-serde_json = { workspace = true }
+# `preserve_order`: порядок ключей JSON как в источнике (дерево экрана 11
+# повторяет эталон; serde_json по умолчанию сортирует ключи).
+serde_json = { workspace = true, features = ["preserve_order"] }
 tokio = { workspace = true }
 slint = { version = "1.19.1", default-features = false, features = [
     "compat-1-2",
@@ -33,6 +35,11 @@ windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Threading",
     "Win32_Graphics_Gdi",
+    # Буфер обмена экрана 11 («Копировать путь», ТЗ R19): CF_UNICODETEXT
+    # живёт в System::Ole, GlobalFree — в Foundation.
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
 ] }
 
 [build-dependencies]

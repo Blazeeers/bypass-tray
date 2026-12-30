@@ -308,6 +308,34 @@ pub fn screen_10() -> Value {
     })
 }
 
+/// Данные экрана 11 «Маркеры» (FIXTURE, ТЗ R19): JSON-дерево последнего
+/// снимка ядра (ключи верхнего уровня — строки дерева: пример эталона 11.png
+/// `routing.state` с `automation`/`pool` и дополнительные ветки `state` и
+/// `profile`) и порядок ключей как в эталоне (serde_json с `preserve_order`).
+/// Реальных методов дерева состояния в контракте нет — источник только здесь;
+/// в живом режиме дерево строится из кэша `routing.state` (REAL).
+pub fn screen_11() -> Value {
+    json!({
+        "tree": {
+            "routing.state": {
+                "automation": {
+                    "preset": "automatic",
+                    "custom": false
+                },
+                "pool": {
+                    "nodes": [
+                        {"id": "node-1", "name": "Узел 1"},
+                        {"id": "node-2", "name": "Узел 2"},
+                        {"id": "node-3", "name": "Узел 3"}
+                    ]
+                }
+            },
+            "state": {"session": "running"},
+            "profile": {"id": "povsednevny"}
+        }
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {

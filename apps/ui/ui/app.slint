@@ -3856,6 +3856,269 @@ component Screen10 inherits Rectangle {
     }
 }
 
+// Узел дерева состояния экрана 11 (ТЗ R19): путь, заголовок, подпись,
+// глубина (отступ 16 DIP), вид (0 — примитив, 1 — объект, 2 — массив),
+// раскрытие и правый элемент (0 — текст акцентом/вторичным, 1 — кнопка).
+export struct TreeNode11 {
+    path: string,
+    title: string,
+    subtitle: string,
+    depth: int,
+    kind: int,
+    expanded: bool,
+    right-kind: int,
+    right-accent: bool,
+    right-text: string,
+}
+
+// Поле-рамка экрана 11 (ТЗ R19): вложенный фон, рамка 1, радиус 10,
+// высота 36, текст 14.
+component Field11 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> text;
+    height: 36px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.text;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 14px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}
+
+// Экран 11 «Маркеры» (ТЗ R19): заголовок с «Обновить»/«Копировать», панель
+// «Дерево состояния» (строки с отступами по глубине и разделителями) и
+// панель «Выбранное значение» (путь/тип/значение + «Скопировать путь»).
+component Screen11 inherits Rectangle {
+    in property <bool> dark;
+    in property <[TreeNode11]> rows;
+    in property <string> path;
+    in property <string> type-label;
+    in property <string> value;
+    in property <bool> selected;
+    callback refresh();
+    callback copy();
+    callback copy-path();
+    callback row-clicked(int);
+    callback open(int);
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Маркеры";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Для разработчика · значения последнего снимка ядра";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                alignment: LayoutAlignment.center;
+                spacing: 10px;
+                ActionButton {
+                    text: "Обновить";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.refresh(); }
+                }
+                ActionButton {
+                    text: "Копировать";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.copy(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 1;
+            // Левая панель: дерево состояния со строками и разделителями.
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Дерево состояния";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 0;
+                            for r[idx] in root.rows : Rectangle {
+                                height: 64px;
+                                TouchArea {
+                                    clicked => { root.row-clicked(idx); }
+                                }
+                                VerticalLayout {
+                                    spacing: 0;
+                                    HorizontalLayout {
+                                    vertical-stretch: 1;
+                                    padding-left: 12px + r.depth * 16px;
+                                    padding-right: 12px;
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 4px;
+                                        alignment: LayoutAlignment.center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            cross-axis-alignment: center;
+                                            if r.kind != 0 : Text {
+                                                text: r.expanded ? "▼" : "▶";
+                                                width: 12px;
+                                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                                font-family: "Segoe UI";
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                            }
+                                            if r.kind == 0 : Rectangle { width: 12px; }
+                                            Text {
+                                                text: r.title;
+                                                color: dark ? Palette.dark-text : Palette.light-text;
+                                                font-family: "Segoe UI";
+                                                font-size: 15px;
+                                                font-weight: 600;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        if r.subtitle != "" : Text {
+                                            text: r.subtitle;
+                                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                            font-family: "Segoe UI";
+                                            font-size: 12px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    if r.right-kind == 1 : ActionButton {
+                                        text: "Открыть";
+                                        dark: root.dark;
+                                        outlined: true;
+                                        btn-height: 36px;
+                                        clicked => { root.open(idx); }
+                                    }
+                                    if r.right-kind == 0 : Text {
+                                        text: r.right-text;
+                                        color: r.right-accent
+                                            ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                            : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                                        font-family: "Segoe UI";
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+                                    }
+                                    if idx < root.rows.length - 1 : Divider { dark: root.dark; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Правая панель: выбранное значение (путь/тип/значение).
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Выбранное значение";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        if root.selected : VerticalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: "Путь";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                            }
+                            Field11 {
+                                dark: root.dark;
+                                text: root.path;
+                            }
+                            Text {
+                                text: "Тип";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                            }
+                            Field11 {
+                                dark: root.dark;
+                                text: root.type-label;
+                            }
+                            Text {
+                                text: "Значение";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                            }
+                            Field11 {
+                                dark: root.dark;
+                                text: root.value;
+                            }
+                            ActionButton {
+                                text: "Скопировать путь";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.copy-path(); }
+                            }
+                        }
+                        if !root.selected : Text {
+                            text: "Выберите значение в дереве";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -4006,6 +4269,13 @@ export component AppShell inherits Window {
     in property <bool> s10-level-modal: false;
     in property <bool> s10-export-modal: false;
     in property <string> s10-export-preview: "";
+    // Экран 11 «Маркеры».
+    in property <bool> show-11: false;
+    in property <[TreeNode11]> s11-rows: [];
+    in property <string> s11-path: "";
+    in property <string> s11-type: "";
+    in property <string> s11-value: "";
+    in property <bool> s11-selected: false;
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -4076,6 +4346,11 @@ export component AppShell inherits Window {
     callback s10-export-open();
     callback s10-export-download();
     callback s10-export-close();
+    callback s11-refresh();
+    callback s11-copy();
+    callback s11-copy-path();
+    callback s11-row-clicked(int);
+    callback s11-open(int);
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -4361,7 +4636,20 @@ export component AppShell inherits Window {
                     reset-filters => { root.s10-reset-filters(); }
                     export-open => { root.s10-export-open(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && root.show-11 : Screen11 {
+                    dark: root.dark;
+                    rows: root.s11-rows;
+                    path: root.s11-path;
+                    type-label: root.s11-type;
+                    value: root.s11-value;
+                    selected: root.s11-selected;
+                    refresh => { root.s11-refresh(); }
+                    copy => { root.s11-copy(); }
+                    copy-path => { root.s11-copy-path(); }
+                    row-clicked(idx) => { root.s11-row-clicked(idx); }
+                    open(idx) => { root.s11-open(idx); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

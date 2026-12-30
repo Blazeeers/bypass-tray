@@ -42,6 +42,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "08"
             | "09"
             | "10"
+            | "11"
             | "40"
             | "14"
             | "18"
@@ -315,6 +316,22 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_09(&ui, &data, hidden, false, false);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "11" => {
+            nav.set_section(3);
+            nav.set_developer(true);
+            nav.set_tab(2);
+            ui.set_show_11(true);
+            // Дерево — фикстура (FIXTURE): кэша чтений в capture-режиме нет.
+            let tree = model::screen_11_tree(&crate::data::UiData::default());
+            let expanded: Vec<String> = model::SCREEN11_DEFAULT_EXPANDED
+                .iter()
+                .map(|path| path.to_string())
+                .collect();
+            let rows = model::screen_11_rows(&tree, &expanded);
+            let selected = model::screen_11_selected(&tree, model::SCREEN11_DEFAULT_SELECTED);
+            crate::apply_screen_11(&ui, &rows, selected.as_ref());
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         "40" => {
             nav.set_section(0);
             let snapshot = fixtures::snapshot_stopped();
@@ -383,8 +400,8 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
                 });
             });
         }
-        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "40" | "14"
-        | "18" => {
+        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "40"
+        | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window
