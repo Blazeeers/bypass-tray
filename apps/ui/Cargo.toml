@@ -43,6 +43,9 @@ windows-sys = { workspace = true, features = [
     # Время последнего снимка экрана 35 (ТЗ R31): FileTimeToSystemTime и
     # SystemTimeToTzSpecificLocalTime для ЧЧ:ММ в локальной таймзоне.
     "Win32_System_Time",
+    # Экран 25 (ТЗ R35): проверка «окно видно и не свёрнуто» —
+    # IsWindowVisible/IsIconic.
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]

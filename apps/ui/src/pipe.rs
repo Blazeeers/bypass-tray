@@ -212,6 +212,21 @@ pub struct Shared {
     /// Экран 24 «Настроить главную» (ТЗ R27): локальная раскладка главной
     /// (пресет, плитки, библиотека, флаг изменений); сетевых команд нет.
     pub home24: model::Screen24Data,
+    /// Экран 25 «Трафик» (ТЗ R35): локальный вид переключателя (0 — Схема,
+    /// 1 — Трафик), история скорости, потоки последнего `connections.list`,
+    /// флаг чтения в полёте, признаки «окно видно» и «экран активен»,
+    /// накопленные байты и момент старта отсчёта.
+    pub screen01_view: usize,
+    pub traffic_history: crate::traffic::SpeedHistory,
+    pub traffic_flows: Vec<crate::traffic::FlowSample>,
+    pub traffic_inflight: bool,
+    pub traffic_poll: bool,
+    pub traffic_view_active: bool,
+    pub traffic_rx_total: u64,
+    pub traffic_tx_total: u64,
+    pub traffic_started: Option<std::time::Instant>,
+    pub traffic_last_at: Option<std::time::Instant>,
+    pub traffic_path_selected: Option<usize>,
     /// Экран 28 «Сценарии» (ТЗ R28): локальный список сценариев (флаг
     /// изменений, баннер восстановления); сетевых команд нет.
     pub screen28: model::Screen28Data,
@@ -334,6 +349,7 @@ async fn client_peek(
         .send_hello("BypassTrayUI", env!("CARGO_PKG_VERSION"))
         .await?;
     let mut tick = tokio::time::interval(Duration::from_millis(50));
+    let mut traffic_tick = tokio::time::interval(Duration::from_secs(1));
     let mut last_seq: Option<u64> = None;
     let mut pending: HashMap<String, PendingQuery> = HashMap::new();
     let counter = AtomicU64::new(0);
@@ -438,6 +454,14 @@ async fn client_peek(
                         // Ответ на запрос чтения: метод из реестра полёта.
                         if let Some(query) = pending.remove(&id) {
                             let mut shared = shared.lock().unwrap();
+                            // Экран 25 (ТЗ R35): чтение закрыто — флаг
+                            // полёта снят; успешный ответ уходит в историю.
+                            if query.method == "connections.list" {
+                                shared.traffic_inflight = false;
+                                if let QueryOutcome::Ok { value } = &result {
+                                    traffic_ingest(&mut shared, value);
+                                }
+                            }
                             // «Обновить список» экрана 08: тост по итогу
                             // запроса modules.list.
                             let refresh =
@@ -489,8 +513,62 @@ async fn client_peek(
                 }
                 drain_intents(&mut client, shared, &mut pending, &counter).await?;
             }
+            _ = traffic_tick.tick() => {
+                // Экран 25 (ТЗ R35): `connections.list` раз в секунду,
+                // только пока экран видим, окно не свёрнуто и нет чтения
+                // в полёте (флаг `traffic_inflight`).
+                let send = {
+                    let shared = shared.lock().unwrap();
+                    shared.traffic_view_active && shared.traffic_poll && !shared.traffic_inflight
+                };
+                if send {
+                    shared.lock().unwrap().traffic_inflight = true;
+                    let id = query_id(&counter);
+                    pending.insert(
+                        id.clone(),
+                        PendingQuery {
+                            method: "connections.list".to_string(),
+                            sent_at: Instant::now(),
+                        },
+                    );
+                    client
+                        .send_query(&id, "connections.list", &Value::Null)
+                        .await?;
+                }
+            }
         }
     }
+}
+
+/// Экран 25 (ТЗ R35): приём `connections.list` в историю скорости. Формат
+/// ядра описан не полностью: накопленные `rx_bytes`/`tx_bytes` — счётчики;
+/// иначе скорости потоков копятся как байты в секунду.
+pub fn traffic_ingest(shared: &mut Shared, value: &Value) {
+    shared.traffic_flows = model::traffic_connections_flows(value);
+    let now_at = std::time::Instant::now();
+    let started = shared
+        .traffic_started
+        .get_or_insert(now_at)
+        .elapsed()
+        .as_secs_f64();
+    let dt = shared
+        .traffic_last_at
+        .map(|at| now_at.duration_since(at).as_secs_f64())
+        .unwrap_or(0.0);
+    shared.traffic_last_at = Some(now_at);
+    let (rx_rate, tx_rate) = crate::traffic::sums(&shared.traffic_flows);
+    let (rx_total, tx_total) = match (value["rx_bytes"].as_u64(), value["tx_bytes"].as_u64()) {
+        (Some(rx), Some(tx)) => (rx, tx),
+        _ => (
+            shared.traffic_rx_total + (rx_rate * dt) as u64,
+            shared.traffic_tx_total + (tx_rate * dt) as u64,
+        ),
+    };
+    shared.traffic_rx_total = rx_total;
+    shared.traffic_tx_total = tx_total;
+    shared
+        .traffic_history
+        .push_point(started, rx_total, tx_total);
 }
 
 /// Один refresh на изменение снимка (смысловой `seq` — config_rev/session/

@@ -16,12 +16,15 @@ mod pipe;
 mod scenarios;
 mod single_instance;
 mod theme;
+mod traffic;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use args::{RendererChoice, ThemeChoice};
 use pipe::QueuedIntent;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
 
 slint::include_modules!();
 
@@ -446,6 +449,40 @@ pub fn apply_screen_24(ui: &AppShell, data: &model::Screen24Data) {
         .map(|tile| tile.title.clone().into())
         .collect();
     ui.set_s24_preview_tiles(preview.as_slice().into());
+}
+
+/// Данные экрана 25 из модели в свойства Slint (capture и опрос): сводки,
+/// ломаные графика, «По маршрутам», заметка и выделение строки.
+pub fn apply_screen_25(
+    ui: &AppShell,
+    data: &model::TrafficViewData,
+    view_idx: usize,
+    path_selected: Option<usize>,
+) {
+    ui.set_s25_view_idx(view_idx as i32);
+    let titles: Vec<slint::SharedString> = model::VIEW_TITLES
+        .iter()
+        .map(|title| (*title).into())
+        .collect();
+    ui.set_s25_view_titles(titles.as_slice().into());
+    ui.set_s25_rx(data.summary_rx.clone().into());
+    ui.set_s25_tx(data.summary_tx.clone().into());
+    ui.set_s25_count(data.flows_count.clone().into());
+    ui.set_s25_rx_path(data.rx_commands.clone().into());
+    ui.set_s25_tx_path(data.tx_commands.clone().into());
+    let rows: Vec<crate::PathRow25> = data
+        .by_path
+        .iter()
+        .map(|row| crate::PathRow25 {
+            name: row.name.clone().into(),
+            count: row.count.clone().into(),
+            mbps: row.mbps.clone().into(),
+        })
+        .collect();
+    ui.set_s25_by_path(slint::ModelRc::from(rows.as_slice()));
+    ui.set_s25_path_selected(path_selected.map_or(-1, |idx| idx as i32));
+    ui.set_s25_note(data.note.clone().into());
+    ui.set_s25_no_data(data.no_data);
 }
 
 /// Данные экрана 28 из модели в свойства Slint (capture и опрос).
@@ -1040,6 +1077,17 @@ fn main() {
 
     let ui = AppShell::new().expect("окно UI не создано");
     let window = ui.window();
+    // HWND окна как usize: проверка «окно видно и не свёрнуто» (экран 25,
+    // ТЗ R35) — скрытое окно не опрашивает connections.list; указатель не
+    // `Send`, а замыкание опроса должно им быть.
+    let hwnd = window
+        .window_handle()
+        .window_handle()
+        .ok()
+        .and_then(|raw| match raw.as_raw() {
+            RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as usize),
+            _ => None,
+        });
     ui.set_dark(dark);
     ui.set_sections(
         nav::SECTIONS
@@ -1248,11 +1296,35 @@ fn main() {
     ui.on_service_why(move |_| {
         shared_soon.lock().unwrap().toast = "Скоро".to_string();
     });
-    let shared_soon = Arc::clone(&shared);
+    // Переключатель вида экрана 01 (ТЗ R35): «Схема» — экран 01, «Трафик» —
+    // экран 25; «Таблица» и «Разбор» — тост «Скоро» (экраны не приняты).
+    let shared_view = Arc::clone(&shared);
     ui.on_view_picked(move |index| {
-        if index != 0 {
-            shared_soon.lock().unwrap().toast = "Скоро".to_string();
+        let mut shared = shared_view.lock().unwrap();
+        match index.max(0) as usize {
+            0 | 1 => shared.screen01_view = index.max(0) as usize,
+            _ => shared.toast = "Скоро".to_string(),
         }
+    });
+    // Экран 25 (ТЗ R35): тот же переключатель вида; клик по строке
+    // «По маршрутам» выделяет строку (показ без перехода).
+    let shared_view25 = Arc::clone(&shared);
+    ui.on_s25_view_picked(move |index| {
+        let mut shared = shared_view25.lock().unwrap();
+        match index.max(0) as usize {
+            0 | 1 => shared.screen01_view = index.max(0) as usize,
+            _ => shared.toast = "Скоро".to_string(),
+        }
+    });
+    let shared_path25 = Arc::clone(&shared);
+    ui.on_s25_path_picked(move |index| {
+        let mut shared = shared_path25.lock().unwrap();
+        let idx = index.max(0) as usize;
+        shared.traffic_path_selected = if shared.traffic_path_selected == Some(idx) {
+            None
+        } else {
+            Some(idx)
+        };
     });
     // Экран 03: выбор карточки — локальный; «Подробнее» открывает модалку
     // из каталога; «Применить» шлёт ApplyProfile с блокировкой до ack.
@@ -2473,6 +2545,12 @@ fn main() {
                     let _ = slint::quit_event_loop();
                     return;
                 }
+                // Экран 25 (ТЗ R35): скрытое или свёрнутое окно не
+                // опрашивает connections.list.
+                shared.traffic_poll = hwnd.is_none_or(|hwnd| unsafe {
+                    IsWindowVisible(hwnd as windows_sys::Win32::Foundation::HWND) != 0
+                        && IsIconic(hwnd as windows_sys::Win32::Foundation::HWND) == 0
+                });
                 let ui_model = shared.ui_model();
                 let snapshot = shared.snapshot.clone();
                 // Блокировка «Подключить» снимается при изменении сеанса.
@@ -2934,10 +3012,29 @@ fn main() {
                 } else {
                     None
                 };
-                ui.set_show_01(data01.is_some());
+                // Экран 25 «Трафик» (ТЗ R35): вид «Трафик» вкладки
+                // «Схема»; опрос connections.list живёт в потоке pipe и
+                // идёт только пока экран активен и окно не свёрнуто.
+                let view = model::view_kind(shared.screen01_view);
+                let show25 = data01.is_some() && view == model::ViewKind::Traffic;
+                shared.traffic_view_active = show25;
+                ui.set_show_01(data01.is_some() && view == model::ViewKind::Schema);
+                ui.set_show_25(show25);
                 if let Some(data) = data01 {
                     apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                     ui.set_disable_text(model::disable_scope_text(&data.paths).into());
+                }
+                if show25 {
+                    let fixture25 = fixtures::screen_25();
+                    let note = fixture25["note"].as_str().unwrap_or_default();
+                    let data25 =
+                        model::traffic_view(&shared.traffic_flows, &shared.traffic_history, note);
+                    apply_screen_25(
+                        &ui,
+                        &data25,
+                        shared.screen01_view,
+                        shared.traffic_path_selected,
+                    );
                 }
                 // Данные экрана 02: ожидание снимается при изменении сеанса;
                 // uptime — из снимка либо фикстура + прошедшее время с момента

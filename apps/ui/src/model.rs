@@ -4052,6 +4052,174 @@ pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
     issues
 }
 
+/// Вид экрана «Главная → Схема» (ТЗ R35): переключатель из четырёх
+/// сегментов; «Таблица» и «Разбор» — тост «Скоро» (экраны не приняты).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewKind {
+    Schema,
+    Traffic,
+    Table,
+    Explain,
+}
+
+/// Подписи сегментов переключателя вида.
+pub const VIEW_TITLES: [&str; 4] = ["Схема", "Трафик", "Таблица", "Разбор"];
+
+/// Вид по индексу сегмента.
+pub fn view_kind(index: usize) -> ViewKind {
+    match index {
+        1 => ViewKind::Traffic,
+        2 => ViewKind::Table,
+        3 => ViewKind::Explain,
+        _ => ViewKind::Schema,
+    }
+}
+
+/// Оси панели «Скорость · Мбит/с» (ТЗ R35): система координат `Path`
+/// (viewBox) и пределы осей — 0…60 с и 0…20 Мбит/с.
+pub const TRAFFIC_VB_W: f64 = 1000.0;
+pub const TRAFFIC_VB_H: f64 = 300.0;
+pub const TRAFFIC_MAX_MBPS: f64 = 20.0;
+pub const TRAFFIC_SPAN: f64 = 60.0;
+
+/// Строка панели «По маршрутам» (ТЗ R35): имя пути, число потоков и
+/// суммарная скорость Мбит/с.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathRow25 {
+    pub name: String,
+    pub count: String,
+    pub mbps: String,
+}
+
+/// Данные экрана 25 «Трафик» (ТЗ R35): сводки, команды ломаных графика,
+/// сводка по маршрутам, заметка и признак отсутствия данных («—», не 0).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrafficViewData {
+    pub summary_rx: String,
+    pub summary_tx: String,
+    pub flows_count: String,
+    pub rx_commands: String,
+    pub tx_commands: String,
+    pub by_path: Vec<PathRow25>,
+    pub note: String,
+    pub no_data: bool,
+}
+
+/// Поток фикстуры экрана 25: ключи `domain`/`path`/`rx_bps`/`tx_bps`.
+pub fn traffic_flows_from(fixture: &Value) -> Vec<crate::traffic::FlowSample> {
+    fixture["flows"]
+        .as_array()
+        .map(|flows| {
+            flows
+                .iter()
+                .map(|flow| crate::traffic::FlowSample {
+                    domain: flow["domain"].as_str().unwrap_or_default().to_string(),
+                    path: crate::traffic::PathKind::parse(
+                        flow["path"].as_str().unwrap_or_default(),
+                    ),
+                    rx_bps: flow["rx_bps"].as_f64().unwrap_or(0.0),
+                    tx_bps: flow["tx_bps"].as_f64().unwrap_or(0.0),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// История фикстуры экрана 25: точки `t`/`rx`/`tx`.
+pub fn traffic_history_from(fixture: &Value) -> crate::traffic::SpeedHistory {
+    let points = fixture["history"]
+        .as_array()
+        .map(|history| {
+            history
+                .iter()
+                .map(|point| crate::traffic::SpeedPoint {
+                    t_secs: point["t"].as_f64().unwrap_or(0.0),
+                    rx_mbps: point["rx"].as_f64().unwrap_or(0.0),
+                    tx_mbps: point["tx"].as_f64().unwrap_or(0.0),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    crate::traffic::SpeedHistory::from_points(points)
+}
+
+/// Поток из живого ответа `connections.list`: `mode` → путь; `blocked` —
+/// не поток (соединение заблокировано, в «Трафике» не показывается).
+pub fn traffic_connections_flows(value: &Value) -> Vec<crate::traffic::FlowSample> {
+    value["connections"]
+        .as_array()
+        .map(|connections| {
+            connections
+                .iter()
+                .filter(|connection| connection["mode"].as_str().unwrap_or_default() != "blocked")
+                .map(|connection| crate::traffic::FlowSample {
+                    domain: connection["domain"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    path: crate::traffic::PathKind::parse(
+                        connection["mode"].as_str().unwrap_or_default(),
+                    ),
+                    rx_bps: connection["rx_bps"].as_f64().unwrap_or(0.0),
+                    tx_bps: connection["tx_bps"].as_f64().unwrap_or(0.0),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Данные экрана 25: сводки и ломаные из истории, «По маршрутам» из
+/// потоков; пустой список или пустая история — «—» и «Нет данных».
+pub fn traffic_view(
+    flows: &[crate::traffic::FlowSample],
+    history: &crate::traffic::SpeedHistory,
+    note: &str,
+) -> TrafficViewData {
+    let no_data = flows.is_empty() || history.points.is_empty();
+    let (rx, tx) = crate::traffic::sums(flows);
+    TrafficViewData {
+        summary_rx: if no_data {
+            "—".to_string()
+        } else {
+            crate::traffic::format_mbps(rx)
+        },
+        summary_tx: if no_data {
+            "—".to_string()
+        } else {
+            crate::traffic::format_mbps(tx)
+        },
+        flows_count: if no_data {
+            "—".to_string()
+        } else {
+            flows.len().to_string()
+        },
+        rx_commands: crate::traffic::path_commands(
+            &history.points,
+            TRAFFIC_VB_W,
+            TRAFFIC_VB_H,
+            TRAFFIC_MAX_MBPS,
+            TRAFFIC_SPAN,
+        ),
+        tx_commands: crate::traffic::path_commands_tx(
+            &history.points,
+            TRAFFIC_VB_W,
+            TRAFFIC_VB_H,
+            TRAFFIC_MAX_MBPS,
+            TRAFFIC_SPAN,
+        ),
+        by_path: crate::traffic::by_path(flows)
+            .iter()
+            .map(|row| PathRow25 {
+                name: row.kind.label().to_string(),
+                count: crate::traffic::flows_count(row.count),
+                mbps: crate::traffic::format_mbps(row.rx_mbps),
+            })
+            .collect(),
+        note: note.to_string(),
+        no_data,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6471,5 +6639,53 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("ui.log")).unwrap();
         assert!(!text.contains("fixture-token"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Экран 25 (ТЗ R35): сводки 16 / 2 из фикстуры, маршруты 12 / 4,
+    /// ломаные непустые.
+    #[test]
+    fn traffic_view_fixture_sums() {
+        let fixture = crate::fixtures::screen_25();
+        let flows = traffic_flows_from(&fixture);
+        let history = traffic_history_from(&fixture);
+        let data = traffic_view(
+            &flows,
+            &history,
+            "Показаны только потоки, которые видит ядро.",
+        );
+        assert!(!data.no_data);
+        assert_eq!(data.summary_rx, "16,0");
+        assert_eq!(data.summary_tx, "2,0");
+        assert_eq!(data.flows_count, "3");
+        assert_eq!(data.by_path.len(), 2);
+        assert_eq!(data.by_path[0].name, "VPN");
+        assert_eq!(data.by_path[0].count, "2 потока");
+        assert_eq!(data.by_path[0].mbps, "12,0");
+        assert_eq!(data.by_path[1].name, "Напрямую");
+        assert_eq!(data.by_path[1].mbps, "4,0");
+        assert!(data.rx_commands.starts_with("M 0.0 "));
+        assert!(data.tx_commands.starts_with("M 0.0 "));
+    }
+
+    /// Пустой список потоков — «—» и «Нет данных» (не 0).
+    #[test]
+    fn traffic_view_no_data() {
+        let history = crate::traffic::SpeedHistory::new();
+        let data = traffic_view(&[], &history, "");
+        assert!(data.no_data);
+        assert_eq!(data.summary_rx, "—");
+        assert_eq!(data.summary_tx, "—");
+        assert_eq!(data.flows_count, "—");
+        assert!(data.by_path.is_empty());
+    }
+
+    /// Вид по индексу сегмента переключателя.
+    #[test]
+    fn view_kind_indices() {
+        assert_eq!(view_kind(0), ViewKind::Schema);
+        assert_eq!(view_kind(1), ViewKind::Traffic);
+        assert_eq!(view_kind(2), ViewKind::Table);
+        assert_eq!(view_kind(3), ViewKind::Explain);
+        assert_eq!(view_kind(9), ViewKind::Schema);
     }
 }
