@@ -233,6 +233,12 @@ pub struct Shared {
     pub table_sort: crate::traffic::SortColumn,
     pub table_sort_desc: bool,
     pub table_selected: Option<String>,
+    /// Экран 27 (ТЗ R37): выбранный шаг (None — выбор не задан), время
+    /// проверки («Повторить») и флаг ожидания ответа (время ставится
+    /// по моменту ответа `reachability.status`).
+    pub screen27_selected: Option<usize>,
+    pub screen27_checked_at: Option<String>,
+    pub screen27_retry_pending: bool,
     /// Экран 28 «Сценарии» (ТЗ R28): локальный список сценариев (флаг
     /// изменений, баннер восстановления); сетевых команд нет.
     pub screen28: model::Screen28Data,
@@ -467,6 +473,20 @@ async fn client_peek(
                                 if let QueryOutcome::Ok { value } = &result {
                                     traffic_ingest(&mut shared, value);
                                 }
+                            }
+                            // Экран 27 (ТЗ R37): «Повторить» — время
+                            // «Проверено» ставится по моменту ответа.
+                            if query.method == "reachability.status"
+                                && shared.screen27_retry_pending
+                            {
+                                shared.screen27_retry_pending = false;
+                                let secs = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_secs();
+                                shared.screen27_checked_at =
+                                    Some(model::format_clock_secs_local(secs));
+                                shared.toast = "Проверено".to_string();
                             }
                             // «Обновить список» экрана 08: тост по итогу
                             // запроса modules.list.

@@ -531,6 +531,39 @@ pub fn apply_screen_26(ui: &AppShell, data: &model::Screen26Data, view_idx: usiz
     ui.set_s26_sel_tx(sel_tx.into());
 }
 
+/// Данные экрана 27 из модели в свойства Slint (capture и опрос): шаги
+/// со статусами, выбор и переключатель вида.
+pub fn apply_screen_27(ui: &AppShell, data: &model::ExplainViewData, view_idx: usize) {
+    ui.set_s27_view_idx(view_idx as i32);
+    let titles: Vec<slint::SharedString> = model::VIEW_TITLES
+        .iter()
+        .map(|title| (*title).into())
+        .collect();
+    ui.set_s27_view_titles(titles.as_slice().into());
+    ui.set_s27_target(data.target.clone().into());
+    ui.set_s27_subtitle(data.subtitle.clone().into());
+    ui.set_s27_note(data.note.clone().into());
+    ui.set_s27_checked_at(data.checked_at.clone().into());
+    ui.set_s27_source_label(data.source_label.clone().into());
+    ui.set_s27_empty(data.empty);
+    ui.set_s27_selected(data.selected);
+    let rows: Vec<crate::ExplainStep27> = data
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| crate::ExplainStep27 {
+            num: format!("{:02}", step.index).into(),
+            title: step.title.clone().into(),
+            detail: step.detail.clone().into(),
+            status: step.status.label().into(),
+            warn: step.status.tone() == 1,
+            selected: index as i32 == data.selected,
+            explain: step.explain.clone().into(),
+        })
+        .collect();
+    ui.set_s27_steps(slint::ModelRc::from(rows.as_slice()));
+}
+
 /// Данные экрана 28 из модели в свойства Slint (capture и опрос).
 pub fn apply_screen_28(ui: &AppShell, data: &model::Screen28Data) {
     let rows: Vec<crate::ScenarioRow> = data
@@ -1342,36 +1375,69 @@ fn main() {
     ui.on_service_why(move |_| {
         shared_soon.lock().unwrap().toast = "Скоро".to_string();
     });
-    // Переключатель вида экрана 01 (ТЗ R35/R36): «Схема» — экран 01,
-    // «Трафик» — экран 25, «Таблица» — экран 26; «Разбор» — тост «Скоро».
+    // Переключатель вида экрана 01 (ТЗ R35/R36/R37): «Схема» — экран 01,
+    // «Трафик» — экран 25, «Таблица» — экран 26, «Разбор» — экран 27.
     let shared_view = Arc::clone(&shared);
     ui.on_view_picked(move |index| {
-        let mut shared = shared_view.lock().unwrap();
-        match index.max(0) as usize {
-            0..=2 => shared.screen01_view = index.max(0) as usize,
-            _ => shared.toast = "Скоро".to_string(),
-        }
+        shared_view.lock().unwrap().screen01_view = index.max(0) as usize;
     });
     // Экран 25 (ТЗ R35): тот же переключатель вида; клик по строке
     // «По маршрутам» выделяет строку (показ без перехода).
     let shared_view25 = Arc::clone(&shared);
     ui.on_s25_view_picked(move |index| {
-        let mut shared = shared_view25.lock().unwrap();
-        match index.max(0) as usize {
-            0..=2 => shared.screen01_view = index.max(0) as usize,
-            _ => shared.toast = "Скоро".to_string(),
-        }
+        shared_view25.lock().unwrap().screen01_view = index.max(0) as usize;
     });
     // Экран 26 (ТЗ R36): тот же переключатель вида; клик по заголовку
     // колонки сортирует (повторный — обратный порядок), клик по строке
     // выбирает её (сброс — «Сбросить выбор» и Esc).
     let shared_view26 = Arc::clone(&shared);
     ui.on_s26_view_picked(move |index| {
-        let mut shared = shared_view26.lock().unwrap();
-        match index.max(0) as usize {
-            0..=2 => shared.screen01_view = index.max(0) as usize,
-            _ => shared.toast = "Скоро".to_string(),
+        shared_view26.lock().unwrap().screen01_view = index.max(0) as usize;
+    });
+    // Экран 27 (ТЗ R37): тот же переключатель вида; клик по шагу
+    // выбирает его (повторный клик — сброс), «Повторить» перечитывает
+    // `reachability.status`, «События» — переход в Диагностика с
+    // фильтром «Маршрутизация».
+    let shared_view27 = Arc::clone(&shared);
+    ui.on_s27_view_picked(move |index| {
+        shared_view27.lock().unwrap().screen01_view = index.max(0) as usize;
+    });
+    let shared_step27 = Arc::clone(&shared);
+    ui.on_s27_step_picked(move |index| {
+        let mut shared = shared_step27.lock().unwrap();
+        let idx = index.max(0) as usize;
+        shared.screen27_selected = if shared.screen27_selected == Some(idx) {
+            None
+        } else {
+            Some(idx)
+        };
+    });
+    let shared_retry27 = Arc::clone(&shared);
+    ui.on_s27_retry(move || {
+        let mut shared = shared_retry27.lock().unwrap();
+        if shared.pipe_connected {
+            shared.screen27_retry_pending = true;
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("reachability.status".to_string()));
+        } else {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            shared.screen27_checked_at = Some(model::format_clock_secs_local(secs));
+            shared.toast = "Проверено".to_string();
         }
+    });
+    let shared_events27 = Arc::clone(&shared);
+    ui.on_s27_events(move || {
+        let mut shared = shared_events27.lock().unwrap();
+        let (section, tab, source) = model::explain_events_nav();
+        shared.nav.set_section(section);
+        shared.nav.set_tab(tab);
+        shared.screen10_source = source;
+        shared.screen10_level = 0;
+        shared.screen10_query.clear();
     });
     let shared_sort26 = Arc::clone(&shared);
     ui.on_s26_sort_picked(move |index| {
@@ -3113,10 +3179,12 @@ fn main() {
                 let view = model::view_kind(shared.screen01_view);
                 let show25 = data01.is_some() && view == model::ViewKind::Traffic;
                 let show26 = data01.is_some() && view == model::ViewKind::Table;
+                let show27 = data01.is_some() && view == model::ViewKind::Explain;
                 shared.traffic_view_active = show25 || show26;
                 ui.set_show_01(data01.is_some() && view == model::ViewKind::Schema);
                 ui.set_show_25(show25);
                 ui.set_show_26(show26);
+                ui.set_show_27(show27);
                 if let Some(data) = data01 {
                     apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                     ui.set_disable_text(model::disable_scope_text(&data.paths).into());
@@ -3155,6 +3223,18 @@ fn main() {
                         shared.table_selected.as_deref(),
                     );
                     apply_screen_26(&ui, &model::screen_26_data(&table), shared.screen01_view);
+                }
+                // Экран 27 «Разбор маршрута» (ТЗ R37): вид «Разбор»; шаги —
+                // из кэша `reachability.explain` (если есть), иначе фикстура;
+                // выбор и время «Проверено» — локальные.
+                if show27 {
+                    let response = shared.data.get("reachability.explain");
+                    let data27 = model::screen_27_data(
+                        response.as_ref(),
+                        shared.screen27_selected,
+                        shared.screen27_checked_at.as_deref(),
+                    );
+                    apply_screen_27(&ui, &data27, shared.screen01_view);
                 }
                 // Данные экрана 02: ожидание снимается при изменении сеанса;
                 // uptime — из снимка либо фикстура + прошедшее время с момента

@@ -2147,6 +2147,18 @@ export struct FlowRow26 {
     tx: string,
 }
 
+// Строка шага экрана 27 (ТЗ R37): номер, заголовок, подпись, статус
+// (warn — warning-цвет), выбранность и пояснение (пустое — не раскрывается).
+export struct ExplainStep27 {
+    num: string,
+    title: string,
+    detail: string,
+    status: string,
+    warn: bool,
+    selected: bool,
+    explain: string,
+}
+
 // Строка экрана 02: заголовок Semibold 15 + подпись 13 вторичным, справа слот.
 component Row02 inherits Rectangle {
     in property <bool> dark;
@@ -8499,6 +8511,262 @@ component Screen26 inherits Rectangle {
     }
 }
 
+// Экран 27 «Разбор маршрута» (ТЗ R37): вид «Разбор» переключателя вида —
+// пронумерованные шаги со статусами (accent/warning), клик по строке
+// выделяет её (accent-полоса слева) и раскрывает пояснение; правая панель
+// «Что изменилось» с «Повторить» и «События». Пустой разбор — подсказка.
+component Screen27 inherits Rectangle {
+    in property <bool> dark;
+    in property <int> view-idx;
+    in property <[string]> view-titles;
+    in property <string> target;
+    in property <string> subtitle;
+    in property <[ExplainStep27]> steps;
+    in property <string> note;
+    in property <string> checked-at;
+    in property <string> source-label;
+    in property <bool> empty;
+    in property <int> selected;
+    callback view-picked(int);
+    callback step-picked(int);
+    callback retry();
+    callback events();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        // Шапка: заголовок и подпись слева, переключатель вида справа.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Разбор маршрута";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.subtitle;
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            ViewSwitch {
+                dark: root.dark;
+                selected: root.view-idx;
+                titles: root.view-titles;
+                picked(idx) => { root.view-picked(idx); }
+            }
+        }
+        // Панели: шаги слева, «Что изменилось» справа.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 16px;
+            Rectangle {
+                width: (root.width - 96px) * 0.65;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                border-radius: Palette.radius-panel;
+                background: dark ? Palette.dark-panel : Palette.light-panel;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 0;
+                    Text {
+                        text: root.target;
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    // Пустой разбор: ядро не прислало шагов.
+                    if root.empty : VerticalLayout {
+                        spacing: 8px;
+                        alignment: LayoutAlignment.center;
+                        padding-top: 24px;
+                        padding-bottom: 24px;
+                        Text {
+                            text: "Ядро не прислало разбор";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    for s[idx] in root.steps : Rectangle {
+                        TouchArea {
+                            clicked => { root.step-picked(idx); }
+                        }
+                        VerticalLayout {
+                            spacing: 0;
+                            HorizontalLayout {
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 12px;
+                                // Accent-полоса слева у выбранной строки.
+                                Rectangle {
+                                    width: 3px;
+                                    background: idx == root.selected
+                                        ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                        : Colors.transparent;
+                                }
+                                Text {
+                                    text: s.num;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                    vertical-alignment: top;
+                                }
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text {
+                                        text: s.title;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: s.detail;
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 13px;
+                                    }
+                                    // Пояснение выбранного шага (если есть).
+                                    if idx == root.selected && s.explain != "" : Text {
+                                        text: s.explain;
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: s.status;
+                                    color: s.warn
+                                        ? (dark ? Palette.dark-warning : Palette.light-warning)
+                                        : (dark ? Palette.dark-accent : Palette.light-accent);
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if idx < root.steps.length - 1 : Divider {
+                                dark: root.dark;
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: (root.width - 96px) * 0.35;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                border-radius: Palette.radius-panel;
+                background: dark ? Palette.dark-panel : Palette.light-panel;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Text {
+                        text: "Что изменилось";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    // Заметка в блоке с accent-рамкой.
+                    Rectangle {
+                        border-radius: Palette.radius-control;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                        HorizontalLayout {
+                            padding: 14px;
+                            Text {
+                                text: root.note;
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: LayoutAlignment.space-between;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: "Проверено";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.checked-at;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                            }
+                        }
+                        ActionButton {
+                            text: "Повторить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.retry(); }
+                        }
+                    }
+                    Divider {
+                        dark: root.dark;
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: LayoutAlignment.space-between;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: "Источник";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.source-label;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                            }
+                        }
+                        ActionButton {
+                            text: "События";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.events(); }
+                        }
+                    }
+                }
+            }
+        }
+        // Остаток высоты — вниз (панели держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -8644,6 +8912,22 @@ export component AppShell inherits Window {
     callback s26-sort-picked(int);
     callback s26-row-picked(int);
     callback s26-reset();
+    // Экран 27 «Разбор маршрута» (ТЗ R37): вид «Разбор» вкладки «Схема».
+    in property <bool> show-27: false;
+    in property <int> s27-view-idx: 3;
+    in property <[string]> s27-view-titles: ["Схема", "Трафик", "Таблица", "Разбор"];
+    in property <string> s27-target: "";
+    in property <string> s27-subtitle: "Почему ядро выбрало этот путь";
+    in property <[ExplainStep27]> s27-steps: [];
+    in property <string> s27-note: "";
+    in property <string> s27-checked-at: "";
+    in property <string> s27-source-label: "";
+    in property <bool> s27-empty: false;
+    in property <int> s27-selected: -1;
+    callback s27-view-picked(int);
+    callback s27-step-picked(int);
+    callback s27-retry();
+    callback s27-events();
     // Экран 24 «Настроить главную» (ТЗ R27): раскладка в свойствах.
     in property <bool> show-24: false;
     in property <string> s24-preset-label: "";
@@ -9287,6 +9571,25 @@ export component AppShell inherits Window {
                     row-picked(idx) => { root.s26-row-picked(idx); }
                     reset => { root.s26-reset(); }
                 }
+                // Экран 27 «Разбор маршрута» (ТЗ R37): вид «Разбор»
+                // вкладки «Схема» раздела Главная.
+                if root.show-27 : Screen27 {
+                    dark: root.dark;
+                    view-idx: root.s27-view-idx;
+                    view-titles: root.s27-view-titles;
+                    target: root.s27-target;
+                    subtitle: root.s27-subtitle;
+                    steps: root.s27-steps;
+                    note: root.s27-note;
+                    checked-at: root.s27-checked-at;
+                    source-label: root.s27-source-label;
+                    empty: root.s27-empty;
+                    selected: root.s27-selected;
+                    view-picked(idx) => { root.s27-view-picked(idx); }
+                    step-picked(idx) => { root.s27-step-picked(idx); }
+                    retry => { root.s27-retry(); }
+                    events => { root.s27-events(); }
+                }
                 // Экран 28 «Сценарии» (ТЗ R28): вкладка «Сценарии» раздела
                 // Маршруты; список и редактор локальные, сетевых команд нет.
                 if root.show-28 : Screen28 {
@@ -9496,7 +9799,7 @@ export component AppShell inherits Window {
                     update-later => { root.s17-update-later(); }
                     toggle-auto => { root.s17-toggle-auto(); }
                 }
-                if !root.show-wizard && !root.show-23 && !root.show-24 && !root.show-25 && !root.show-26 && !root.show-28 && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
+                if !root.show-wizard && !root.show-23 && !root.show-24 && !root.show-25 && !root.show-26 && !root.show-27 && !root.show-28 && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

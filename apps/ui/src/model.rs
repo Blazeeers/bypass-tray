@@ -4052,8 +4052,8 @@ pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
     issues
 }
 
-/// Вид экрана «Главная → Схема» (ТЗ R35): переключатель из четырёх
-/// сегментов; «Таблица» и «Разбор» — тост «Скоро» (экраны не приняты).
+/// Вид экрана «Главная → Схема» (ТЗ R35/R36/R37): переключатель из четырёх
+/// сегментов; «Таблица» — экран 26, «Разбор» — экран 27.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewKind {
     Schema,
@@ -4249,6 +4249,143 @@ pub fn screen_26_data(table: &crate::traffic::TableData) -> Screen26Data {
         selected: table.selected.map_or(-1, |idx| idx as i32),
         empty: table.rows.is_empty(),
     }
+}
+
+/// Статус шага разбора экрана 27 (ТЗ R37): разрешено — accent,
+/// недоступно — warning, активен — accent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplainStatus {
+    Allowed,
+    Unavailable,
+    Active,
+}
+
+impl ExplainStatus {
+    /// Статус из строки ответа; неизвестный — разрешено.
+    pub fn parse(text: &str) -> ExplainStatus {
+        match text {
+            "unavailable" => ExplainStatus::Unavailable,
+            "active" => ExplainStatus::Active,
+            _ => ExplainStatus::Allowed,
+        }
+    }
+
+    /// Правая подпись строки: «Разрешено»/«Недоступно»/«Активен».
+    pub fn label(self) -> &'static str {
+        match self {
+            ExplainStatus::Allowed => "Разрешено",
+            ExplainStatus::Unavailable => "Недоступно",
+            ExplainStatus::Active => "Активен",
+        }
+    }
+
+    /// 0 — accent-цвет, 1 — warning-цвет.
+    pub fn tone(self) -> u8 {
+        match self {
+            ExplainStatus::Unavailable => 1,
+            _ => 0,
+        }
+    }
+}
+
+/// Шаг разбора «Разбора маршрута» (ТЗ R37): номер, заголовок, подпись,
+/// статус и пояснение (пустое — строка не раскрывается).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExplainStep {
+    pub index: usize,
+    pub title: String,
+    pub detail: String,
+    pub status: ExplainStatus,
+    pub explain: String,
+}
+
+/// Данные экрана 27 (ТЗ R37): цель, подпись, шаги, заметка, время
+/// проверки, источник, признак пустого разбора и выбранный шаг
+/// (-1 — выбор не задан) с его пояснением.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExplainViewData {
+    pub target: String,
+    pub subtitle: String,
+    pub steps: Vec<ExplainStep>,
+    pub note: String,
+    pub checked_at: String,
+    pub source_label: String,
+    pub empty: bool,
+    pub selected: i32,
+    pub selected_explain: String,
+}
+
+/// Подпись экрана 27 (A3): «Почему ядро выбрало этот путь».
+pub const EXPLAIN_SUBTITLE: &str = "Почему ядро выбрало этот путь";
+
+/// Шаги из ответа ядра: массив `explain` либо `steps`; полей нет —
+/// пустой список (выдумывать поля контракта нельзя).
+pub fn explain_steps_from(response: Option<&Value>) -> Vec<ExplainStep> {
+    let array = response
+        .and_then(|value| value["explain"].as_array())
+        .or_else(|| response.and_then(|value| value["steps"].as_array()));
+    array
+        .map(|steps| {
+            steps
+                .iter()
+                .enumerate()
+                .map(|(position, step)| ExplainStep {
+                    index: step["index"].as_u64().unwrap_or(position as u64 + 1) as usize,
+                    title: step["title"].as_str().unwrap_or_default().to_string(),
+                    detail: step["detail"].as_str().unwrap_or_default().to_string(),
+                    status: ExplainStatus::parse(step["status"].as_str().unwrap_or_default()),
+                    explain: step["explain"].as_str().unwrap_or_default().to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Данные экрана 27: шаги — из ответа ядра (`explain`/`steps`), без
+/// ответа — фикстура; ответ без шагов — пустой разбор (подсказка);
+/// `checked_at` — переопределение (повтор) либо фикстура; выбор шага
+/// с его пояснением (вне списка — выбор не задан).
+pub fn screen_27_data(
+    response: Option<&Value>,
+    selected: Option<usize>,
+    checked_override: Option<&str>,
+) -> ExplainViewData {
+    let fixture = crate::fixtures::screen_27();
+    let steps = match response {
+        Some(_) => explain_steps_from(response),
+        None => explain_steps_from(Some(&fixture)),
+    };
+    let selected_idx = selected.filter(|index| *index < steps.len());
+    let selected_explain = selected_idx
+        .and_then(|index| steps.get(index))
+        .map(|step| step.explain.clone())
+        .unwrap_or_default();
+    ExplainViewData {
+        target: fixture["target"].as_str().unwrap_or_default().to_string(),
+        subtitle: EXPLAIN_SUBTITLE.to_string(),
+        note: fixture["note"].as_str().unwrap_or_default().to_string(),
+        checked_at: checked_override.map(str::to_string).unwrap_or_else(|| {
+            fixture["checked_at"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        }),
+        source_label: fixture["source_label"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        empty: steps.is_empty(),
+        steps,
+        selected: selected_idx.map_or(-1, |index| index as i32),
+        selected_explain,
+    }
+}
+
+/// Переход «События» экрана 27 (ТЗ R37): раздел Диагностика (3), вкладка
+/// «События» (1) и фильтр источника «Маршрутизация» (1 — индекс чипа
+/// `EventSource10::Routing + 1`).
+pub fn explain_events_nav() -> (usize, usize, usize) {
+    (3, 1, 1)
 }
 
 /// Эпоха-секунды → ЧЧ:ММ:СС в локальной таймзоне (секунды для подписи
@@ -6797,5 +6934,98 @@ mod tests {
         assert_eq!(view_kind(2), ViewKind::Table);
         assert_eq!(view_kind(3), ViewKind::Explain);
         assert_eq!(view_kind(9), ViewKind::Schema);
+    }
+
+    /// Экран 27 (ТЗ R37): статусы → подписи и тон (warning только у
+    /// «Недоступно»).
+    #[test]
+    fn explain_status_labels_and_tones() {
+        assert_eq!(ExplainStatus::parse("allowed"), ExplainStatus::Allowed);
+        assert_eq!(
+            ExplainStatus::parse("unavailable"),
+            ExplainStatus::Unavailable
+        );
+        assert_eq!(ExplainStatus::parse("active"), ExplainStatus::Active);
+        assert_eq!(ExplainStatus::parse("что-то"), ExplainStatus::Allowed);
+        assert_eq!(ExplainStatus::Allowed.label(), "Разрешено");
+        assert_eq!(ExplainStatus::Unavailable.label(), "Недоступно");
+        assert_eq!(ExplainStatus::Active.label(), "Активен");
+        assert_eq!(ExplainStatus::Allowed.tone(), 0);
+        assert_eq!(ExplainStatus::Unavailable.tone(), 1);
+        assert_eq!(ExplainStatus::Active.tone(), 0);
+    }
+
+    /// Экран 27: фикстура — три шага с подписями эталона, время 14:32:18.
+    #[test]
+    fn screen_27_fixture_maps() {
+        let data = screen_27_data(None, None, None);
+        assert!(!data.empty);
+        assert_eq!(data.target, "YouTube · новые подключения");
+        assert_eq!(data.subtitle, EXPLAIN_SUBTITLE);
+        assert_eq!(data.checked_at, "14:32:18");
+        assert_eq!(data.source_label, "Решение ядра");
+        assert_eq!(
+            data.note,
+            "Уже открытые соединения могут остаться на прежнем пути."
+        );
+        assert_eq!(data.steps.len(), 3);
+        assert_eq!(data.steps[0].index, 1);
+        assert_eq!(data.steps[0].title, "Правило профиля");
+        assert_eq!(data.steps[0].detail, "Автоматически");
+        assert_eq!(data.steps[0].status, ExplainStatus::Allowed);
+        assert_eq!(data.steps[1].status, ExplainStatus::Unavailable);
+        assert_eq!(data.steps[2].status, ExplainStatus::Active);
+        assert_eq!(data.steps[2].detail, "Выбран для новых соединений");
+    }
+
+    /// Экран 27: ответ ядра с `explain`/`steps` мапится; ответ без шагов —
+    /// пустой разбор (подсказка, выдуманных шагов нет).
+    #[test]
+    fn screen_27_response_steps_mapped() {
+        let response = json!({"explain": [
+            {"index": 1, "title": "Правило", "detail": "Авто", "status": "allowed"},
+            {"index": 2, "title": "VPN", "detail": "Резерв", "status": "active"}
+        ]});
+        let data = screen_27_data(Some(&response), None, None);
+        assert!(!data.empty);
+        assert_eq!(data.steps.len(), 2);
+        assert_eq!(data.steps[1].status, ExplainStatus::Active);
+        let empty_response = json!({});
+        let data = screen_27_data(Some(&empty_response), None, None);
+        assert!(data.empty);
+        assert!(data.steps.is_empty());
+        assert_eq!(data.selected, -1);
+    }
+
+    /// Экран 27: выбор шага — пояснение выбранного; вне списка — -1;
+    /// шаг без пояснения — пустая строка.
+    #[test]
+    fn screen_27_selected_explain() {
+        let data = screen_27_data(None, Some(1), None);
+        assert_eq!(data.selected, 1);
+        assert!(!data.selected_explain.is_empty());
+        let data = screen_27_data(None, Some(2), None);
+        assert_eq!(data.selected, 2);
+        assert_eq!(data.selected_explain, "");
+        let data = screen_27_data(None, Some(9), None);
+        assert_eq!(data.selected, -1);
+        assert_eq!(data.selected_explain, "");
+    }
+
+    /// Экран 27: «Повторить» — время проверки переопределяется.
+    #[test]
+    fn screen_27_retry_overrides_time() {
+        let data = screen_27_data(None, None, Some("15:00:00"));
+        assert_eq!(data.checked_at, "15:00:00");
+        assert_ne!(data.checked_at, "14:32:18");
+    }
+
+    /// Экран 27: «События» — Диагностика (3), вкладка 1 и фильтр
+    /// «Маршрутизация» (индекс чипа 1).
+    #[test]
+    fn explain_events_nav_target() {
+        let (section, tab, source) = explain_events_nav();
+        assert_eq!((section, tab), (3, 1));
+        assert_eq!(EventSource10::ALL[source - 1].label(), "Маршрутизация");
     }
 }

@@ -56,6 +56,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "24"
             | "25"
             | "26"
+            | "27"
             | "28"
             | "33"
             | "34"
@@ -601,6 +602,14 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_26(&ui, &model::screen_26_data(&table), 2);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "27" => {
+            // Экран 27 «Разбор маршрута» (ТЗ R37): вкладка «Схема», вид
+            // «Разбор»; данные — фикстура screen_27 (эталон 27.png).
+            nav.set_section(0);
+            ui.set_show_27(true);
+            crate::apply_screen_27(&ui, &model::screen_27_data(None, None, None), 3);
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         "28" => {
             // Экран 28 «Сценарии» (ТЗ R28): фикстура — три сценария,
             // выбран «Начало трансляции» (эталон 28.png).
@@ -676,7 +685,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26"
-        | "28" | "33" | "34" | "35" | "36" | "37" | "38" | "40" | "14" | "18" => {
+        | "27" | "28" | "33" | "34" | "35" | "36" | "37" | "38" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

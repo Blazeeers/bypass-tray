@@ -45,3 +45,9 @@
 | Адаптер DRoute не подключён в лабораторной сборке: `droute.install/uninstall` → FEATURE_UNAVAILABLE | internal/daemon/server.go (Adapters.DRoute пуст) | Показ «не поддерживается этой сборкой» с причиной; установка/откат не предлагаются как выполнимые |
 | `system.elevated` на Windows требует помощник UAC; форма ответа (status) в api.md не описана | internal/daemon/server.go (handleSystemElevated) | PERMISSION_DENIED → «нужны права администратора» с инструкцией; права GUI не повышаются |
 | `updater.install` выполняет смену комплекта сам (блокировка профиля, демон остановлен); prepare/commit_update — отдельная ручная транзакция ядра, updater их не дублирует | internal/daemon/updater_kit.go (handleUpdaterInstall), updater.go (transitionUpdate) | UI разводит два пути: установка комплекта (updater.install) и ручная транзакция (core.prepare/commit/abort) — без двойного вызова prepare/commit |
+
+## Миграция на Rust — пробел, зафиксированный при построении экрана 27 «Разбор маршрута»
+
+| Пробел | Источник (метод/событие, ядро 69307ae) | Обход клиентом |
+|---|---|---|
+| Поля шагов разбора (номер/заголовок/подпись/статус) в контракте не описаны: `reachability.explain` — параметры host/port/transport, схема ответа не задокументирована; в `routing.state` шагов нет | registry.json (reachability.explain: op_type=read); docs/api.md | Если ответ содержит `explain`/`steps` — модель мапит их; иначе фикстура `fixtures::screen_27`, пустой разбор — «Ядро не прислало разбор», выдуманные шаги не показываются |
