@@ -134,6 +134,9 @@ pub struct Shared {
     /// Диалог 30 «Переход на игровой профиль» (ТЗ R39): подтверждение
     /// перехода на шаблон, отличный от активного.
     pub profile_switch: model::ProfileSwitchDialog,
+    /// Диалог 31 «Профиль ожидает применения» (ТЗ R40): отложенное
+    /// применение профиля; «Перезапустить сейчас» — `RestartSession`.
+    pub pending_profile: model::PendingProfileDialog,
     /// Шторка 37 «Сравнение профилей» (ТЗ R33): открыта/закрыта и список
     /// из каталога; `compare_close_at` — момент закрытия для анимации
     /// исчезновения 170 мс (корень держится видимым это время).
@@ -478,6 +481,11 @@ async fn client_peek(
                             // Диалог 30 (ТЗ R39): закрытие/баннер/тост ставит
                             // profile_switch_ack; общий тост не нужен.
                             model::profile_switch_ack(&mut shared.lock().unwrap(), &result);
+                        } else if kind == "RestartSession" && shared.lock().unwrap().pending_profile.open
+                        {
+                            // Диалог 31 (ТЗ R40): закрытие/баннер/тост ставит
+                            // pending_profile_ack; общий тост не нужен.
+                            model::pending_profile_ack(&mut shared.lock().unwrap(), &result);
                         } else {
                             shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                         }

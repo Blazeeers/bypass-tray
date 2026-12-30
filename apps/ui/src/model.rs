@@ -920,6 +920,145 @@ pub fn profile_switch_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
     }
 }
 
+// ---- Диалог 31 «Профиль ожидает применения» (ТЗ R40) ----
+
+/// Отложенное применение профиля: ядро ответило, что новый профиль
+/// применится со следующей генерацией сеанса; до подтверждения новой
+/// генерации схема показывает старый профиль (A6). `restarting` —
+/// блокировка двойного клика; `banner` — итог Failed; `dismissed_gen` —
+/// генерация на момент «Позже» (автооткрытие до следующей генерации).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PendingProfileDialog {
+    pub open: bool,
+    pub current_name: String,
+    pub pending_name: String,
+    pub restarting: bool,
+    pub banner: String,
+    pub dismissed_gen: Option<u64>,
+}
+
+/// Тост после Ack Applied диалога 31.
+const PENDING_RESTART_TOAST: &str = "Сеанс перезапущен";
+
+/// Баннер Failed: ядро не подтвердило перезапуск.
+const PENDING_RESTART_BANNER: &str = "Ядро не подтвердило перезапуск";
+
+/// Диалог 31 видим.
+pub fn pending_visible(dialog: &PendingProfileDialog) -> bool {
+    dialog.open
+}
+
+/// Отложенный профиль из снимка: `profile.pending` (объект с id и name
+/// либо строка — имя). None — отложенного применения нет.
+pub fn pending_profile(snapshot: &Value) -> Option<(String, String)> {
+    let pending = &snapshot["profile"]["pending"];
+    if pending.is_null() {
+        return None;
+    }
+    if let Some(name) = pending.as_str() {
+        return Some((pending.to_string(), name.to_string()));
+    }
+    let id = pending["id"].as_str().unwrap_or_default();
+    let name = pending["name"].as_str()?;
+    Some((id.to_string(), name.to_string()))
+}
+
+/// Заметка в шапке схемы под заголовком: «<pending> — при следующем
+/// запуске» (до следующей генерации).
+pub fn pending_note(snapshot: &Value) -> Option<String> {
+    let (_, name) = pending_profile(snapshot)?;
+    Some(format!("{name} — при следующем запуске"))
+}
+
+/// Открыть диалог 31 из снимка: имя активного и имя отложенного профиля.
+pub fn pending_profile_open(dialog: &mut PendingProfileDialog, snapshot: &Value) {
+    let Some((_, pending_name)) = pending_profile(snapshot) else {
+        return;
+    };
+    let current_name = snapshot["profile"]["name"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    *dialog = PendingProfileDialog {
+        open: true,
+        current_name,
+        pending_name,
+        ..Default::default()
+    };
+}
+
+/// «Позже»/Esc: закрыть окно; профиль остаётся pending до следующей
+/// генерации (заметка в шапке). Генерация запоминается, чтобы окно не
+/// открывалось повторно на той же генерации.
+pub fn pending_profile_later(shared: &mut crate::pipe::Shared) {
+    shared.pending_profile.dismissed_gen = shared
+        .snapshot
+        .as_ref()
+        .and_then(|value| value["session_generation"].as_u64());
+    shared.pending_profile.open = false;
+    shared.pending_profile.restarting = false;
+    shared.pending_profile.banner.clear();
+}
+
+/// «Перезапустить сейчас»: один `RestartSession`; пока отправка в полёте
+/// — блокировка (двойной клик не шлёт второй запрос).
+pub fn pending_profile_restart(
+    dialog: &mut PendingProfileDialog,
+    queue: &mut std::collections::VecDeque<crate::pipe::QueuedIntent>,
+) {
+    if !dialog.open || dialog.restarting {
+        return;
+    }
+    dialog.restarting = true;
+    queue.push_back(crate::pipe::QueuedIntent::RestartSession);
+}
+
+/// Итог «Перезапустить сейчас» диалога 31: `Applied` — закрытие с тостом;
+/// `Busy` — кнопка остаётся заблокированной; `Failed` — баннер, окно
+/// остаётся; `Denied`/`OutcomeUnknown` — баннер с итогом.
+pub fn pending_profile_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
+    if !shared.pending_profile.open {
+        return;
+    }
+    match outcome {
+        Outcome::Applied { .. } => {
+            shared.pending_profile = PendingProfileDialog::default();
+            shared.toast = PENDING_RESTART_TOAST.to_string();
+        }
+        Outcome::Busy => {}
+        Outcome::Failed { .. } => {
+            shared.pending_profile.restarting = false;
+            shared.pending_profile.banner = PENDING_RESTART_BANNER.to_string();
+        }
+        Outcome::Denied { reason } => {
+            shared.pending_profile.restarting = false;
+            shared.pending_profile.banner = format!("Отклонено: {reason}");
+        }
+        Outcome::OutcomeUnknown { reconciled } => {
+            shared.pending_profile.restarting = false;
+            shared.pending_profile.banner = format!("Исход неизвестен, сеанс: {reconciled}");
+        }
+        Outcome::StaleRevision { .. } => {}
+    }
+}
+
+/// Синхронизация таймером: pending в снимке — открыть диалог (если не
+/// снят «Позже» на этой генерации); pending снят — закрыть.
+pub fn pending_profile_sync(shared: &mut crate::pipe::Shared, snapshot: Option<&Value>) {
+    let Some(value) = snapshot else {
+        shared.pending_profile.open = false;
+        return;
+    };
+    if pending_profile(value).is_none() {
+        shared.pending_profile.open = false;
+        return;
+    }
+    let generation = value["session_generation"].as_u64();
+    if !shared.pending_profile.open && shared.pending_profile.dismissed_gen != generation {
+        pending_profile_open(&mut shared.pending_profile, value);
+    }
+}
+
 /// Форма экрана 04 «Автоматика» (ТЗ R12): локальные значения полей.
 /// `chose` — радио «Кто выбирает путь» (0/1/2); переключатели и чипы —
 /// «Если связь прервётся» и «Нагрузка на сеть».
@@ -5181,6 +5320,120 @@ mod tests {
         assert!(!shared.profile_switch.submitting);
         assert!(shared.profile_switch.changes.is_empty());
         assert!(shared.queue.is_empty(), "Отмена не шлёт");
+    }
+
+    /// Диалог 31 (ТЗ R40): снимок с pending открывает окно с именами
+    /// активного и отложенного профиля; заметка шапки — «Игровой — при
+    /// следующем запуске».
+    #[test]
+    fn pending_profile_opens_from_snapshot() {
+        let snapshot = crate::fixtures::screen_31();
+        let mut shared = crate::pipe::Shared::new();
+        shared.snapshot = Some(snapshot.clone());
+        pending_profile_sync(&mut shared, Some(&snapshot));
+        assert!(pending_visible(&shared.pending_profile));
+        assert_eq!(shared.pending_profile.current_name, "Повседневный");
+        assert_eq!(shared.pending_profile.pending_name, "Игровой");
+        assert_eq!(
+            pending_note(&snapshot).as_deref(),
+            Some("Игровой — при следующем запуске")
+        );
+    }
+
+    /// A6: пока pending не снят, схема показывает старый профиль —
+    /// подпись экрана 01 остаётся «Повседневный».
+    #[test]
+    fn pending_profile_scheme_keeps_old_profile() {
+        let snapshot = crate::fixtures::screen_31();
+        let profiles = crate::fixtures::data()["profiles.list"].clone();
+        let data = screen_01(&snapshot, &profiles, None, None).expect("running");
+        assert!(data.caption.contains("Повседневный"));
+        assert!(!data.caption.contains("Игровой"));
+    }
+
+    /// «Перезапустить сейчас»: один `RestartSession`; повторный клик пока
+    /// отправка в полёте не шлёт второй запрос.
+    #[test]
+    fn pending_profile_restart_single_intent() {
+        let mut shared = crate::pipe::Shared::new();
+        let snapshot = crate::fixtures::screen_31();
+        shared.snapshot = Some(snapshot.clone());
+        pending_profile_sync(&mut shared, Some(&snapshot));
+        pending_profile_restart(&mut shared.pending_profile, &mut shared.queue);
+        pending_profile_restart(&mut shared.pending_profile, &mut shared.queue);
+        assert_eq!(shared.queue.len(), 1);
+        assert!(shared.pending_profile.restarting);
+    }
+
+    /// Ack Applied диалога 31: окно закрыто, тост «Сеанс перезапущен».
+    #[test]
+    fn pending_profile_ack_applied_closes() {
+        let mut shared = crate::pipe::Shared::new();
+        let snapshot = crate::fixtures::screen_31();
+        shared.snapshot = Some(snapshot.clone());
+        pending_profile_sync(&mut shared, Some(&snapshot));
+        pending_profile_restart(&mut shared.pending_profile, &mut shared.queue);
+        pending_profile_ack(&mut shared, &Outcome::Applied { value: json!({}) });
+        assert!(!pending_visible(&shared.pending_profile));
+        assert_eq!(shared.toast, "Сеанс перезапущен");
+    }
+
+    /// Ack Busy: окно остаётся, кнопка заблокирована.
+    #[test]
+    fn pending_profile_ack_busy_keeps_block() {
+        let mut shared = crate::pipe::Shared::new();
+        let snapshot = crate::fixtures::screen_31();
+        shared.snapshot = Some(snapshot.clone());
+        pending_profile_sync(&mut shared, Some(&snapshot));
+        pending_profile_restart(&mut shared.pending_profile, &mut shared.queue);
+        pending_profile_ack(&mut shared, &Outcome::Busy);
+        assert!(pending_visible(&shared.pending_profile));
+        assert!(shared.pending_profile.restarting);
+    }
+
+    /// Ack Failed: баннер «Ядро не подтвердило перезапуск», окно остаётся.
+    #[test]
+    fn pending_profile_ack_failed_banner() {
+        let mut shared = crate::pipe::Shared::new();
+        let snapshot = crate::fixtures::screen_31();
+        shared.snapshot = Some(snapshot.clone());
+        pending_profile_sync(&mut shared, Some(&snapshot));
+        pending_profile_restart(&mut shared.pending_profile, &mut shared.queue);
+        pending_profile_ack(
+            &mut shared,
+            &Outcome::Failed {
+                kind: "timeout".to_string(),
+                message: "timeout".to_string(),
+            },
+        );
+        assert!(pending_visible(&shared.pending_profile));
+        assert_eq!(
+            shared.pending_profile.banner,
+            "Ядро не подтвердило перезапуск"
+        );
+        assert!(!shared.pending_profile.restarting);
+    }
+
+    /// «Позже»: окно закрыто, pending остаётся в снимке, заметка шапки на
+    /// месте; на той же генерации окно не открывается повторно, на новой —
+    /// открывается.
+    #[test]
+    fn pending_profile_later_keeps_pending_and_note() {
+        let mut shared = crate::pipe::Shared::new();
+        let snapshot = crate::fixtures::screen_31();
+        shared.snapshot = Some(snapshot.clone());
+        pending_profile_sync(&mut shared, Some(&snapshot));
+        pending_profile_later(&mut shared);
+        assert!(!pending_visible(&shared.pending_profile));
+        assert!(pending_profile(&snapshot).is_some());
+        assert!(pending_note(&snapshot).is_some());
+        pending_profile_sync(&mut shared, Some(&snapshot));
+        assert!(!pending_visible(&shared.pending_profile), "та же генерация");
+        let mut next = snapshot;
+        next["session_generation"] = json!(2);
+        shared.snapshot = Some(next.clone());
+        pending_profile_sync(&mut shared, Some(&next));
+        assert!(pending_visible(&shared.pending_profile), "новая генерация");
     }
 
     /// Шторка 37 (ТЗ R33): шесть строк из каталога шаблонов экрана 03,

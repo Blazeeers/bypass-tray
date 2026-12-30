@@ -330,6 +330,16 @@ pub fn apply_profile_switch(ui: &AppShell, dialog: &model::ProfileSwitchDialog) 
     ui.set_pswitch_stale(dialog.stale);
 }
 
+/// Данные диалога 31 «Профиль ожидает применения» из модели в свойства
+/// Slint (capture и опрос).
+pub fn apply_pending_profile(ui: &AppShell, dialog: &model::PendingProfileDialog) {
+    ui.set_pending_open(model::pending_visible(dialog));
+    ui.set_pending_current(dialog.current_name.clone().into());
+    ui.set_pending_next(dialog.pending_name.clone().into());
+    ui.set_pending_restarting(dialog.restarting);
+    ui.set_pending_banner(dialog.banner.clone().into());
+}
+
 /// Данные мастера 19–22 из черновика в свойства Slint (capture и опрос).
 pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usize>) {
     ui.set_wz_step(draft.step.index() as i32);
@@ -1269,6 +1279,23 @@ fn main() {
             shared.screen02_pending = Some("Перезапуск…".to_string());
             shared.queue.push_back(QueuedIntent::RestartSession);
         }
+    });
+
+    // Диалог 31 (ТЗ R40): «Позже» закрывает окно (pending остаётся);
+    // «Перезапустить сейчас» шлёт один RestartSession с блокировкой.
+    let shared_pending_later = Arc::clone(&shared);
+    ui.on_pending_later(move || {
+        model::pending_profile_later(&mut shared_pending_later.lock().unwrap());
+    });
+    let shared_pending_restart = Arc::clone(&shared);
+    ui.on_pending_restart(move || {
+        let mut shared = shared_pending_restart.lock().unwrap();
+        let crate::pipe::Shared {
+            pending_profile,
+            queue,
+            ..
+        } = &mut *shared;
+        model::pending_profile_restart(pending_profile, queue);
     });
 
     // Навигация (R8): раздел и вкладка — память процесса.
@@ -3037,6 +3064,17 @@ fn main() {
                 // Диалог 30 (ТЗ R39): подтверждение перехода на профиль
                 // поверх экрана 03; ack ставит закрытие/баннер/тост.
                 apply_profile_switch(&ui, &shared.profile_switch);
+                // Диалог 31 (ТЗ R40): pending в снимке — открыть/закрыть
+                // диалог; заметка в шапке схемы — до следующей генерации.
+                model::pending_profile_sync(&mut shared, snapshot.as_ref());
+                apply_pending_profile(&ui, &shared.pending_profile);
+                ui.set_pending_note(
+                    snapshot
+                        .as_ref()
+                        .and_then(model::pending_note)
+                        .unwrap_or_default()
+                        .into(),
+                );
                 // Навигация (R8): вкладки раздела и экран.
                 let nav = &shared.nav;
                 ui.set_current_section(nav.section as i32);

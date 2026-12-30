@@ -1495,6 +1495,9 @@ component Screen01 inherits Rectangle {
     in property <[Service01]> services;
     in property <string> group-header;
     in property <string> group-icon;
+    // Заметка отложенного применения (ТЗ R40): «Игровой — при следующем
+    // запуске»; пустая — не показывается.
+    in property <string> pending-note;
     callback mode-changed(int);
     callback check-all();
     callback disable-bypasses();
@@ -1527,6 +1530,12 @@ component Screen01 inherits Rectangle {
                     color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
                     font-family: "Segoe UI";
                     font-size: 14px;
+                }
+                if root.pending-note != "" : Text {
+                    text: root.pending-note;
+                    color: dark ? Palette.dark-accent : Palette.light-accent;
+                    font-family: "Segoe UI";
+                    font-size: 13px;
                 }
             }
             HorizontalLayout {
@@ -7401,6 +7410,162 @@ component ProfileSwitchDialog inherits FocusScope {
     }
 }
 
+// Диалог 31 «Профиль ожидает применения» (ТЗ R40, эталон 31.png): поверх
+// затемнённого экрана 01. Клик по фону НЕ подтверждает перезапуск — «Позже»
+// единственный путь без restart; Esc = «Позже».
+component PendingProfileDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> current-name;
+    in property <string> pending-name;
+    in property <bool> restarting: false;
+    in property <string> banner: "";
+    callback later();
+    callback restart();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.later();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; без TouchArea — клик по фону не закрывает окно.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 31.png (~545 DIP); в ТЗ R40 указано
+                // ~420 — расхождение в пользу эталона (как в R29–R34).
+                width: 545px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Профиль ожидает применения";
+                VerticalLayout {
+                    spacing: 0;
+                    // Заголовок 19 Semibold.
+                    VerticalLayout {
+                        padding-bottom: 12px;
+                        Text {
+                            text: "Профиль ожидает применения";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                    }
+                    // Строки «Сейчас» и «При следующем запуске»:
+                    // 15 Semibold + 13 вторичным, разделитель 1 DIP.
+                    VerticalLayout {
+                        spacing: 0;
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "Сейчас";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.current-name;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "При следующем запуске";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.pending-name;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    // Блок с accent-рамкой (скругление 12): перезапуск
+                    // прерывает соединения; новый профиль можно оставить.
+                    Rectangle {
+                        height: 16px;
+                        background: transparent;
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        VerticalLayout {
+                            padding: 12px;
+                            Text {
+                                text: "Перезапуск прервёт текущие соединения. Можно оставить новый профиль до следующего запуска.";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if root.banner != "" : Rectangle {
+                        height: 16px;
+                        background: transparent;
+                    }
+                    if root.banner != "" : StateBanner {
+                        text: root.banner;
+                        dark: root.dark;
+                        tone: 2;
+                    }
+                    // Низ: справа outlined «Позже» и primary «Перезапустить
+                    // сейчас» (во время отправки — «Перезапускаем…» и
+                    // заблокирована).
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Позже";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.later(); }
+                        }
+                        ActionButton {
+                            text: root.restarting ? "Перезапускаем…" : "Перезапустить сейчас";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.restarting;
+                            clicked => { root.restart(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Диалог «Выйти из Bypass Tray?» (ТЗ R30, эталон 34.png): поверх затемнённого
 // экрана; опасное действие не по умолчанию — все кнопки outlined, «Отмена»
 // ничего не подтверждает; клик по фону не закрывает.
@@ -9052,6 +9217,16 @@ export component AppShell inherits Window {
     in property <bool> pswitch-submitting: false;
     in property <string> pswitch-banner: "";
     in property <bool> pswitch-stale: false;
+    // Диалог 31 «Профиль ожидает применения» (ТЗ R40): отложенное
+    // применение; заметка в шапке схемы — до следующей генерации.
+    in property <bool> pending-open: false;
+    in property <string> pending-current: "";
+    in property <string> pending-next: "";
+    in property <bool> pending-restarting: false;
+    in property <string> pending-banner: "";
+    in property <string> pending-note: "";
+    callback pending-later();
+    callback pending-restart();
     // Шторка 37 «Сравнение профилей» (ТЗ R33): открыта/закрыта, удержание
     // видимости на время анимации исчезновения, анимация (уменьшенное
     // движение — false), список из каталога.
@@ -9630,6 +9805,7 @@ export component AppShell inherits Window {
                     services: root.services;
                     group-header: root.group-header;
                     group-icon: root.group-icon;
+                    pending-note: root.pending-note;
                     mode-changed(idx) => { root.mode-changed(idx); }
                     check-all => { root.check-all(); }
                     disable-bypasses => { root.disable-bypasses(); }
@@ -10546,5 +10722,17 @@ export component AppShell inherits Window {
         scheme => { root.pswitch-scheme(); }
         apply => { root.pswitch-apply(); }
         reread => { root.pswitch-reread(); }
+    }
+    // Экран 31 (ТЗ R40): поверх всех слоёв — диалог «Профиль ожидает
+    // применения»; клик по фону не подтверждает перезапуск.
+    PendingProfileDialog {
+        dark: root.dark;
+        open: root.pending-open;
+        current-name: root.pending-current;
+        pending-name: root.pending-next;
+        restarting: root.pending-restarting;
+        banner: root.pending-banner;
+        later => { root.pending-later(); }
+        restart => { root.pending-restart(); }
     }
 }
