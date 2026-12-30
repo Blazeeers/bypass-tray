@@ -1,6 +1,6 @@
 //! Навигация оболочки (R8): разделы, вкладки разделов, память последней
 //! вкладки, режим разработчика (скрывает вкладки 11–13). Вкладка → id экрана
-//! Атласа; реализованы «40», «14», «18», остальные — заглушка.
+//! Атласа; реализованы «01», «40», «14», «18», остальные — заглушка.
 
 /// Вкладка второго ряда: заголовок и id экрана Атласа.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub const SECTIONS: [&str; 5] = [
 const MAIN: [Tab; 3] = [
     Tab {
         title: "Схема",
-        screen: "40",
+        screen: "01",
     },
     Tab {
         title: "Сеанс",
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn tab_to_screen_mapping() {
         let mut nav = Nav::default();
-        assert_eq!(nav.screen(), "40");
+        assert_eq!(nav.screen(), "01");
         nav.set_section(4);
         nav.set_tab(0);
         assert_eq!(nav.screen(), "14");

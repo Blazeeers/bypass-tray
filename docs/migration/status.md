@@ -13,6 +13,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R6 | 5536121 | Qwen Code CLI | DONE | Cargo.lock, apps/ui/{Cargo.toml,build.rs,README.md,ui/{palette,main,app,components,gallery}.slint,src/{args,main,model,capture,fixtures}.rs}, docs/migration/status.md | cargo fmt --all; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture | fmt: 0; clippy: 0; test: 136 passed (30 ui + 28 tray + 27 state + 23 ipc-bridge + 12 protocol + 16 core-client), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=… pipe=…», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `ui.exe --capture shell --theme dark`: «CAPTURE OK …png 1360x900 theme=dark», код 0; `--capture components` (dark/light): код 0; `ui.exe --capture 01`: «capture: screen 01 not implemented», код 2 | P6: остальные 48 экранов Атласа (capture по id); живой проход с ядром |
 | R7 | 87054ac | Qwen Code CLI | DONE | apps/tray/src/app.rs, apps/ui/src/{data,main,model,pipe}.rs, crates/ipc-bridge/src/{bridge,lib,protocol}.rs, crates/ipc-bridge/tests/{pipe,query}.rs, crates/state/src/{commands,lib,machine}.rs, crates/state/tests/app_state.rs, docs/migration/status.md | cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500 | test: 158 passed, 0 failed (коммит 30b070b); канал чтения query/query_result, AppState::read по белому списку gateway, кэш UiData, refresh на изменение снимка | P8: навигация оболочки и экраны 40/14/18 |
 | R8 | 30b070b | Qwen Code CLI | DONE | apps/ui/src/nav.rs (новый), apps/ui/src/{main,model,pipe,capture,fixtures}.rs, apps/ui/ui/{app,components}.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 40/14/18 (dark + 14 light) | fmt: 0; clippy: 0; test: 166 passed, 0 failed (из них 43 ui); build release: 0; `tray.exe --smoke`: «SMOKE OK pid=… pipe=…», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 40/14/18` и shell/components: «CAPTURE OK … 1360x900», код 0; `--capture 05`: «capture: screen 05 not implemented», код 2 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R9 | d7d3050 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,nav,capture,main,pipe}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 01 (dark+light), 40/14/18/shell | fmt: 0; clippy: 0; test: 169 passed (46 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39660 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 01` и 40/14/18/shell: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -114,3 +115,20 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   захват `shell` теперь показывает экран 40 (раньше — срез «Главная»).
 - Раскладка Slint: у строк экрана `vertical-stretch: 0` + спейсер `1` — иначе
   Slint делит остаток высоты поровну между stretch-0 детьми и панели тянутся.
+
+Примечания к R9:
+
+- Экран 01 «Схема подключения»: выбор режима/профиля и вкладки вида — локальный
+  (команды ядру не подключены): тосты «Режим изменится после применения» /
+  «Скоро»; «Отключить обходы» — модалка подтверждения, «Отключить» → тост
+  «Скоро». Профиль/режим — из снимка (`profile.name`, `routing_mode`), профили
+  — из кэша `profiles.list` (без него — фикстура), инфополоса — из `description`
+  активного профиля (пустая — полоса скрыта); пути/сервисы — только фикстура
+  (`fixtures::screen_01`), в контракте таких методов нет.
+- Отклонения от эталона 01.png: иконки путей/сервисов — буквы (↗, D, V, T), а не
+  линейные иконки (щит/замок/самолёт в монохромных системных шрифтах нет —
+  эмодзи 🛡//✈ не рендерятся или цветные); у капс-заголовков нет разрядки
+  (у Text в Slint нет letter-spacing); связи — статические прямые Rectangles
+  (A3: изменение только по подтверждённому решению); логотип в шапке не
+  выровнен по вертикали — существующая особенность оболочки (видна и в capture
+  40/14/18), не правилась.

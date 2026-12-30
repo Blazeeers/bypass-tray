@@ -132,6 +132,167 @@ pub fn map_snapshot(snapshot: Option<&Value>, pipe_connected: bool, data: &UiDat
     }
 }
 
+/// Чип профиля экрана 01: имя и признак выбранного.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chip01 {
+    pub name: String,
+    pub selected: bool,
+}
+
+/// Путь новых соединений экрана 01: иконка, имя, подпись, статус.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Path01 {
+    pub icon: String,
+    pub name: String,
+    pub caption: String,
+    pub status: String,
+}
+
+/// Сервис экрана 01: иконка, имя, зелёная точка, строка статуса.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Service01 {
+    pub icon: String,
+    pub name: String,
+    pub dot: bool,
+    pub status: String,
+}
+
+/// Данные экрана 01 «Схема подключения» (ТЗ R9). Счётчики — из списка
+/// сервисов; пути/сервисы — фикстура (`fixtures::screen_01`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen01Data {
+    pub mode_idx: usize,
+    pub caption: String,
+    pub profiles: Vec<Chip01>,
+    pub info_text: String,
+    pub available: u32,
+    pub total: u32,
+    pub unchecked: u32,
+    pub no_path: u32,
+    pub paths: Vec<Path01>,
+    pub services: Vec<Service01>,
+}
+
+/// Индекс режима маршрутизации: automatic/profile/manual.
+pub fn routing_mode_idx(mode: &Value) -> usize {
+    match mode.as_str() {
+        Some("profile") => 1,
+        Some("manual") => 2,
+        _ => 0,
+    }
+}
+
+/// Сеанс работает (экран 01 показывается только при running).
+pub fn session_is_running(session: &Value) -> bool {
+    variant_key(session) == "running"
+}
+
+/// Подпись заголовка экрана 01: «Новые соединения · профиль «имя»».
+pub fn caption_01(profile_name: &str) -> String {
+    format!("Новые соединения · профиль «{profile_name}»")
+}
+
+/// Область действия диалога «Отключить обходы»: включённые пути кроме VPN.
+pub fn disable_scope_text(paths: &[Path01]) -> String {
+    let names: Vec<&str> = paths
+        .iter()
+        .filter(|path| path.status == "Вкл." && path.name != "VPN")
+        .map(|path| path.name.as_str())
+        .collect();
+    format!(
+        "Будут остановлены {}; строгий VPN останется.",
+        names.join(" и ")
+    )
+}
+
+/// Модель экрана 01 из снимка (сеанс running) и списка профилей;
+/// `selected_idx`/`mode_idx` — локальный выбор пользователя (None — из
+/// снимка). Не-running сеанс → None (экран 40).
+pub fn screen_01(
+    snapshot: &Value,
+    profiles_list: &Value,
+    selected_idx: Option<usize>,
+    mode_idx: Option<usize>,
+) -> Option<Screen01Data> {
+    if !session_is_running(&snapshot["session"]) {
+        return None;
+    }
+    let profiles = profiles_list["profiles"].as_array()?;
+    if profiles.is_empty() {
+        return None;
+    }
+    let active_id = snapshot["profile"]["id"].as_str().unwrap_or_default();
+    let selected = selected_idx
+        .unwrap_or_else(|| {
+            profiles
+                .iter()
+                .position(|profile| profile["id"].as_str().unwrap_or_default() == active_id)
+                .unwrap_or(0)
+        })
+        .min(profiles.len() - 1);
+    let selected_id = profiles[selected]["id"].as_str().unwrap_or_default();
+    let chips: Vec<Chip01> = profiles
+        .iter()
+        .take(4)
+        .map(|profile| Chip01 {
+            name: profile["name"].as_str().unwrap_or_default().to_string(),
+            selected: profile["id"].as_str().unwrap_or_default() == selected_id,
+        })
+        .collect();
+    let caption = caption_01(profiles[selected]["name"].as_str().unwrap_or_default());
+    let info_text = profiles[selected]["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let fixture = crate::fixtures::screen_01();
+    let paths: Vec<Path01> = fixture["paths"]
+        .as_array()
+        .map(|paths| {
+            paths
+                .iter()
+                .map(|path| Path01 {
+                    icon: path["icon"].as_str().unwrap_or_default().to_string(),
+                    name: path["name"].as_str().unwrap_or_default().to_string(),
+                    caption: path["caption"].as_str().unwrap_or_default().to_string(),
+                    status: path["status"].as_str().unwrap_or_default().to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let services: Vec<Service01> = fixture["services"]
+        .as_array()
+        .map(|services| {
+            services
+                .iter()
+                .map(|service| Service01 {
+                    icon: service["icon"].as_str().unwrap_or_default().to_string(),
+                    name: service["name"].as_str().unwrap_or_default().to_string(),
+                    dot: service["dot"].as_bool().unwrap_or(false),
+                    status: service["status"].as_str().unwrap_or_default().to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let starts = |prefix: &str| {
+        services
+            .iter()
+            .filter(|service| service.status.starts_with(prefix))
+            .count() as u32
+    };
+    Some(Screen01Data {
+        mode_idx: mode_idx.unwrap_or(routing_mode_idx(&snapshot["routing_mode"])),
+        caption,
+        profiles: chips,
+        info_text,
+        available: starts("Доступно"),
+        total: services.len() as u32,
+        unchecked: starts("Не проверено"),
+        no_path: starts("Без пути"),
+        paths,
+        services,
+    })
+}
+
 /// Подпись режима маршрутизации на экране 40 (ТЗ R8): automatic/profile/manual.
 pub fn routing_mode_text(mode: &Value) -> String {
     match mode.as_str() {
@@ -361,6 +522,61 @@ mod tests {
         assert!(screen_40(&json!("connected"), &json!("stopped")));
         assert!(!screen_40(&json!("connected"), &json!("running")));
         assert!(!screen_40(&json!("disconnected"), &json!("stopped")));
+    }
+
+    fn profiles_list() -> Value {
+        crate::fixtures::data()["profiles.list"].clone()
+    }
+
+    /// Экран 01 из снимка running: счётчики 4/2/0 из списка сервисов,
+    /// подпись с активным профилем, режим automatic → пилюля 0.
+    #[test]
+    fn screen_01_counts_and_caption_from_snapshot() {
+        let value = crate::fixtures::snapshot();
+        let data = screen_01(&value, &profiles_list(), None, None).expect("running");
+        assert_eq!(data.mode_idx, 0);
+        assert_eq!(data.caption, "Новые соединения · профиль «Повседневный»");
+        assert_eq!(data.available, 4);
+        assert_eq!(data.total, 6);
+        assert_eq!(data.unchecked, 2);
+        assert_eq!(data.no_path, 0);
+        assert_eq!(data.profiles.len(), 4);
+        assert!(data.profiles[0].selected);
+        assert!(!data.profiles[1].selected);
+        assert_eq!(
+            data.info_text,
+            "Ядро выбирает путь в рамках профиля. Рабочий портал всегда через VPN."
+        );
+        assert_eq!(data.paths.len(), 4);
+        assert_eq!(data.services.len(), 6);
+        // Не-running сеанс — экрана 01 нет (→ 40).
+        let stopped = crate::fixtures::snapshot_stopped();
+        assert!(screen_01(&stopped, &profiles_list(), None, None).is_none());
+    }
+
+    /// Выбор профиля меняет подпись и выбранный чип; режим — локальный override.
+    #[test]
+    fn screen_01_profile_pick_and_mode_override() {
+        let value = crate::fixtures::snapshot();
+        let data = screen_01(&value, &profiles_list(), Some(1), Some(2)).expect("running");
+        assert_eq!(data.caption, "Новые соединения · профиль «Игровой»");
+        assert!(!data.profiles[0].selected);
+        assert!(data.profiles[1].selected);
+        assert_eq!(data.mode_idx, 2);
+        assert_eq!(routing_mode_idx(&json!("profile")), 1);
+        assert!(session_is_running(&json!("running")));
+        assert!(!session_is_running(&json!("stopped")));
+    }
+
+    /// Область действия диалога: включённые пути кроме VPN.
+    #[test]
+    fn disable_scope_text_lists_enabled_paths_except_vpn() {
+        let value = crate::fixtures::snapshot();
+        let data = screen_01(&value, &profiles_list(), None, None).unwrap();
+        assert_eq!(
+            disable_scope_text(&data.paths),
+            "Будут остановлены Обход DPI и Мост Telegram; строгий VPN останется."
+        );
     }
 
     #[test]

@@ -85,6 +85,10 @@ pub struct Shared {
     pub settings: Settings,
     /// «Подключить» на экране 40: блокировка до изменения состояния сеанса.
     pub connect_pending: bool,
+    /// Локальный выбор экрана 01: пилюля режима и чип профиля
+    /// (None — значение из снимка).
+    pub screen01_mode: Option<usize>,
+    pub screen01_profile: Option<usize>,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).

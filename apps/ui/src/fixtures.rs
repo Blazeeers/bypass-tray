@@ -20,8 +20,8 @@ pub const SCREEN_IDS: &[&str] = &[
 ];
 
 /// Типичный `StateSnapshot` (ключи — по serde-полям `state::StateSnapshot`):
-/// ядро подключено, сеанс работает, профиль «Повседневный», ревизия 12.
-#[allow(dead_code)] // в R8 оболочка использует snapshot_stopped; snapshot — для будущих экранов
+/// ядро подключено, сеанс работает, профиль «Повседневный», режим automatic,
+/// ревизия 12.
 pub fn snapshot() -> Value {
     json!({
         "seq": 1,
@@ -35,7 +35,7 @@ pub fn snapshot() -> Value {
         "session_generation": 1,
         "profile": {"id": "povsednevny", "name": "Повседневный", "active": true},
         "mode": null,
-        "routing_mode": "profile",
+        "routing_mode": "automatic",
         "last_error": null,
     })
 }
@@ -57,6 +57,29 @@ pub fn snapshot_stopped() -> Value {
         "mode": null,
         "routing_mode": "automatic",
         "last_error": null,
+    })
+}
+
+/// Данные схемы экрана 01 (FIXTURE): пути новых соединений, сервисы и
+/// шапка группы. Реальных методов для этих данных в контракте нет — источник
+/// только здесь (ТЗ R9).
+pub fn screen_01() -> Value {
+    json!({
+        "group": {"icon": "WWW", "header": "Другие назначения"},
+        "paths": [
+            {"icon": "↗", "name": "Напрямую", "caption": "Без обхода", "status": ""},
+            {"icon": "D", "name": "Обход DPI", "caption": "zapret2 · 18 доменов", "status": "Вкл."},
+            {"icon": "V", "name": "VPN", "caption": "Франкфурт · 47 мс", "status": "Вкл."},
+            {"icon": "T", "name": "Мост Telegram", "caption": "TGWS · порт 1443", "status": "Вкл."}
+        ],
+        "services": [
+            {"icon": "WWW", "name": "WWW", "dot": true, "status": "Доступно · Авто"},
+            {"icon": "S", "name": "Steam", "dot": true, "status": "Доступно · Авто"},
+            {"icon": "▶", "name": "YouTube", "dot": false, "status": "Не проверено · Авто"},
+            {"icon": "D", "name": "Discord", "dot": false, "status": "Не проверено · Авто"},
+            {"icon": "↗", "name": "Рабочий портал", "dot": true, "status": "Доступно · правило · только VPN"},
+            {"icon": "T", "name": "Telegram", "dot": true, "status": "Доступно · Авто"}
+        ]
     })
 }
 
@@ -86,7 +109,7 @@ pub fn data() -> BTreeMap<&'static str, Value> {
     map.insert(
         "profiles.list",
         json!({"profiles": [
-            {"id": "povsednevny", "name": "Повседневный", "active": true, "description": "Базовый профиль"},
+            {"id": "povsednevny", "name": "Повседневный", "active": true, "description": "Ядро выбирает путь в рамках профиля. Рабочий портал всегда через VPN."},
             {"id": "igrovoy", "name": "Игровой", "active": false, "description": "Низкая задержка"},
             {"id": "streaming", "name": "Стриминг", "active": false, "description": "Видео без блокировок"},
             {"id": "rabochiy", "name": "Рабочий", "active": false, "description": "Корпоративные сервисы"},

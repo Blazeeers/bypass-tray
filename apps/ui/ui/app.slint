@@ -764,6 +764,602 @@ component Screen18 inherits Rectangle {
     }
 }
 
+// Чип профиля экрана 01.
+export struct Chip01 {
+    name: string,
+    selected: bool,
+}
+
+// Путь новых соединений экрана 01.
+export struct Path01 {
+    icon: string,
+    name: string,
+    caption: string,
+    status: string,
+}
+
+// Сервис экрана 01.
+export struct Service01 {
+    icon: string,
+    name: string,
+    dot: bool,
+    status: string,
+}
+
+// Экран 01 «Схема подключения» (ТЗ R9): заголовок с переключателем режима,
+// ряд профилей и вида, инфополоса, три колонки схемы со связями.
+// Геометрия схемы — абсолютная (статика, A3): источник 40..295, шина 327,
+// пути 365..718, шина 750, сервисы 780..1320.
+component Screen01 inherits Rectangle {
+    in property <bool> dark;
+    in property <int> mode-idx;
+    in property <string> caption;
+    in property <[Chip01]> profiles;
+    in property <string> info-text;
+    in property <int> src-available;
+    in property <int> src-total;
+    in property <int> src-unchecked;
+    in property <int> src-nopath;
+    in property <[Path01]> paths;
+    in property <[Service01]> services;
+    in property <string> group-header;
+    in property <string> group-icon;
+    callback mode-changed(int);
+    callback check-all();
+    callback disable-bypasses();
+    callback profile-picked(int);
+    callback view-picked(int);
+    callback more-profiles();
+    callback service-check(int);
+    callback service-why(int);
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        // Заголовок блока: слева имя и подпись, справа режим и кнопки.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Маршрутизация";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.caption;
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.center;
+                // Сегментированный переключатель режима: три пилюли.
+                Rectangle {
+                    height: 42px;
+                    border-radius: 10px;
+                    background: dark ? Palette.dark-panel : Palette.light-inset;
+                    border-width: Palette.border-width;
+                    border-color: dark ? Palette.dark-border : Palette.light-border;
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 2px;
+                        alignment: LayoutAlignment.center;
+                        for m[idx] in ["Автоматически", "По профилю", "Вручную"] : Rectangle {
+                            width: label.preferred-width + 24px;
+                            border-radius: 10px;
+                            background: idx == root.mode-idx
+                                ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                : Colors.transparent;
+                            HorizontalLayout {
+                                alignment: LayoutAlignment.center;
+                                label := Text {
+                                    text: m;
+                                    color: idx == root.mode-idx
+                                        ? (dark ? Palette.dark-accent-text : Palette.light-accent-text)
+                                        : (dark ? Palette.dark-text : Palette.light-text);
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            TouchArea {
+                                clicked => { root.mode-changed(idx); }
+                            }
+                        }
+                    }
+                }
+                ActionButton {
+                    text: "Проверить всё";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    clicked => { root.check-all(); }
+                }
+                ActionButton {
+                    text: "Отключить обходы";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    clicked => { root.disable-bypasses(); }
+                }
+            }
+        }
+        // Ряд профилей и переключатель вида.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 12px;
+            alignment: LayoutAlignment.space-between;
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.center;
+                Text {
+                    text: "Профиль";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                for p[idx] in root.profiles : Rectangle {
+                    height: 32px;
+                    border-radius: 10px;
+                    background: p.selected
+                        ? (dark ? Palette.dark-inset : Palette.light-inset)
+                        : (dark ? Palette.dark-panel : Palette.light-panel);
+                    border-width: Palette.border-width;
+                    border-color: p.selected
+                        ? (dark ? Palette.dark-accent : Palette.light-accent)
+                        : (dark ? Palette.dark-border : Palette.light-border);
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        alignment: LayoutAlignment.center;
+                        Text {
+                            text: p.selected ? "✓ " + p.name : p.name;
+                            color: p.selected
+                                ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                : (dark ? Palette.dark-text : Palette.light-text);
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        clicked => { root.profile-picked(idx); }
+                    }
+                }
+                ActionButton {
+                    text: "Ещё ▾";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 32px;
+                    clicked => { root.more-profiles(); }
+                }
+            }
+            // Вкладки вида: «Схема» активна, остальные — тост «Скоро».
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.center;
+                for v[idx] in ["Схема", "Трафик", "Таблица", "Разбор"] : HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: v;
+                        color: idx == 0
+                            ? (dark ? Palette.dark-accent : Palette.light-accent)
+                            : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                        font-family: "Segoe UI";
+                        font-size: 14px;
+                        vertical-alignment: center;
+                        TouchArea {
+                            clicked => { root.view-picked(idx); }
+                        }
+                    }
+                    if idx < 3 : Text {
+                        text: "/";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        // Инфополоса: пояснение к профилю; при пустом тексте скрыта.
+        if root.info-text != "" : Rectangle {
+            vertical-stretch: 0;
+            height: 44px;
+            border-radius: 10px;
+            background: dark ? #14241F : #E5F1EC;
+            border-width: Palette.border-width;
+            border-color: dark ? #2F5E54 : Palette.light-border;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: LayoutAlignment.start;
+                Text {
+                    text: root.info-text;
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // Заголовки колонок: капс 11 вторичным.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            Text {
+                text: "ИСТОЧНИК";
+                width: 325px;
+                horizontal-stretch: 0;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 11px;
+            }
+            Text {
+                text: "ПУТЬ НОВЫХ СОЕДИНЕНИЙ";
+                width: 415px;
+                horizontal-stretch: 0;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 11px;
+            }
+            Text {
+                text: "СЕРВИСЫ";
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 11px;
+            }
+        }
+        // Схема: абсолютная геометрия (карточки и связи).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+            // Связи: линии 1 DIP и точки 6 DIP (статика, A3).
+            for line in [
+                // источник → шина и шина → пути
+                [255px, 107px, 32px, 1px],
+                [287px, 64px, 1px, 272px],
+                [287px, 64px, 38px, 1px],
+                [287px, 154px, 38px, 1px],
+                [287px, 246px, 38px, 1px],
+                [287px, 336px, 38px, 1px],
+                // пути → сервисы: шины по группам
+                [678px, 64px, 32px, 1px],
+                [710px, 64px, 1px, 68px],
+                [710px, 64px, 30px, 1px],
+                [710px, 132px, 30px, 1px],
+                [678px, 154px, 32px, 1px],
+                [710px, 154px, 1px, 114px],
+                [710px, 200px, 30px, 1px],
+                [710px, 268px, 30px, 1px],
+                [678px, 246px, 32px, 1px],
+                [710px, 246px, 1px, 90px],
+                [710px, 336px, 30px, 1px],
+                [678px, 336px, 32px, 1px],
+                [710px, 336px, 1px, 68px],
+                [710px, 404px, 30px, 1px]
+            ] : Rectangle {
+                x: line[0];
+                y: line[1];
+                width: line[2];
+                height: line[3];
+                background: dark ? #2F5E54 : Palette.light-border;
+            }
+            // Точки на стыках: у путей и у сервисов.
+            for d in [64px, 154px, 246px, 336px] : Rectangle {
+                x: 318px;
+                y: d - 3px;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: dark ? Palette.dark-accent : Palette.light-accent;
+            }
+            for d in [64px, 132px, 200px, 268px, 336px, 404px] : Rectangle {
+                x: 737px;
+                y: d - 3px;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: dark ? Palette.dark-accent : Palette.light-accent;
+            }
+            // Карточка «Источник».
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 255px;
+                height: 215px;
+                border-radius: 12px;
+                background: dark ? Palette.dark-panel : Palette.light-panel;
+                border-width: Palette.border-width;
+                border-color: dark ? Palette.dark-border : Palette.light-border;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: dark ? Palette.dark-accent : Palette.light-accent;
+                        }
+                        Text {
+                            text: "В сети";
+                            color: dark ? Palette.dark-accent : Palette.light-accent;
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "Интернет";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Захват · системный прокси";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: dark ? Palette.dark-border : Palette.light-border;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Доступно";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: "" + root.src-available;
+                            color: dark ? Palette.dark-accent : Palette.light-accent;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: " из " + root.src-total;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Не проверено";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: "" + root.src-unchecked;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Без пути";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: "" + root.src-nopath;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            // Шапка группы сервисов.
+            if root.group-header != "" : HorizontalLayout {
+                x: 740px;
+                y: 0px;
+                height: 24px;
+                spacing: 8px;
+                Text {
+                    text: root.group-icon;
+                    color: dark ? Palette.dark-data2 : Palette.light-data2;
+                    font-family: "Segoe UI";
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.group-header;
+                    color: dark ? Palette.dark-accent : Palette.light-accent;
+                    font-family: "Segoe UI";
+                    font-size: 13px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+            // Карточки путей: 4 × (28 + 91).
+            for p[idx] in root.paths : Rectangle {
+                x: 325px;
+                y: 28px + idx * 91px;
+                width: 353px;
+                height: 71px;
+                border-radius: 12px;
+                background: dark ? Palette.dark-panel : Palette.light-panel;
+                border-width: Palette.border-width;
+                border-color: dark ? Palette.dark-border : Palette.light-border;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    alignment: LayoutAlignment.start;
+                    VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            border-radius: 8px;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            Text {
+                                text: p.icon;
+                                color: dark ? Palette.dark-accent : Palette.light-accent;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: LayoutAlignment.center;
+                        Text {
+                            text: p.name;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: p.caption;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                        }
+                    }
+                    Text {
+                        text: p.status;
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+            // Карточки сервисов: 6 × (28 + 68).
+            for s[idx] in root.services : Rectangle {
+                x: 740px;
+                y: 36px + idx * 68px;
+                width: 540px;
+                height: 56px;
+                border-radius: 12px;
+                background: dark ? Palette.dark-panel : Palette.light-panel;
+                border-width: Palette.border-width;
+                border-color: dark ? Palette.dark-border : Palette.light-border;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    alignment: LayoutAlignment.start;
+                    VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            border-radius: 8px;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            Text {
+                                text: s.icon;
+                                color: dark ? Palette.dark-accent : Palette.light-accent;
+                                font-family: "Segoe UI";
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: LayoutAlignment.center;
+                        Text {
+                            text: s.name;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            font-weight: 600;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: s.dot
+                                    ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                    : (dark ? Palette.dark-border : Palette.light-border);
+                            }
+                            Text {
+                                text: s.status;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: LayoutAlignment.end;
+                        width: 190px;
+                        ActionButton {
+                            text: "Проверить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 32px;
+                            clicked => { root.service-check(idx); }
+                        }
+                        Text {
+                            text: "Почему?";
+                            color: dark ? Palette.dark-accent : Palette.light-accent;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            TouchArea {
+                                clicked => { root.service-why(idx); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда.
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -782,6 +1378,22 @@ export component AppShell inherits Window {
     in property <bool> link-lost: false;
     in property <bool> snapshot-stale: false;
     in property <string> toast: "";
+    // Экран 01 «Схема подключения».
+    in property <bool> show-01: false;
+    in property <int> mode-idx: 0;
+    in property <string> caption: "";
+    in property <[Chip01]> profiles: [];
+    in property <string> info-text: "";
+    in property <int> src-available: 0;
+    in property <int> src-total: 0;
+    in property <int> src-unchecked: 0;
+    in property <int> src-nopath: 0;
+    in property <[Path01]> paths: [];
+    in property <[Service01]> services: [];
+    in property <string> group-header: "";
+    in property <string> group-icon: "";
+    in property <bool> disable-modal-open: false;
+    in property <string> disable-text: "";
     // Экран 40 «Подключение остановлено».
     in property <bool> show-40: false;
     in property <string> profile-name: "";
@@ -807,6 +1419,15 @@ export component AppShell inherits Window {
     in property <bool> client-modal-open: false;
     callback section-changed(int);
     callback tab-changed(int);
+    callback mode-changed(int);
+    callback check-all();
+    callback disable-bypasses();
+    callback profile-picked(int);
+    callback view-picked(int);
+    callback more-profiles();
+    callback service-check(int);
+    callback service-why(int);
+    callback disable-chosen(int);
     callback connect();
     callback settings-save();
     callback settings-reset();
@@ -914,7 +1535,30 @@ export component AppShell inherits Window {
                     connect => { root.connect(); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && root.show-14 : Screen14 {
+                if !root.show-40 && root.show-01 : Screen01 {
+                    dark: root.dark;
+                    mode-idx: root.mode-idx;
+                    caption: root.caption;
+                    profiles: root.profiles;
+                    info-text: root.info-text;
+                    src-available: root.src-available;
+                    src-total: root.src-total;
+                    src-unchecked: root.src-unchecked;
+                    src-nopath: root.src-nopath;
+                    paths: root.paths;
+                    services: root.services;
+                    group-header: root.group-header;
+                    group-icon: root.group-icon;
+                    mode-changed(idx) => { root.mode-changed(idx); }
+                    check-all => { root.check-all(); }
+                    disable-bypasses => { root.disable-bypasses(); }
+                    profile-picked(idx) => { root.profile-picked(idx); }
+                    view-picked(idx) => { root.view-picked(idx); }
+                    more-profiles => { root.more-profiles(); }
+                    service-check(idx) => { root.service-check(idx); }
+                    service-why(idx) => { root.service-why(idx); }
+                }
+                if !root.show-40 && !root.show-01 && root.show-14 : Screen14 {
                     dark: root.dark;
                     autostart-on: root.autostart-on;
                     tray-on: root.tray-on;
@@ -931,7 +1575,7 @@ export component AppShell inherits Window {
                     open-stub(title) => { root.open-stub(title); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-14 && root.show-18 : Screen18 {
+                if !root.show-40 && !root.show-01 && !root.show-14 && root.show-18 : Screen18 {
                     dark: root.dark;
                     client-version: root.client-version;
                     core-version: root.core-version;
@@ -940,7 +1584,7 @@ export component AppShell inherits Window {
                     core-version-request => { root.core-version-request(); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-14 && !root.show-18 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
@@ -985,6 +1629,22 @@ export component AppShell inherits Window {
         }
         action(idx) => { root.motion-chosen(idx); root.close-motion-modal(); }
         close-requested => { root.close-motion-modal(); }
+    }
+    // Подтверждение «Отключить обходы» (экран 01): «Отмена» / «Отключить».
+    Modal {
+        title: "Отключить обходы?";
+        button-texts: ["Отмена", "Отключить"];
+        open: root.disable-modal-open;
+        dark: root.dark;
+        Text {
+            text: root.disable-text;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.disable-chosen(idx); }
+        close-requested => { root.disable-chosen(0); }
     }
     // Сведения о клиенте (экран 18): версия из build env.
     Modal {

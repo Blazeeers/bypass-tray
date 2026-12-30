@@ -78,6 +78,50 @@ fn motion_chip(index: usize) -> &'static str {
         .unwrap_or("Системное")
 }
 
+/// Данные экрана 01 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_01(ui: &AppShell, data: &model::Screen01Data, group: &serde_json::Value) {
+    ui.set_mode_idx(data.mode_idx as i32);
+    ui.set_caption(data.caption.clone().into());
+    let chips: Vec<crate::Chip01> = data
+        .profiles
+        .iter()
+        .map(|chip| crate::Chip01 {
+            name: chip.name.clone().into(),
+            selected: chip.selected,
+        })
+        .collect();
+    ui.set_profiles(slint::ModelRc::from(chips.as_slice()));
+    ui.set_info_text(data.info_text.clone().into());
+    ui.set_src_available(data.available as i32);
+    ui.set_src_total(data.total as i32);
+    ui.set_src_unchecked(data.unchecked as i32);
+    ui.set_src_nopath(data.no_path as i32);
+    let paths: Vec<crate::Path01> = data
+        .paths
+        .iter()
+        .map(|path| crate::Path01 {
+            icon: path.icon.clone().into(),
+            name: path.name.clone().into(),
+            caption: path.caption.clone().into(),
+            status: path.status.clone().into(),
+        })
+        .collect();
+    ui.set_paths(slint::ModelRc::from(paths.as_slice()));
+    let services: Vec<crate::Service01> = data
+        .services
+        .iter()
+        .map(|service| crate::Service01 {
+            icon: service.icon.clone().into(),
+            name: service.name.clone().into(),
+            dot: service.dot,
+            status: service.status.clone().into(),
+        })
+        .collect();
+    ui.set_services(slint::ModelRc::from(services.as_slice()));
+    ui.set_group_header(group["header"].as_str().unwrap_or_default().into());
+    ui.set_group_icon(group["icon"].as_str().unwrap_or_default().into());
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -251,6 +295,56 @@ fn main() {
     ui.on_open_stub(move |title| {
         shared_stub.lock().unwrap().nav.open_stub(&title);
     });
+
+    // Экран 01: локальный выбор режима/профиля и тосты кнопок без команды ядру.
+    let shared_mode = Arc::clone(&shared);
+    ui.on_mode_changed(move |index| {
+        let mut shared = shared_mode.lock().unwrap();
+        shared.screen01_mode = Some(index.max(0) as usize);
+        shared.toast = "Режим изменится после применения".to_string();
+    });
+    let shared_profile = Arc::clone(&shared);
+    ui.on_profile_picked(move |index| {
+        shared_profile.lock().unwrap().screen01_profile = Some(index.max(0) as usize);
+    });
+    let shared_soon = Arc::clone(&shared);
+    ui.on_check_all(move || {
+        shared_soon.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_soon = Arc::clone(&shared);
+    ui.on_more_profiles(move || {
+        shared_soon.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_soon = Arc::clone(&shared);
+    ui.on_service_check(move |_| {
+        shared_soon.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_soon = Arc::clone(&shared);
+    ui.on_service_why(move |_| {
+        shared_soon.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_soon = Arc::clone(&shared);
+    ui.on_view_picked(move |index| {
+        if index != 0 {
+            shared_soon.lock().unwrap().toast = "Скоро".to_string();
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_disable_bypasses(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_disable_modal_open(true);
+        }
+    });
+    let shared_disable = Arc::clone(&shared);
+    let ui_weak = ui.as_weak();
+    ui.on_disable_chosen(move |index| {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_disable_modal_open(false);
+        }
+        if index == 1 {
+            shared_disable.lock().unwrap().toast = "Скоро".to_string();
+        }
+    });
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -309,13 +403,33 @@ fn main() {
                     .map(|value| model::screen_40(&value["link"], &value["session"]))
                     .unwrap_or(false);
                 let screen = nav.screen();
-                let (show40, show14, show18, stub) = match nav.stub.clone() {
-                    Some(stub) => (false, false, false, stub),
+                let (show40, show14, show18, show01, stub) = match nav.stub.clone() {
+                    Some(stub) => (false, false, false, false, stub),
                     None => match screen {
-                        "40" => (show_40, false, false, String::new()),
-                        "14" => (false, true, false, String::new()),
-                        "18" => (false, false, true, String::new()),
+                        "40" => (show_40, false, false, false, String::new()),
+                        "01" => {
+                            let running = snapshot
+                                .as_ref()
+                                .map(|value| model::session_is_running(&value["session"]))
+                                .unwrap_or(false);
+                            if running {
+                                (false, false, false, true, String::new())
+                            } else if show_40 {
+                                (true, false, false, false, String::new())
+                            } else {
+                                (
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    nav.tabs()[nav.current_tab()].title.to_string(),
+                                )
+                            }
+                        }
+                        "14" => (false, true, false, false, String::new()),
+                        "18" => (false, false, true, false, String::new()),
                         _ => (
+                            false,
                             false,
                             false,
                             false,
@@ -327,6 +441,29 @@ fn main() {
                 ui.set_show_14(show14);
                 ui.set_show_18(show18);
                 ui.set_stub_title(stub.into());
+                // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
+                // — локальный выбор поверх снимка.
+                let data01 = if show01 {
+                    snapshot.as_ref().and_then(|value| {
+                        let profiles_list = shared
+                            .data
+                            .get("profiles.list")
+                            .unwrap_or_else(|| fixtures::data()["profiles.list"].clone());
+                        model::screen_01(
+                            value,
+                            &profiles_list,
+                            shared.screen01_profile,
+                            shared.screen01_mode,
+                        )
+                    })
+                } else {
+                    None
+                };
+                ui.set_show_01(data01.is_some());
+                if let Some(data) = data01 {
+                    apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
+                    ui.set_disable_text(model::disable_scope_text(&data.paths).into());
+                }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {
                     ui.set_profile_name(
