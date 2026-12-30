@@ -93,6 +93,12 @@ pub enum QueuedIntent {
         token: String,
         expected_config_rev: u64,
     },
+    /// `routes.apply` экрана 41 (ТЗ R41): имя пути и новое состояние;
+    /// operation_id и ревизия навешиваются шлюзом.
+    RoutesApply {
+        path: String,
+        on: bool,
+    },
 }
 
 /// Общее состояние потока pipe и потока Slint.
@@ -120,6 +126,11 @@ pub struct Shared {
     /// (None — значение из снимка).
     pub screen01_mode: Option<usize>,
     pub screen01_profile: Option<usize>,
+    /// Экран 01 в ручном режиме (ТЗ R41): локальное состояние тумблеров
+    /// путей (None — локальных изменений нет; сбрасывается на следующем
+    /// снимке) и баннер после StaleRevision `routes.apply`.
+    pub screen01_routes: Option<[bool; 3]>,
+    pub routes_banner: String,
     /// Время получения снимка (тик uptime экрана 02, ТЗ R10).
     pub snapshot_at: Option<SystemTime>,
     /// Экран 02: ожидающая операция («Остановка…»/«Перезапуск…») и состояние
@@ -394,6 +405,11 @@ async fn client_peek(
                             let mut shared = shared.lock().unwrap();
                             shared.snapshot = Some(snapshot.clone());
                             shared.snapshot_at = Some(SystemTime::now());
+                            // Экран 01 в ручном режиме (ТЗ R41): локальное
+                            // состояние тумблеров и баннер устаревшей
+                            // ревизии сбрасываются на следующем снимке.
+                            shared.screen01_routes = None;
+                            shared.routes_banner.clear();
                             // Новый успешный снимок закрывает модалку потери
                             // связи (ТЗ R31).
                             let ok = snapshot.get("link").and_then(Value::as_str)
@@ -486,6 +502,10 @@ async fn client_peek(
                             // Диалог 31 (ТЗ R40): закрытие/баннер/тост ставит
                             // pending_profile_ack; общий тост не нужен.
                             model::pending_profile_ack(&mut shared.lock().unwrap(), &result);
+                        } else if kind == "RoutesApply" {
+                            // Экран 41 (ТЗ R41): тост/баннер ставит routes_ack;
+                            // общий тост не нужен.
+                            model::routes_ack(&mut shared.lock().unwrap(), &result);
                         } else {
                             shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                         }
@@ -708,6 +728,7 @@ async fn drain_intents(
             QueuedIntent::WhyRule { .. } => "WhyRule",
             QueuedIntent::UpdaterCheck => "UpdaterCheck",
             QueuedIntent::RespondAction { .. } => "RespondAction",
+            QueuedIntent::RoutesApply { .. } => "RoutesApply",
             QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
@@ -758,6 +779,9 @@ async fn drain_intents(
                 token,
                 expected_config_rev,
             } => respond_wire(action, &token, expected_config_rev, id.clone()),
+            QueuedIntent::RoutesApply { path, on } => {
+                routes_wire(&path, on, expected_rev, id.clone())
+            }
             QueuedIntent::Query(_) => unreachable!("Query обработан выше"),
         };
         shared
@@ -779,6 +803,23 @@ pub fn call_wire(method: &str, patch: Value, expected_rev: u64, operation_id: St
             "operation_id": operation_id,
             "patch": patch,
             "expected_config_rev": expected_rev,
+        }),
+        expected_config_rev: Some(expected_rev),
+    }
+}
+
+/// Wire-намерение `routes.apply` (ТЗ R41): operation_id и ревизия
+/// обязательны по контракту; выбор пути в контракте не описан — форма
+/// `path`/`on` соглашение UI (docs/core-gaps).
+pub fn routes_wire(path: &str, on: bool, expected_rev: u64, operation_id: String) -> Intent {
+    Intent::Call {
+        operation_id: operation_id.clone(),
+        method: "routes.apply".to_string(),
+        params: serde_json::json!({
+            "operation_id": operation_id,
+            "expected_config_rev": expected_rev,
+            "path": path,
+            "on": on,
         }),
         expected_config_rev: Some(expected_rev),
     }
@@ -958,6 +999,22 @@ mod tests {
             "Ack без фазы Stopping не закрывает диалог"
         );
         assert!(shared.exit.open);
+    }
+
+    /// Wire-намерение `routes.apply` (ТЗ R41): метод, operation_id и
+    /// ревизия в кадре; выбор пути — в params (соглашение UI).
+    #[test]
+    fn routes_apply_wire_carries_operation_id_and_rev() {
+        let intent = routes_wire("Обход DPI", false, 12, "op-9".to_string());
+        let value = serde_json::to_value(&intent).unwrap();
+        assert_eq!(value["type"], "Call");
+        assert_eq!(value["method"], "routes.apply");
+        assert_eq!(value["operation_id"], "op-9");
+        assert_eq!(value["expected_config_rev"], 12);
+        assert_eq!(value["params"]["operation_id"], "op-9");
+        assert_eq!(value["params"]["expected_config_rev"], 12);
+        assert_eq!(value["params"]["path"], "Обход DPI");
+        assert_eq!(value["params"]["on"], false);
     }
 
     /// Wire-намерение `routing.respond` (ТЗ R32): тип, действие, токен и

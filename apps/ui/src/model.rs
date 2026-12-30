@@ -160,11 +160,50 @@ pub struct Service01 {
     pub status: String,
 }
 
-/// Данные экрана 01 «Схема подключения» (ТЗ R9). Счётчики — из списка
-/// сервисов; пути/сервисы — фикстура (`fixtures::screen_01`).
+/// Режим маршрутизации экрана 01 (сегментированный переключатель):
+/// автоматически, по профилю, вручную (ТЗ R41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeKind {
+    Auto,
+    ByProfile,
+    Manual,
+}
+
+impl ModeKind {
+    /// Индекс пилюли переключателя: 0 — автоматически, 1 — по профилю,
+    /// 2 — вручную.
+    pub fn from_idx(index: usize) -> ModeKind {
+        match index {
+            1 => ModeKind::ByProfile,
+            2 => ModeKind::Manual,
+            _ => ModeKind::Auto,
+        }
+    }
+
+    /// Индекс пилюли переключателя для режима.
+    pub fn index(self) -> usize {
+        match self {
+            ModeKind::Auto => 0,
+            ModeKind::ByProfile => 1,
+            ModeKind::Manual => 2,
+        }
+    }
+}
+
+/// Тумблер на карточке пути в ручном режиме: имя пути и состояние.
+#[allow(dead_code)] // модельный API экрана 41 (ТЗ R41); используется тестами
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathToggleItem {
+    pub name: String,
+    pub enabled: bool,
+}
+
+/// Данные экрана 01 «Схема подключения» (ТЗ R9); при режиме «Вручную» —
+/// состояние экрана 41 (ТЗ R41, `fixtures::screen_41`). Счётчики — из
+/// списка сервисов; пути/сервисы — фикстура.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen01Data {
-    pub mode_idx: usize,
+    pub mode: ModeKind,
     pub caption: String,
     pub profiles: Vec<Chip01>,
     pub info_text: String,
@@ -174,6 +213,38 @@ pub struct Screen01Data {
     pub no_path: u32,
     pub paths: Vec<Path01>,
     pub services: Vec<Service01>,
+    /// Состояния тумблеров карточек путей в ручном режиме (Обход DPI, VPN,
+    /// Мост Telegram); в остальных режимах тумблеры не показываются.
+    pub routes_enabled: [bool; 3],
+}
+
+/// Тост и баннер ручного переключения маршрутов (ТЗ R41).
+pub const ROUTES_UNSUPPORTED_TOAST: &str =
+    "Изменение маршрута будет доступно после обновления ядра";
+pub const ROUTES_STALE_BANNER: &str = "Маршруты изменены в другом окне";
+
+/// Ядро подтверждает ручное переключение маршрутов: в `capabilities`
+/// `core.hello` есть `routes` — capability, которую registry объявляет для
+/// `routes.apply`.
+pub fn routes_supported(hello: Option<&Value>) -> bool {
+    hello
+        .and_then(|value| value["capabilities"].as_array())
+        .is_some_and(|caps| caps.iter().any(|cap| cap.as_str() == Some("routes")))
+}
+
+/// Ack `routes.apply` (ТЗ R41): Applied — тост; StaleRevision — баннер и
+/// перечитывание без слепого повтора; остальное — общий тост.
+pub fn routes_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
+    match outcome {
+        Outcome::Applied { .. } => shared.toast = "Маршрут переключён".to_string(),
+        Outcome::StaleRevision { .. } => {
+            shared.routes_banner = ROUTES_STALE_BANNER.to_string();
+            shared
+                .queue
+                .push_back(crate::pipe::QueuedIntent::Query("state.get".to_string()));
+        }
+        other => shared.toast = ack_toast("RoutesApply", other),
+    }
 }
 
 /// Индекс режима маршрутизации: automatic/profile/manual.
@@ -242,22 +313,57 @@ pub fn screen_01(
             selected: profile["id"].as_str().unwrap_or_default() == selected_id,
         })
         .collect();
-    let caption = caption_01(profiles[selected]["name"].as_str().unwrap_or_default());
-    let info_text = profiles[selected]["description"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    let fixture = crate::fixtures::screen_01();
+    let mode = ModeKind::from_idx(mode_idx.unwrap_or(routing_mode_idx(&snapshot["routing_mode"])));
+    let manual = mode == ModeKind::Manual;
+    let fixture = if manual {
+        crate::fixtures::screen_41()
+    } else {
+        crate::fixtures::screen_01()
+    };
+    let caption = if manual {
+        fixture["caption"].as_str().unwrap_or_default().to_string()
+    } else {
+        caption_01(profiles[selected]["name"].as_str().unwrap_or_default())
+    };
+    let info_text = if manual {
+        fixture["info"].as_str().unwrap_or_default().to_string()
+    } else {
+        profiles[selected]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let routes_enabled = if manual {
+        [
+            fixture["paths"][1]["on"].as_bool().unwrap_or(false),
+            fixture["paths"][2]["on"].as_bool().unwrap_or(false),
+            fixture["paths"][3]["on"].as_bool().unwrap_or(false),
+        ]
+    } else {
+        [true; 3]
+    };
     let paths: Vec<Path01> = fixture["paths"]
         .as_array()
         .map(|paths| {
             paths
                 .iter()
-                .map(|path| Path01 {
-                    icon: path["icon"].as_str().unwrap_or_default().to_string(),
-                    name: path["name"].as_str().unwrap_or_default().to_string(),
-                    caption: path["caption"].as_str().unwrap_or_default().to_string(),
-                    status: path["status"].as_str().unwrap_or_default().to_string(),
+                .enumerate()
+                .map(|(index, path)| {
+                    let status = if manual && index > 0 {
+                        if routes_enabled[index - 1] {
+                            "Вкл."
+                        } else {
+                            "Выкл."
+                        }
+                    } else {
+                        path["status"].as_str().unwrap_or_default()
+                    };
+                    Path01 {
+                        icon: path["icon"].as_str().unwrap_or_default().to_string(),
+                        name: path["name"].as_str().unwrap_or_default().to_string(),
+                        caption: path["caption"].as_str().unwrap_or_default().to_string(),
+                        status: status.to_string(),
+                    }
                 })
                 .collect()
         })
@@ -283,7 +389,7 @@ pub fn screen_01(
             .count() as u32
     };
     Some(Screen01Data {
-        mode_idx: mode_idx.unwrap_or(routing_mode_idx(&snapshot["routing_mode"])),
+        mode,
         caption,
         profiles: chips,
         info_text,
@@ -293,7 +399,101 @@ pub fn screen_01(
         no_path: starts("Без пути"),
         paths,
         services,
+        routes_enabled,
     })
+}
+
+/// Переключить путь по индексу карточки (1 — Обход DPI, 2 — VPN, 3 — Мост
+/// Telegram; индекс 0 — «Напрямую», без тумблера). Оптимистичное локальное
+/// переключение (ТЗ R41).
+#[allow(dead_code)] // модельный API экрана 41 (ТЗ R41); используется тестами
+pub fn toggle_path(data: &mut Screen01Data, index: usize) {
+    if (1..=3).contains(&index) {
+        data.routes_enabled[index - 1] = !data.routes_enabled[index - 1];
+        sync_routes(data);
+    }
+}
+
+/// Применить локально сохранённое состояние путей (ручной режим, ТЗ R41).
+pub fn set_routes(data: &mut Screen01Data, enabled: [bool; 3]) {
+    data.routes_enabled = enabled;
+    sync_routes(data);
+}
+
+/// Синхронизировать следствия ручного выбора путей: статусы карточек
+/// путей, статусы сервисов и счётчики, инфополоса.
+fn sync_routes(data: &mut Screen01Data) {
+    if data.mode != ModeKind::Manual {
+        return;
+    }
+    // Статусы карточек путей 1–3 — из `routes_enabled` («Вкл.»/«Выкл.»);
+    // диалог «Отключить обходы» читает статусы, поэтому они синхронны.
+    for (index, path) in data.paths.iter_mut().enumerate().skip(1) {
+        if index > 3 {
+            break;
+        }
+        path.status = if data.routes_enabled[index - 1] {
+            "Вкл."
+        } else {
+            "Выкл."
+        }
+        .to_string();
+    }
+    // Снятие ВСЕХ путей разрешено (пути выбирает пользователь): источники
+    // остаются, сервисы показывают «Без пути» с пояснением в инфополосе.
+    let all_off = !data.routes_enabled.iter().any(|on| *on);
+    let fixture = crate::fixtures::screen_41();
+    let services = fixture["services"].as_array();
+    for (index, service) in data.services.iter_mut().enumerate() {
+        service.status = if all_off {
+            if service.name == "Рабочий портал" {
+                "Без пути · Правило · только VPN"
+            } else {
+                "Без пути · Вручную"
+            }
+            .to_string()
+        } else {
+            services
+                .and_then(|list| list.get(index))
+                .and_then(|service| service["status"].as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+    }
+    data.info_text = if all_off {
+        "Все пути выключены. Сервисы без пути — включите путь переключателем на схеме.".to_string()
+    } else {
+        fixture["info"].as_str().unwrap_or_default().to_string()
+    };
+    let starts = |prefix: &str| {
+        data.services
+            .iter()
+            .filter(|service| service.status.starts_with(prefix))
+            .count() as u32
+    };
+    data.available = starts("Доступно");
+    data.total = data.services.len() as u32;
+    data.unchecked = starts("Не проверено");
+    data.no_path = starts("Без пути");
+}
+
+/// Тумблеры карточек путей в ручном режиме (Обход DPI, VPN, Мост Telegram);
+/// в остальных режимах — пустой список.
+#[allow(dead_code)] // модельный API экрана 41 (ТЗ R41); используется тестами
+pub fn path_toggles(data: &Screen01Data) -> Vec<PathToggleItem> {
+    if data.mode != ModeKind::Manual {
+        return Vec::new();
+    }
+    data.paths
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| (1..=3).contains(index))
+        .zip(data.routes_enabled)
+        .map(|((_, path), enabled)| PathToggleItem {
+            name: path.name.clone(),
+            enabled,
+        })
+        .collect()
 }
 
 /// Изменение экрана 02 «Последние изменения»: строка «время · заголовок»,
@@ -5069,7 +5269,7 @@ mod tests {
     fn screen_01_counts_and_caption_from_snapshot() {
         let value = crate::fixtures::snapshot();
         let data = screen_01(&value, &profiles_list(), None, None).expect("running");
-        assert_eq!(data.mode_idx, 0);
+        assert_eq!(data.mode, ModeKind::Auto);
         assert_eq!(data.caption, "Новые соединения · профиль «Повседневный»");
         assert_eq!(data.available, 4);
         assert_eq!(data.total, 6);
@@ -5089,15 +5289,17 @@ mod tests {
         assert!(screen_01(&stopped, &profiles_list(), None, None).is_none());
     }
 
-    /// Выбор профиля меняет подпись и выбранный чип; режим — локальный override.
+    /// Выбор профиля меняет подпись и выбранный чип; режим — локальный
+    /// override (подпись профиля — в не-ручных режимах; ручной режим —
+    /// подпись фикстуры экрана 41, см. screen_01_manual_mode_uses_screen_41_fixture).
     #[test]
     fn screen_01_profile_pick_and_mode_override() {
         let value = crate::fixtures::snapshot();
-        let data = screen_01(&value, &profiles_list(), Some(1), Some(2)).expect("running");
+        let data = screen_01(&value, &profiles_list(), Some(1), Some(1)).expect("running");
         assert_eq!(data.caption, "Новые соединения · профиль «Игровой»");
         assert!(!data.profiles[0].selected);
         assert!(data.profiles[1].selected);
-        assert_eq!(data.mode_idx, 2);
+        assert_eq!(data.mode, ModeKind::ByProfile);
         assert_eq!(routing_mode_idx(&json!("profile")), 1);
         assert!(session_is_running(&json!("running")));
         assert!(!session_is_running(&json!("stopped")));
@@ -5112,6 +5314,132 @@ mod tests {
             disable_scope_text(&data.paths),
             "Будут остановлены Обход DPI и Мост Telegram; строгий VPN останется."
         );
+    }
+
+    /// Экран 41 (ТЗ R41): режим «Вручную» — фикстура screen_41: подпись и
+    /// инфополоса из фикстуры, счётчики 0/6/6/0, статусы сервисов
+    /// «Не проверено · Вручную» (рабочий портал — правило), пути — статусы
+    /// из тумблеров.
+    #[test]
+    fn screen_01_manual_mode_uses_screen_41_fixture() {
+        let value = crate::fixtures::snapshot();
+        let data = screen_01(&value, &profiles_list(), None, Some(2)).expect("running");
+        assert_eq!(data.mode, ModeKind::Manual);
+        assert_eq!(data.mode.index(), 2);
+        assert_eq!(
+            data.caption,
+            "Маршруты обновлены. Проверки можно запустить отдельно."
+        );
+        assert_eq!(
+            data.info_text,
+            "Пути выбираете вы. Измените их переключателями на схеме."
+        );
+        assert_eq!(data.available, 0);
+        assert_eq!(data.total, 6);
+        assert_eq!(data.unchecked, 6);
+        assert_eq!(data.no_path, 0);
+        assert_eq!(data.services[0].status, "Не проверено · Вручную");
+        assert_eq!(
+            data.services[4].status,
+            "Не проверено · Правило · только VPN"
+        );
+        assert_eq!(data.paths[0].status, "");
+        assert_eq!(data.paths[1].status, "Вкл.");
+        assert_eq!(data.routes_enabled, [true, true, true]);
+    }
+
+    /// Тумблер пути переключается локально; индекс 0 («Напрямую») — no-op.
+    #[test]
+    fn toggle_path_flips_locally_and_ignores_direct() {
+        let value = crate::fixtures::snapshot();
+        let mut data = screen_01(&value, &profiles_list(), None, Some(2)).unwrap();
+        toggle_path(&mut data, 2);
+        assert_eq!(data.routes_enabled, [true, false, true]);
+        assert_eq!(data.paths[2].status, "Выкл.");
+        toggle_path(&mut data, 0);
+        assert_eq!(data.routes_enabled, [true, false, true]);
+        toggle_path(&mut data, 4);
+        assert_eq!(data.routes_enabled, [true, false, true]);
+    }
+
+    /// Тумблеры путей: в ручном режиме три (имена из фикстуры, состояние —
+    /// routes_enabled); в остальных режимах — пустой список.
+    #[test]
+    fn path_toggles_manual_only() {
+        let value = crate::fixtures::snapshot();
+        let mut data = screen_01(&value, &profiles_list(), None, Some(2)).unwrap();
+        toggle_path(&mut data, 1);
+        let toggles = path_toggles(&data);
+        assert_eq!(toggles.len(), 3);
+        assert_eq!(toggles[0].name, "Обход DPI");
+        assert!(!toggles[0].enabled);
+        assert_eq!(toggles[2].name, "Мост Telegram");
+        assert!(toggles[2].enabled);
+        let auto = screen_01(&value, &profiles_list(), None, None).unwrap();
+        assert!(path_toggles(&auto).is_empty());
+    }
+
+    /// Поддержка ручного переключения: capability `routes` в `core.hello`;
+    /// без capability и без снимка hello — не подтверждена.
+    #[test]
+    fn routes_supported_requires_routes_capability() {
+        assert!(routes_supported(Some(
+            &json!({"capabilities": ["tun", "routes"]})
+        )));
+        assert!(!routes_supported(Some(
+            &json!({"capabilities": ["tun", "profiles"]})
+        )));
+        assert!(!routes_supported(Some(&json!({}))));
+        assert!(!routes_supported(None));
+    }
+
+    /// Снятие всех путей (ТЗ R41): источники остаются, сервисы показывают
+    /// «Без пути» с пояснением в инфополосе; счётчики пересчитаны; при
+    /// возврате тумблера статусы — из фикстуры.
+    #[test]
+    fn all_routes_off_services_without_path() {
+        let value = crate::fixtures::snapshot();
+        let mut data = screen_01(&value, &profiles_list(), None, Some(2)).unwrap();
+        set_routes(&mut data, [false, false, false]);
+        assert_eq!(data.services[0].status, "Без пути · Вручную");
+        assert_eq!(data.services[4].status, "Без пути · Правило · только VPN");
+        assert_eq!(data.no_path, 6);
+        assert_eq!(data.available, 0);
+        assert_eq!(data.unchecked, 0);
+        assert!(data.info_text.starts_with("Все пути выключены"));
+        set_routes(&mut data, [true, false, true]);
+        assert_eq!(data.services[0].status, "Не проверено · Вручную");
+        assert_eq!(data.unchecked, 6);
+    }
+
+    /// Ack `routes.apply`: Applied — тост «Маршрут переключён»;
+    /// StaleRevision — баннер и перечитывание state.get без повтора;
+    /// Failed — общий тост.
+    #[test]
+    fn routes_ack_applied_stale_and_failed() {
+        let mut shared = crate::pipe::Shared::new();
+        routes_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert_eq!(shared.toast, "Маршрут переключён");
+        assert!(shared.routes_banner.is_empty());
+        routes_ack(
+            &mut shared,
+            &Outcome::StaleRevision {
+                config_rev: Some(5),
+            },
+        );
+        assert_eq!(shared.routes_banner, ROUTES_STALE_BANNER);
+        assert!(matches!(
+            shared.queue.pop_front(),
+            Some(crate::pipe::QueuedIntent::Query(method)) if method == "state.get"
+        ));
+        routes_ack(
+            &mut shared,
+            &Outcome::Failed {
+                kind: "timeout".to_string(),
+                message: "ядро не ответило".to_string(),
+            },
+        );
+        assert!(shared.toast.starts_with("Ошибка:"));
     }
 
     /// Экран 02 из снимка running: «Подключено», профиль, uptime фикстуры,

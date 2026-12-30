@@ -185,7 +185,7 @@ fn s24_save(shared: &mut pipe::Shared, path: &std::path::Path) {
 
 /// Данные экрана 01 из модели в свойства Slint (capture и опрос).
 pub fn apply_screen_01(ui: &AppShell, data: &model::Screen01Data, group: &serde_json::Value) {
-    ui.set_mode_idx(data.mode_idx as i32);
+    ui.set_mode_idx(data.mode.index() as i32);
     ui.set_caption(data.caption.clone().into());
     let chips: Vec<crate::Chip01> = data
         .profiles
@@ -201,14 +201,18 @@ pub fn apply_screen_01(ui: &AppShell, data: &model::Screen01Data, group: &serde_
     ui.set_src_total(data.total as i32);
     ui.set_src_unchecked(data.unchecked as i32);
     ui.set_src_nopath(data.no_path as i32);
+    let manual = data.mode == model::ModeKind::Manual;
     let paths: Vec<crate::Path01> = data
         .paths
         .iter()
-        .map(|path| crate::Path01 {
+        .enumerate()
+        .map(|(index, path)| crate::Path01 {
             icon: path.icon.clone().into(),
             name: path.name.clone().into(),
             caption: path.caption.clone().into(),
             status: path.status.clone().into(),
+            toggle: manual && (1..=3).contains(&index),
+            on: manual && data.routes_enabled[index.saturating_sub(1)],
         })
         .collect();
     ui.set_paths(slint::ModelRc::from(paths.as_slice()));
@@ -1419,6 +1423,34 @@ fn main() {
         let mut shared = shared_mode.lock().unwrap();
         shared.screen01_mode = Some(index.max(0) as usize);
         shared.toast = "Режим изменится после применения".to_string();
+    });
+    // Тумблеры путей экрана 01 в ручном режиме (ТЗ R41): переключение
+    // локально (оптимистично); если ядро подтверждает `routes` в
+    // capabilities — один `routes.apply` с operation_id и ревизией, иначе
+    // тост (пробел контракта — docs/core-gaps).
+    let shared_path = Arc::clone(&shared);
+    ui.on_path_toggled(move |index| {
+        let mut shared = shared_path.lock().unwrap();
+        let idx = index as usize;
+        if !(1..=3).contains(&idx) {
+            return;
+        }
+        let current = shared.screen01_routes.unwrap_or([true, true, true]);
+        let mut next = current;
+        next[idx - 1] = !next[idx - 1];
+        shared.screen01_routes = Some(next);
+        if model::routes_supported(shared.data.get("core.hello").as_ref()) {
+            let path = fixtures::screen_41()["paths"][idx]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            shared.queue.push_back(QueuedIntent::RoutesApply {
+                path,
+                on: next[idx - 1],
+            });
+        } else {
+            shared.toast = model::ROUTES_UNSUPPORTED_TOAST.to_string();
+        }
     });
     let shared_profile = Arc::clone(&shared);
     ui.on_profile_picked(move |index| {
@@ -2942,10 +2974,12 @@ fn main() {
                 ui.set_link_chip(ui_model.link_chip.into());
                 // Баннер экрана 36 (ТЗ R32: истечение/смена/пропуск)
                 // перекрывает баннер снимка, пока установлен.
-                let (banner_text, banner_tone) = if shared.vpn_banner.is_empty() {
-                    (ui_model.banner_text, ui_model.banner_tone)
-                } else {
+                let (banner_text, banner_tone) = if !shared.vpn_banner.is_empty() {
                     (shared.vpn_banner.clone(), 1u8)
+                } else if !shared.routes_banner.is_empty() {
+                    (shared.routes_banner.clone(), 1u8)
+                } else {
+                    (ui_model.banner_text, ui_model.banner_tone)
                 };
                 ui.set_banner_text(banner_text.into());
                 ui.set_banner_tone(i32::from(banner_tone));
@@ -3435,8 +3469,20 @@ fn main() {
                 ui.set_show_25(show25);
                 ui.set_show_26(show26);
                 ui.set_show_27(show27);
-                if let Some(data) = data01 {
-                    apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
+                if let Some(mut data) = data01 {
+                    // Ручной режим (ТЗ R41): тумблеры — локальное состояние
+                    // Shared, сбрасывается на следующем снимке.
+                    if data.mode == model::ModeKind::Manual
+                        && let Some(routes) = shared.screen01_routes
+                    {
+                        model::set_routes(&mut data, routes);
+                    }
+                    let group = if data.mode == model::ModeKind::Manual {
+                        fixtures::screen_41()["group"].clone()
+                    } else {
+                        fixtures::screen_01()["group"].clone()
+                    };
+                    apply_screen_01(&ui, &data, &group);
                     ui.set_disable_text(model::disable_scope_text(&data.paths).into());
                 }
                 if show25 {

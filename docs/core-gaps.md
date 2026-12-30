@@ -46,6 +46,12 @@
 | `system.elevated` на Windows требует помощник UAC; форма ответа (status) в api.md не описана | internal/daemon/server.go (handleSystemElevated) | PERMISSION_DENIED → «нужны права администратора» с инструкцией; права GUI не повышаются |
 | `updater.install` выполняет смену комплекта сам (блокировка профиля, демон остановлен); prepare/commit_update — отдельная ручная транзакция ядра, updater их не дублирует | internal/daemon/updater_kit.go (handleUpdaterInstall), updater.go (transitionUpdate) | UI разводит два пути: установка комплекта (updater.install) и ручная транзакция (core.prepare/commit/abort) — без двойного вызова prepare/commit |
 
+## Миграция на Rust — пробел, зафиксированный при построении экрана 41 «Ручное управление»
+
+| Пробел | Источник (метод/событие, ядро 69307ae) | Обход клиентом |
+|---|---|---|
+| Ручной выбор путей в контракте не описан: `routes.apply` есть в белом списке шлюза, но params — только `operation_id`/`expected_config_rev`; поля «какой путь переключить» в registry нет | registry.json (routes.apply: op_type=mutate, params operation_id/expected_config_rev); gateway allow-list (crates/state/src/gateway.rs) | Тумблер переключает локально (оптимистично); если в `capabilities` `core.hello` есть `routes` — один Call `routes.apply` с полями `path`/`on` в params (форма — соглашение UI); без capability — тост «Изменение маршрута будет доступно после обновления ядра», состояние сбрасывается на следующем снимке; StaleRevision — баннер и перечитывание без слепого повтора |
+
 ## Миграция на Rust — пробел, зафиксированный при построении экрана 27 «Разбор маршрута»
 
 | Пробел | Источник (метод/событие, ядро 69307ae) | Обход клиентом |

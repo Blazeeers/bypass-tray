@@ -1461,12 +1461,15 @@ export struct Chip01 {
     selected: bool,
 }
 
-// Путь новых соединений экрана 01.
+// Путь новых соединений экрана 01; toggle — тумблер в ручном режиме
+// (ТЗ R41), on — его состояние.
 export struct Path01 {
     icon: string,
     name: string,
     caption: string,
     status: string,
+    toggle: bool,
+    on: bool,
 }
 
 // Сервис экрана 01.
@@ -1506,6 +1509,8 @@ component Screen01 inherits Rectangle {
     callback more-profiles();
     callback service-check(int);
     callback service-why(int);
+    // Тумблер пути в ручном режиме (ТЗ R41): индекс карточки пути.
+    callback path-toggled(int);
     VerticalLayout {
         padding-top: 28px;
         padding-left: 40px;
@@ -1677,9 +1682,15 @@ component Screen01 inherits Rectangle {
             vertical-stretch: 0;
             height: 44px;
             border-radius: 10px;
-            background: dark ? #14241F : #E5F1EC;
+            // Ручной режим (ТЗ R41): нейтральная полоса — вложенный фон и
+            // серая рамка; в остальных режимах — зелёная.
+            background: root.mode-idx == 2
+                ? (dark ? Palette.dark-inset : Palette.light-inset)
+                : (dark ? #14241F : #E5F1EC);
             border-width: Palette.border-width;
-            border-color: dark ? #2F5E54 : Palette.light-border;
+            border-color: root.mode-idx == 2
+                ? (dark ? Palette.dark-border : Palette.light-border)
+                : (dark ? #2F5E54 : Palette.light-border);
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
@@ -1955,14 +1966,35 @@ component Screen01 inherits Rectangle {
                             font-size: 12px;
                         }
                     }
-                    Text {
-                        text: p.status;
-                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
-                        font-family: "Segoe UI";
-                        font-size: 12px;
-                        vertical-alignment: center;
+                    // Ручной режим (ТЗ R41): тумблер с подписью «Вкл.»/«Выкл.»;
+                    // в остальных режимах — текст статуса.
+                    HorizontalLayout {
                         horizontal-stretch: 1;
-                        horizontal-alignment: right;
+                        alignment: LayoutAlignment.end;
+                        if p.toggle : VerticalLayout {
+                            spacing: 2px;
+                            alignment: LayoutAlignment.center;
+                            Toggle {
+                                dark: root.dark;
+                                on: p.on;
+                                toggled => { root.path-toggled(idx); }
+                            }
+                            Text {
+                                text: p.on ? "Вкл." : "Выкл.";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                        if !p.toggle : Text {
+                            text: p.status;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
                     }
                 }
             }
@@ -9528,6 +9560,8 @@ export component AppShell inherits Window {
     callback more-profiles();
     callback service-check(int);
     callback service-why(int);
+    // Тумблер пути в ручном режиме (ТЗ R41): индекс карточки пути.
+    callback path-toggled(int);
     callback disable-chosen(int);
     callback connect();
     callback stop-session();
@@ -9814,6 +9848,7 @@ export component AppShell inherits Window {
                     more-profiles => { root.more-profiles(); }
                     service-check(idx) => { root.service-check(idx); }
                     service-why(idx) => { root.service-why(idx); }
+                    path-toggled(idx) => { root.path-toggled(idx); }
                 }
                 if !root.show-40 && !root.show-01 && root.show-14 : Screen14 {
                     dark: root.dark;

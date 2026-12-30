@@ -68,6 +68,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "37"
             | "38"
             | "40"
+            | "41"
             | "14"
             | "18"
     ) {
@@ -394,6 +395,20 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             model::pending_profile_open(&mut dialog, &snapshot);
             crate::apply_pending_profile(&ui, &dialog);
             ui.set_pending_note(model::pending_note(&snapshot).unwrap_or_default().into());
+            ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+        }
+        "41" => {
+            // Экран 41 «Ручное управление» (ТЗ R41): экран 01 «Схема» в
+            // ручном режиме (эталон 41.png) — пути выбираются
+            // переключателями на карточках.
+            nav.set_section(0);
+            let snapshot = fixtures::snapshot();
+            let profiles_list = fixtures::data()["profiles.list"].clone();
+            ui.set_show_01(true);
+            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, Some(2)) {
+                crate::apply_screen_01(&ui, &data, &fixtures::screen_41()["group"]);
+                ui.set_disable_text(model::disable_scope_text(&data.paths).into());
+            }
             ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
         }
         "02" => {
@@ -743,7 +758,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26"
         | "27" | "28" | "29" | "30" | "31" | "33" | "34" | "35" | "36" | "37" | "38" | "40"
-        | "14" | "18" => {
+        | "41" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window
