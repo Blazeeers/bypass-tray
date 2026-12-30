@@ -206,6 +206,14 @@ pub struct Shared {
     /// Диалог «Выйти из Bypass Tray?» (ТЗ R30): видимость, фаза запроса
     /// остановки и баннер; «Остановить и выйти» шлёт `StopSession`.
     pub exit: model::ExitDialog,
+    /// Модалка «Связь с ядром потеряна» (ТЗ R31): состояние, момент попытки
+    /// повтора (5 с) и признак «потеря была на предыдущем опросе» —
+    /// открытие/закрытие по переходу; `reconnect_reset` — сброс backoff
+    /// реконнекта с кнопки «Повторить».
+    pub link_lost: model::LinkLostDialog,
+    pub link_lost_was: bool,
+    pub link_lost_retry_at: Option<std::time::Instant>,
+    pub reconnect_reset: bool,
     /// Запрос выхода приложения (ТЗ R30): «Выйти» либо Ack `Applied`
     /// остановки; поток Slint гасит цикл событий по этому флагу.
     pub quit_pending: bool,
@@ -269,9 +277,29 @@ pub async fn run(shared: Arc<Mutex<Shared>>, session: u32, log: Arc<UiLog>) {
             }
         }
         shared.lock().unwrap().pipe_connected = false;
-        tokio::time::sleep(backoff(attempt)).await;
-        attempt += 1;
+        attempt = wait_backoff(&shared, attempt).await;
     }
+}
+
+/// Ожидание backoff с ранним выходом: «Повторить» (ТЗ R31) ставит
+/// `reconnect_reset` — таймер сбрасывается, следующий `hello` сразу,
+/// счётчик попыток обнуляется. Возврат — новый счётчик попыток.
+pub async fn wait_backoff(shared: &Arc<Mutex<Shared>>, attempt: u32) -> u32 {
+    let delay = backoff(attempt);
+    let step = Duration::from_millis(100);
+    let mut slept = Duration::ZERO;
+    let mut reset = false;
+    while slept < delay {
+        if shared.lock().unwrap().reconnect_reset {
+            shared.lock().unwrap().reconnect_reset = false;
+            reset = true;
+            break;
+        }
+        let nap = step.min(delay - slept);
+        tokio::time::sleep(nap).await;
+        slept += nap;
+    }
+    if reset { 0 } else { attempt + 1 }
 }
 
 /// Сессия одного подключения: `hello`, затем чтение кадров, отправка намерений
@@ -293,8 +321,19 @@ async fn client_peek(
             message = client.recv() => {
                 match message? {
                     ServerMessage::Welcome { snapshot, .. } | ServerMessage::Snapshot { snapshot, .. } => {
-                        shared.lock().unwrap().snapshot = Some(snapshot.clone());
-                        shared.lock().unwrap().snapshot_at = Some(SystemTime::now());
+                        {
+                            let mut shared = shared.lock().unwrap();
+                            shared.snapshot = Some(snapshot.clone());
+                            shared.snapshot_at = Some(SystemTime::now());
+                            // Новый успешный снимок закрывает модалку потери
+                            // связи (ТЗ R31).
+                            let ok = snapshot.get("link").and_then(Value::as_str)
+                                == Some("connected")
+                                && !snapshot["stale"].as_bool().unwrap_or(false);
+                            if ok {
+                                model::link_lost_success(&mut shared.link_lost);
+                            }
+                        }
                         refresh_data(&mut client, &mut last_seq, &mut pending, &counter, &snapshot).await?;
                     }
                     ServerMessage::Ack { id, result } => {
@@ -665,6 +704,25 @@ mod tests {
         assert_eq!(shared.exit.phase, model::ExitPhase::StopFailed);
         assert_eq!(shared.exit.message, model::EXIT_STOP_NOT_CONFIRMED);
         assert!(!shared.quit_pending);
+    }
+
+    /// «Повторить» (ТЗ R31) сбрасывает backoff: флаг `reconnect_reset`
+    /// обрывает ожидание, счётчик попыток обнуляется; без флага — полный
+    /// backoff и рост счётчика.
+    #[test]
+    fn reconnect_reset_shortens_backoff() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let shared = Arc::new(Mutex::new(Shared::new()));
+        shared.lock().unwrap().reconnect_reset = true;
+        let attempt = runtime.block_on(wait_backoff(&shared, 3));
+        assert_eq!(attempt, 0, "сброс обнуляет счётчик");
+        assert!(!shared.lock().unwrap().reconnect_reset, "флаг снят");
+        let shared = Arc::new(Mutex::new(Shared::new()));
+        let attempt = runtime.block_on(wait_backoff(&shared, 0));
+        assert_eq!(attempt, 1, "без сброса — рост счётчика");
     }
 
     /// Ack StopSession вне фазы Stopping (диалог закрыт или не ждёт) —

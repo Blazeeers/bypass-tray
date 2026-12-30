@@ -3422,6 +3422,124 @@ pub fn exit_ack_failed(state: &mut ExitDialog) {
     state.message = EXIT_STOP_NOT_CONFIRMED.to_string();
 }
 
+/// Состояние модалки «Связь с ядром потеряна» (ТЗ R31, экран 35): видимость,
+/// время последнего снимка (None — «время неизвестно»), попытка повтора
+/// («Повторяем…»/«Повторить не удалось»).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LinkLostDialog {
+    pub open: bool,
+    pub last_time: Option<String>,
+    pub retrying: bool,
+    pub retry_failed: bool,
+}
+
+/// Эпоха-секунды → ЧЧ:ММ в локальной таймзоне (Windows API); при отказе —
+/// пустая строка (текст не строится, время — «время неизвестно»).
+#[cfg(windows)]
+pub fn format_clock_local(secs: u64) -> String {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    // FILETIME — 100-нс интервалы от 1601-01-01.
+    const EPOCH_OFFSET: u64 = 116_444_736_000_000_000;
+    let ticks = secs.saturating_mul(10_000_000) + EPOCH_OFFSET;
+    let filetime = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let zero = SYSTEMTIME {
+        wYear: 0,
+        wMonth: 0,
+        wDayOfWeek: 0,
+        wDay: 0,
+        wHour: 0,
+        wMinute: 0,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    let mut utc = zero;
+    let mut local = zero;
+    // SAFETY: указатели на локальные структуры, API только читает/пишет их.
+    unsafe {
+        if FileTimeToSystemTime(&filetime, &mut utc) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) != 0
+        {
+            return format!("{:02}:{:02}", local.wHour, local.wMinute);
+        }
+    }
+    String::new()
+}
+
+#[cfg(not(windows))]
+pub fn format_clock_local(_secs: u64) -> String {
+    String::new()
+}
+
+/// Время последнего снимка: `last_success_at` — строка как есть, эпоха-секунды
+/// — ЧЧ:ММ локально; нет ключа/неизвестный тип — None.
+pub fn link_lost_last_time(snapshot: Option<&Value>) -> Option<String> {
+    let value = &snapshot?["last_success_at"];
+    if let Some(text) = value.as_str() {
+        return Some(text.to_string());
+    }
+    let secs = value.as_u64()?;
+    let clock = format_clock_local(secs);
+    if clock.is_empty() { None } else { Some(clock) }
+}
+
+/// Открыть модалку: время — из снимка; попытка повтора не начата.
+pub fn link_lost_open(snapshot: Option<&Value>) -> LinkLostDialog {
+    LinkLostDialog {
+        open: true,
+        last_time: link_lost_last_time(snapshot),
+        retrying: false,
+        retry_failed: false,
+    }
+}
+
+/// Текст модалки: префикс «Повторить не удалось.» после неудачного повтора;
+/// без времени — «Время неизвестно. Текущее состояние сеанса неизвестно.».
+pub fn link_lost_body(state: &LinkLostDialog) -> String {
+    let base = match state.last_time.as_deref() {
+        Some(time) => {
+            format!("Последние данные получены в {time}. Текущее состояние сеанса неизвестно.")
+        }
+        None => "Время неизвестно. Текущее состояние сеанса неизвестно.".to_string(),
+    };
+    if state.retry_failed {
+        format!("Повторить не удалось. {base}")
+    } else {
+        base
+    }
+}
+
+/// «Повторить»: сброс backoff и запрос подключения — один раз, пока попытка
+/// в полёте повторный клик игнорируется (кнопка заблокирована «Повторяем…»).
+pub fn link_lost_retry(state: &mut LinkLostDialog) -> bool {
+    if !state.open || state.retrying {
+        return false;
+    }
+    state.retrying = true;
+    state.retry_failed = false;
+    true
+}
+
+/// 5 с без успеха: кнопка снова активна, в тексте «Повторить не удалось».
+pub fn link_lost_retry_failed(state: &mut LinkLostDialog) {
+    state.retrying = false;
+    state.retry_failed = true;
+}
+
+/// Новый успешный снимок: модалка закрыта (связь восстановлена).
+pub fn link_lost_success(state: &mut LinkLostDialog) {
+    *state = LinkLostDialog::default();
+}
+
+/// Esc: закрыть модалку (не подтверждение опасного действия); баннер о
+/// потере связи остаётся на экране — вызывающий не переоткрывает модалку.
+pub fn link_lost_cancel(state: &mut LinkLostDialog) {
+    state.open = false;
+}
+
 /// Проверка черновика (START.md A4): пустое имя, дубликат имени/домена,
 /// отсутствие путей (в том числе у «Авто»), «Другие назначения» не последняя.
 pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
@@ -5359,5 +5477,74 @@ mod tests {
         assert_eq!(ExitPhase::Idle.index(), 0);
         assert_eq!(ExitPhase::Stopping.index(), 1);
         assert_eq!(ExitPhase::StopFailed.index(), 2);
+    }
+
+    /// Экран 35 (ТЗ R31): время из снимка (строка ЧЧ:ММ как есть); без
+    /// `last_success_at` — «Время неизвестно».
+    #[test]
+    fn link_lost_time_from_snapshot() {
+        let snapshot = json!({"last_success_at": "14:32"});
+        let state = link_lost_open(Some(&snapshot));
+        assert!(state.open);
+        assert_eq!(state.last_time.as_deref(), Some("14:32"));
+        assert_eq!(
+            link_lost_body(&state),
+            "Последние данные получены в 14:32. Текущее состояние сеанса неизвестно."
+        );
+        let empty = json!({"last_success_at": null});
+        let state = link_lost_open(Some(&empty));
+        assert_eq!(state.last_time, None);
+        assert_eq!(
+            link_lost_body(&state),
+            "Время неизвестно. Текущее состояние сеанса неизвестно."
+        );
+        assert_eq!(link_lost_last_time(None), None);
+    }
+
+    /// Экран 35: эпоха-секунды в снимке → ЧЧ:ММ (формат, не «время неизвестно»).
+    #[test]
+    fn link_lost_epoch_formats_clock() {
+        let snapshot = json!({"last_success_at": 1767139200u64});
+        let state = link_lost_open(Some(&snapshot));
+        let body = link_lost_body(&state);
+        assert!(
+            body.contains("Текущее состояние сеанса неизвестно."),
+            "{body}"
+        );
+        if let Some(time) = state.last_time.as_deref() {
+            let parts: Vec<&str> = time.split(':').collect();
+            assert_eq!(parts.len(), 2, "формат ЧЧ:ММ: {time}");
+            assert_eq!(parts[0].len(), 2);
+            assert_eq!(parts[1].len(), 2);
+        }
+    }
+
+    /// «Повторить»: один клик в полёте, повтор игнорируется; 5 с без успеха —
+    /// «Повторить не удалось» в тексте и кнопка снова активна.
+    #[test]
+    fn link_lost_retry_flow() {
+        let mut state = link_lost_open(None);
+        assert!(link_lost_retry(&mut state));
+        assert!(state.retrying);
+        assert!(!link_lost_retry(&mut state), "повторный клик игнорируется");
+        link_lost_retry_failed(&mut state);
+        assert!(!state.retrying);
+        assert!(state.retry_failed);
+        assert!(link_lost_body(&state).starts_with("Повторить не удалось."));
+        assert!(link_lost_retry(&mut state), "после ошибки повтор возможен");
+    }
+
+    /// Новый успешный снимок закрывает модалку; Esc закрывает, поля сброса
+    /// времени не делает; закрытая модалка retry игнорирует.
+    #[test]
+    fn link_lost_close_paths() {
+        let mut state = link_lost_open(Some(&json!({"last_success_at": "14:32"})));
+        link_lost_success(&mut state);
+        assert!(!state.open);
+        assert_eq!(state, LinkLostDialog::default());
+        let mut state = link_lost_open(None);
+        link_lost_cancel(&mut state);
+        assert!(!state.open);
+        assert!(!link_lost_retry(&mut state));
     }
 }

@@ -40,6 +40,9 @@ windows-sys = { workspace = true, features = [
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    # Время последнего снимка экрана 35 (ТЗ R31): FileTimeToSystemTime и
+    # SystemTimeToTzSpecificLocalTime для ЧЧ:ММ в локальной таймзоне.
+    "Win32_System_Time",
 ] }
 
 [build-dependencies]

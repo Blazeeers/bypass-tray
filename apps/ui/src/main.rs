@@ -446,6 +446,24 @@ pub fn apply_welcome_texts(ui: &AppShell) {
     ui.set_welcome_profiles(profiles.as_slice().into());
 }
 
+/// «Диагностика» в модалке потери связи (ТЗ R31): закрыть модалку, перейти
+/// в раздел Диагностика → вкладка «Проверки»; если связи нет — тост
+/// «Ядро недоступно».
+pub fn link_lost_diagnostics(shared: &mut pipe::Shared) {
+    shared.link_lost.open = false;
+    shared.link_lost.retrying = false;
+    shared.nav.set_section(3);
+    shared.nav.set_tab(0);
+    let lost = !shared.pipe_connected
+        || shared
+            .snapshot
+            .as_ref()
+            .is_none_or(|value| value["link"].as_str() != Some("connected"));
+    if lost {
+        shared.toast = "Ядро недоступно".to_string();
+    }
+}
+
 /// Данные экрана 04 из модели в свойства Slint (capture и опрос).
 pub fn apply_screen_04(ui: &AppShell, data: &model::Screen04Data) {
     ui.set_s04_chose(data.chose as i32);
@@ -1596,6 +1614,27 @@ fn main() {
     ui.on_exit_cancel(move || {
         model::exit_cancel(&mut shared_exit.lock().unwrap().exit);
     });
+    // Модалка «Связь с ядром потеряна» (ТЗ R31): «Повторить» сбрасывает
+    // backoff реконнекта и просит refresh (hello уходит при подключении);
+    // «Диагностика» закрывает модалку и переходит в раздел Диагностика →
+    // «Проверки» (тост «Ядро недоступно», если связи нет); Esc закрывает.
+    let shared_link_lost = Arc::clone(&shared);
+    ui.on_link_lost_retry(move || {
+        let mut shared = shared_link_lost.lock().unwrap();
+        if model::link_lost_retry(&mut shared.link_lost) {
+            shared.reconnect_reset = true;
+            shared.link_lost_retry_at = Some(std::time::Instant::now());
+            shared.queue.push_back(QueuedIntent::Refresh);
+        }
+    });
+    let shared_link_lost = Arc::clone(&shared);
+    ui.on_link_lost_diagnostics(move || {
+        link_lost_diagnostics(&mut shared_link_lost.lock().unwrap())
+    });
+    let shared_link_lost = Arc::clone(&shared);
+    ui.on_link_lost_cancel(move || {
+        model::link_lost_cancel(&mut shared_link_lost.lock().unwrap().link_lost);
+    });
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -2202,6 +2241,31 @@ fn main() {
                 ui.set_banner_tone(i32::from(ui_model.banner_tone));
                 ui.set_link_lost(ui_model.link_lost);
                 ui.set_snapshot_stale(ui_model.snapshot_stale);
+                // Модалка «Связь с ядром потеряна» (ТЗ R31): открывается
+                // переходом в потерянное состояние (link lost / snapshot
+                // stale), закрывается новым успешным снимком; Esc закрывает
+                // и оставляет баннер; «Повторить» — 5 с без успеха.
+                let lost = ui_model.link_lost || ui_model.snapshot_stale;
+                if lost && !shared.link_lost_was {
+                    shared.link_lost = model::link_lost_open(snapshot.as_ref());
+                    shared.link_lost_was = true;
+                } else if !lost {
+                    shared.link_lost_was = false;
+                    if shared.link_lost.open {
+                        model::link_lost_success(&mut shared.link_lost);
+                    }
+                }
+                if shared.link_lost.retrying
+                    && shared
+                        .link_lost_retry_at
+                        .is_some_and(|at| at.elapsed() >= Duration::from_secs(5))
+                {
+                    model::link_lost_retry_failed(&mut shared.link_lost);
+                    shared.link_lost_retry_at = None;
+                }
+                ui.set_link_lost_visible(shared.link_lost.open);
+                ui.set_link_lost_body(model::link_lost_body(&shared.link_lost).into());
+                ui.set_link_lost_retrying(shared.link_lost.retrying);
                 // Тост экрана 24 (ТЗ R27): «Сохранено» показывается 3 с.
                 if let Some(at) = shared.home24.toast_at
                     && at.elapsed() >= Duration::from_secs(3)
@@ -2991,6 +3055,28 @@ mod tests {
         wizard_cancel(&mut shared);
         assert!(!shared.wizard_open);
         assert_eq!(shared.wizard_draft, model::WizardDraft::default());
+    }
+
+    /// «Диагностика» в модалке потери связи (ТЗ R31): закрыть модалку,
+    /// перейти в раздел Диагностика → «Проверки»; без связи — тост
+    /// «Ядро недоступно», при связи — тоста нет.
+    #[test]
+    fn link_lost_diagnostics_goes_to_checks() {
+        let mut shared = pipe::Shared::new();
+        shared.link_lost = model::link_lost_open(None);
+        shared.pipe_connected = false;
+        link_lost_diagnostics(&mut shared);
+        assert!(!shared.link_lost.open);
+        assert_eq!(shared.nav.section, 3);
+        assert_eq!(shared.nav.current_tab(), 0);
+        assert_eq!(shared.toast, "Ядро недоступно");
+        let mut shared = pipe::Shared::new();
+        shared.pipe_connected = true;
+        shared.snapshot = Some(serde_json::json!({"link": "connected"}));
+        link_lost_diagnostics(&mut shared);
+        assert_eq!(shared.nav.section, 3);
+        assert_eq!(shared.nav.current_tab(), 0);
+        assert_eq!(shared.toast, "");
     }
 
     /// Экран 24 (ТЗ R27): ни одна операция раскладки не отправляет намерений —

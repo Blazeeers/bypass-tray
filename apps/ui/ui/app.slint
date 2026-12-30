@@ -7322,6 +7322,114 @@ component ExitDialog inherits FocusScope {
     }
 }
 
+// Модалка «Связь с ядром потеряна» (ТЗ R31, эталон 35.png): поверх
+// затемнённого экрана; клик по фону не закрывает, Esc закрывает и оставляет
+// баннер о потере связи.
+component LinkLostDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> body: "";
+    in property <bool> retrying: false;
+    callback retry();
+    callback diagnostics();
+    callback cancel();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc закрывает модалку (не подтверждение опасного действия).
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.cancel();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону не закрывает.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 35.png (~550 DIP); в ТЗ R31 указано
+                // ~410–430 — расхождение в пользу эталона (как в R29/R30).
+                width: 550px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Связь с ядром потеряна";
+                VerticalLayout {
+                    spacing: 0;
+                    // Заголовок 19 Semibold.
+                    VerticalLayout {
+                        padding-bottom: 12px;
+                        Text {
+                            text: "Связь с ядром потеряна";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                    }
+                    // Текст 14: время последнего снимка и состояние сеанса.
+                    Text {
+                        text: root.body;
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
+                    // Блок-подсказка: фон чуть светлее, скругление 12, рамка 1.
+                    VerticalLayout {
+                        padding-top: 12px;
+                        Rectangle {
+                            border-radius: 12px;
+                            background: dark ? #1B2A31 : #F0F7F6;
+                            border-width: Palette.border-width;
+                            border-color: dark ? #2E6E62 : #8FC6BB;
+                            HorizontalLayout {
+                                padding: 12px;
+                                Text {
+                                    text: "Проверьте, запущено ли ядро, и повторите подключение.";
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    // Низ справа: outlined «Диагностика», primary «Повторить».
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Диагностика";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.diagnostics(); }
+                        }
+                        ActionButton {
+                            text: root.retrying ? "Повторяем…" : "Повторить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.retrying;
+                            clicked => { root.retry(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -7463,6 +7571,10 @@ export component AppShell inherits Window {
     in property <bool> exit-visible: false;
     in property <int> exit-phase: 0;
     in property <string> exit-message: "";
+    // Модалка «Связь с ядром потеряна» (ТЗ R31).
+    in property <bool> link-lost-visible: false;
+    in property <string> link-lost-body: "";
+    in property <bool> link-lost-retrying: false;
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -7670,6 +7782,9 @@ export component AppShell inherits Window {
     callback exit-leave();
     callback exit-stop();
     callback exit-cancel();
+    callback link-lost-retry();
+    callback link-lost-diagnostics();
+    callback link-lost-cancel();
     callback s04-chose-picked(int);
     callback s04-fallback-toggled();
     callback s04-ask-toggled();
@@ -8448,5 +8563,15 @@ export component AppShell inherits Window {
         leave => { root.exit-leave(); }
         stop-and-exit => { root.exit-stop(); }
         cancel => { root.exit-cancel(); }
+    }
+    // Экран 35 (ТЗ R31): поверх всех слоёв — модалка потери связи.
+    LinkLostDialog {
+        dark: root.dark;
+        open: root.link-lost-visible;
+        body: root.link-lost-body;
+        retrying: root.link-lost-retrying;
+        retry => { root.link-lost-retry(); }
+        diagnostics => { root.link-lost-diagnostics(); }
+        cancel => { root.link-lost-cancel(); }
     }
 }

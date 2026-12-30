@@ -57,6 +57,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "28"
             | "33"
             | "34"
+            | "35"
             | "40"
             | "14"
             | "18"
@@ -271,6 +272,29 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             ui.set_exit_visible(true);
             ui.set_exit_phase(0);
             ui.set_exit_message("".into());
+        }
+        "35" => {
+            // Экран 35 «Связь с ядром потеряна» (ТЗ R31): экран 02 в
+            // состоянии фикстуры («Подключено», «01 ч 24 мин»,
+            // «Повседневный») + модалка потери связи (эталон 35.png).
+            nav.set_section(0);
+            nav.set_tab(1);
+            let snapshot = fixtures::screen_02_connected();
+            let fixture = fixtures::screen_02();
+            ui.set_show_02(true);
+            let data = model::screen_02(
+                Some(&snapshot),
+                &fixture,
+                None,
+                snapshot["uptime_sec"].as_u64(),
+            );
+            crate::apply_screen_02(&ui, &data);
+            ui.set_s02_capture(fixture["capture"].as_str().unwrap_or_default().into());
+            ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+            let dialog = model::link_lost_open(Some(&snapshot));
+            ui.set_link_lost_visible(dialog.open);
+            ui.set_link_lost_body(model::link_lost_body(&dialog).into());
+            ui.set_link_lost_retrying(dialog.retrying);
         }
         "02" => {
             nav.set_section(0);
@@ -554,7 +578,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "28" | "33"
-        | "34" | "40" | "14" | "18" => {
+        | "34" | "35" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

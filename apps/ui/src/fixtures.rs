@@ -439,6 +439,29 @@ pub fn screen_28() -> Value {
     })
 }
 
+/// Снимок для экрана 35 «Связь с ядром потеряна» (FIXTURE, ТЗ R31): фон —
+/// подключённый сеанс («Подключено», «01 ч 24 мин», «Повседневный»), время
+/// последнего снимка 14:32 (строка — как в живом снимке `last_success_at`
+/// формата ЧЧ:ММ; в ядре — эпох, см. `model::format_clock_local`).
+pub fn screen_02_connected() -> Value {
+    json!({
+        "seq": 1,
+        "link": "connected",
+        "session": "running",
+        "stale": false,
+        "last_success_at": "14:32",
+        "config_rev": 12,
+        "generation": 1,
+        "instance_id": "fixture-instance",
+        "session_generation": 1,
+        "profile": {"id": "povsednevny", "name": "Повседневный", "active": true},
+        "mode": null,
+        "routing_mode": "automatic",
+        "uptime_sec": 5040,
+        "last_error": null,
+    })
+}
+
 /// Данные экрана 33 «Добро пожаловать» (FIXTURE, ТЗ R29): тексты модалки
 /// первого запуска (эталон 33.png) и список профилей выбора. В контракте
 /// ядра методов под этот экран нет — источник только здесь; отметка
