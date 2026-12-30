@@ -2021,6 +2021,145 @@ pub fn add_site_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
     }
 }
 
+// ---- Экран 32 «Добавить сервер» (ТЗ R49) ----
+// Модалка поверх экрана 06 «Серверы VPN»: источник, адрес (маскированный
+// ввод), название; валидация по «Проверить». В контракте ядра нет метода
+// добавления узла (`connection.nodes` — только чтение, docs/core-gaps) —
+// «Проверить» с валидными данными закрывает модалку и показывает тост
+// (FIXTURE, без мутации данных). Адрес и прочие секреты никогда не
+// логируются и не попадают в тосты ([`mask_or_none`]).
+
+/// Каталог поля «Источник» (ТЗ R49).
+pub const SCREEN32_SOURCES: [&str; 3] = ["Ссылка или подписка", "Подписка", "Файл конфигурации"];
+
+/// Схемы, допускаемые источником «Ссылка или подписка».
+pub const SCREEN32_LINK_SCHEMES: [&str; 5] =
+    ["vless://", "vmess://", "trojan://", "ss://", "https://"];
+
+/// Ошибки валидации адреса (ТЗ R49).
+pub const SCREEN32_ADDRESS_EMPTY: &str = "Укажите ссылку или подписку";
+pub const SCREEN32_LINK_UNSUPPORTED: &str = "Неподдерживаемая ссылка";
+pub const SCREEN32_SUBSCRIPTION_HTTPS: &str = "Ссылка подписки должна начинаться с https://";
+
+/// Тост «Проверить» с валидными данными: метод добавления узла в ядре
+/// отсутствует — добавление обещано после обновления ядра (FIXTURE).
+pub const SCREEN32_DONE_TOAST: &str = "Добавление сервера будет доступно после обновления ядра";
+
+/// Состояние модалки 32: источник, адрес (секрет — в журнал и тосты не
+/// попадает), название, ошибка валидации, фокус (0 — нет, 1 — адрес,
+/// 2 — название) и раскрытый список «Источник».
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Screen32Data {
+    pub open: bool,
+    pub source: String,
+    pub address: String,
+    pub name: String,
+    pub error: String,
+    pub focus: usize,
+    pub list_open: bool,
+}
+
+/// «+ Добавить» на экране 06: открыть модалку значениями эталона (32.png):
+/// источник «Ссылка или подписка», название «Мой сервер», адрес —
+/// фикстура (на экране маскируется точками).
+pub fn screen32_open(data: &mut Screen32Data) {
+    let fixture = crate::fixtures::screen_32();
+    *data = Screen32Data {
+        open: true,
+        source: fixture["source"]
+            .as_str()
+            .unwrap_or(SCREEN32_SOURCES[0])
+            .to_string(),
+        address: fixture["address"].as_str().unwrap_or_default().to_string(),
+        name: fixture["name"].as_str().unwrap_or_default().to_string(),
+        ..Default::default()
+    };
+}
+
+/// Закрыть без изменений (Esc/«Отмена»/клик по фону): форма сбрасывается.
+pub fn screen32_close(data: &mut Screen32Data) {
+    *data = Screen32Data::default();
+}
+
+/// Раскрыть/свернуть список «Источник» под полем (без вложенной модалки).
+pub fn screen32_toggle_list(data: &mut Screen32Data) {
+    data.list_open = !data.list_open;
+}
+
+/// Смена источника: ошибка сбрасывается (прошлая проверка не относится
+/// к новому источнику), список закрывается.
+pub fn screen32_set_source(data: &mut Screen32Data, source: &str) {
+    if !SCREEN32_SOURCES.contains(&source) {
+        return;
+    }
+    data.source = source.to_string();
+    data.error = String::new();
+    data.list_open = false;
+}
+
+/// Правка адреса: фокус на адресе, ошибка сбрасывается (до следующего
+/// «Проверить»).
+pub fn screen32_set_address(data: &mut Screen32Data, value: &str) {
+    data.address = value.to_string();
+    data.focus = 1;
+    data.error = String::new();
+}
+
+/// Правка названия: фокус на названии.
+pub fn screen32_set_name(data: &mut Screen32Data, value: &str) {
+    data.name = value.to_string();
+    data.focus = 2;
+}
+
+/// Ошибка адреса по источнику: пусто — пусто; пустой адрес —
+/// [`SCREEN32_ADDRESS_EMPTY`]; «Подписка» — только https://; «Ссылка или
+/// подписка» — схемы [`SCREEN32_LINK_SCHEMES`]; «Файл конфигурации» —
+/// проверка схемы не предусмотрена ТЗ.
+pub fn screen32_address_error(data: &Screen32Data) -> Option<String> {
+    let address = data.address.trim();
+    if address.is_empty() {
+        return Some(SCREEN32_ADDRESS_EMPTY.to_string());
+    }
+    match data.source.as_str() {
+        "Подписка" => {
+            (!address.starts_with("https://")).then_some(SCREEN32_SUBSCRIPTION_HTTPS.to_string())
+        }
+        "Ссылка или подписка" => (!SCREEN32_LINK_SCHEMES
+            .iter()
+            .any(|scheme| address.starts_with(scheme)))
+        .then_some(SCREEN32_LINK_UNSUPPORTED.to_string()),
+        _ => None,
+    }
+}
+
+/// «Проверить»: невалидно — ошибка и фокус на адресе (поле подсвечено);
+/// валидно — модалка закрыта (тост ставит вызывающая сторона). Ошибка
+/// показывается до правки поля (анимация 120 мс не реализована —
+/// ограничение Slint, см. docs/migration/status.md).
+pub fn screen32_check(data: &mut Screen32Data) -> Result<(), String> {
+    if let Some(error) = screen32_address_error(data) {
+        data.error = error;
+        data.focus = 1;
+        return Err(data.error.clone());
+    }
+    data.error = String::new();
+    screen32_close(data);
+    Ok(())
+}
+
+/// Маскирование секрета для строк (журнал/тосты): пустое — пусто,
+/// непустое — точки; само значение в результат не попадает никогда.
+/// В живом коде не вызывается (адрес не логируется нигде) — защита и
+/// источник тестов, как `SCREEN_IDS` в фикстурах.
+#[allow(dead_code)]
+pub fn mask_or_none(value: &str) -> String {
+    if value.trim().is_empty() {
+        String::new()
+    } else {
+        "••••".to_string()
+    }
+}
+
 // ---- Экран 48 «Уведомления» (ТЗ R48) ----
 // Модалка поверх экрана 14 «Общие настройки»: четыре тумблера с подписями
 // (эталон 48.png). В registry.json (79 методов) ключей notifications.* в
@@ -10796,5 +10935,142 @@ mod tests {
         assert!(leftovers.is_empty(), "{leftovers:?}");
         assert!(path.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- Экран 32 «Добавить сервер» (ТЗ R49) ----
+
+    /// Валидация «Ссылка или подписка»: схемы [`SCREEN32_LINK_SCHEMES`]
+    /// проходят, http — нет, пусто — «Укажите ссылку или подписку».
+    #[test]
+    fn screen32_link_source_validation() {
+        let mut data = Screen32Data {
+            source: SCREEN32_SOURCES[0].to_string(),
+            ..Default::default()
+        };
+        for scheme in SCREEN32_LINK_SCHEMES {
+            data.address = format!("{scheme}example.net:443");
+            assert_eq!(screen32_address_error(&data), None, "{scheme}");
+        }
+        data.address = "http://example.net:443".to_string();
+        assert_eq!(
+            screen32_address_error(&data).as_deref(),
+            Some(SCREEN32_LINK_UNSUPPORTED)
+        );
+        data.address = "   ".to_string();
+        assert_eq!(
+            screen32_address_error(&data).as_deref(),
+            Some(SCREEN32_ADDRESS_EMPTY)
+        );
+    }
+
+    /// Валидация «Подписка»: только https://; vless — ошибка про https://.
+    #[test]
+    fn screen32_subscription_source_validation() {
+        let mut data = Screen32Data {
+            source: SCREEN32_SOURCES[1].to_string(),
+            address: "https://example.net/subscribe".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(screen32_address_error(&data), None);
+        data.address = "vless://example.net:443".to_string();
+        assert_eq!(
+            screen32_address_error(&data).as_deref(),
+            Some(SCREEN32_SUBSCRIPTION_HTTPS)
+        );
+        data.address = String::new();
+        assert_eq!(
+            screen32_address_error(&data).as_deref(),
+            Some(SCREEN32_ADDRESS_EMPTY)
+        );
+    }
+
+    /// «Файл конфигурации»: проверка схемы не предусмотрена — любой
+    /// непустой адрес проходит, пустой — ошибка.
+    #[test]
+    fn screen32_file_source_no_scheme_check() {
+        let mut data = Screen32Data {
+            source: SCREEN32_SOURCES[2].to_string(),
+            address: "server.conf".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(screen32_address_error(&data), None);
+        data.address = String::new();
+        assert_eq!(
+            screen32_address_error(&data).as_deref(),
+            Some(SCREEN32_ADDRESS_EMPTY)
+        );
+    }
+
+    /// Смена источника сбрасывает ошибку; правка адреса — тоже.
+    #[test]
+    fn screen32_source_change_resets_error() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        data.address = "ftp://example.net".to_string();
+        assert!(screen32_check(&mut data).is_err());
+        assert!(!data.error.is_empty() && data.focus == 1);
+        screen32_set_source(&mut data, SCREEN32_SOURCES[1]);
+        assert!(data.error.is_empty());
+        assert!(!data.list_open);
+        // Новый источник валидируется так же: ftp — не https.
+        assert!(screen32_check(&mut data).is_err());
+        screen32_set_address(&mut data, "ftp://example.net/x");
+        assert!(data.error.is_empty() && data.focus == 1);
+    }
+
+    /// Открытие/закрытие: эталонные значения (32.png) и сброс формы.
+    #[test]
+    fn screen32_open_close() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        assert!(data.open);
+        assert_eq!(data.source, SCREEN32_SOURCES[0]);
+        assert_eq!(data.name, "Мой сервер");
+        assert!(!data.address.is_empty());
+        screen32_toggle_list(&mut data);
+        assert!(data.list_open);
+        screen32_close(&mut data);
+        assert_eq!(data, Screen32Data::default());
+    }
+
+    /// «Проверить» с валидными данными закрывает модалку; намерений нет
+    /// (метод добавления узла в контракте ядра отсутствует — FIXTURE).
+    #[test]
+    fn screen32_check_valid_closes_and_is_zero_network() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        data.address = "vless://example.net:443".to_string();
+        assert!(screen32_check(&mut data).is_ok());
+        assert!(!data.open && data.error.is_empty());
+        let mut shared = crate::pipe::Shared::new();
+        shared.screen32.open = true;
+        shared.screen32.address = "vless://example.net:443".to_string();
+        if screen32_check(&mut shared.screen32).is_ok() {
+            shared.toast = SCREEN32_DONE_TOAST.to_string();
+        }
+        assert_eq!(shared.toast, SCREEN32_DONE_TOAST);
+        assert!(shared.queue.is_empty(), "экран 32 не шлёт намерений");
+    }
+
+    /// Маскирование: значение не попадает в строку (журнал/тосты); пустое
+    /// значение — пустая строка.
+    #[test]
+    fn mask_or_none_hides_value() {
+        let secret = "vless://secret@example.net:443?password=abc";
+        let masked = mask_or_none(secret);
+        assert!(!masked.contains("vless"));
+        assert!(!masked.contains("secret"));
+        assert!(!masked.contains("password"));
+        assert!(!masked.contains("abc"));
+        assert_eq!(masked, "••••");
+        assert_eq!(mask_or_none(""), "");
+        assert_eq!(mask_or_none("   "), "");
+    }
+
+    /// Экраны 06 и 32 в каталоге SCREEN_IDS (capture 32 не ломает 06).
+    #[test]
+    fn screen32_ids_keep_screen_06() {
+        assert!(crate::fixtures::SCREEN_IDS.contains(&"06"));
+        assert!(crate::fixtures::SCREEN_IDS.contains(&"32"));
     }
 }

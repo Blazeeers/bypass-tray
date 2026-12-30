@@ -5243,6 +5243,8 @@ component Screen06 inherits Rectangle {
     in property <string> subscription;
     callback auto-toggled();
     callback soon();
+    // «+ Добавить»: модалка 32 «Добавить сервер» (ТЗ R49).
+    callback add-server();
     VerticalLayout {
         padding-top: 28px;
         padding-left: 40px;
@@ -5284,7 +5286,7 @@ component Screen06 inherits Rectangle {
                     dark: root.dark;
                     primary: true;
                     btn-height: 36px;
-                    clicked => { root.soon(); }
+                    clicked => { root.add-server(); }
                 }
             }
         }
@@ -9318,6 +9320,220 @@ component AddSiteDialog inherits FocusScope {
     }
 }
 
+// Модалка 32 «Добавить сервер» (ТЗ R49, эталон 32.png): поверх затемнённого
+// экрана 06 «Серверы VPN» (~55%). «Источник» — поле-выбор с раскрытым
+// списком под полем (без вложенной модалки); «Адрес» — маскированный ввод
+// (точки вместо текста: секрет не виден на снимке и в журнале); валидация
+// по «Проверить» (ошибка под полем, поле подсвечено). Клик по фону и Esc —
+// отмена без изменений.
+component AddServerDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <[string]> sources: [];
+    in property <string> source;
+    in property <string> address: "";
+    in property <string> name: "";
+    in property <string> error: "";
+    in property <bool> list-open: false;
+    in property <int> focused-field: 0;
+    callback cancel();
+    callback source-clicked();
+    callback source-pick(int);
+    callback address-edited(string);
+    callback name-edited(string);
+    callback check();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.cancel();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону — отмена.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+        TouchArea {
+            clicked => { root.cancel(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по ТЗ R49 (~410 DIP); эталонный снимок в
+                // репозитории отсутствует — ширина по ТЗ (status.md).
+                width: 410px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Добавить сервер";
+                VerticalLayout {
+                    spacing: 12px;
+                    // Заголовок 18 Semibold.
+                    Text {
+                        text: "Добавить сервер";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Источник";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    ExcSelect {
+                        dark: root.dark;
+                        value: root.source;
+                        clicked => { root.source-clicked(); }
+                    }
+                    // Раскрытый список под полем (без вложенной модалки).
+                    if root.list-open : Rectangle {
+                        border-radius: Palette.radius-control;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-border : Palette.light-border;
+                        VerticalLayout {
+                            spacing: 0;
+                            for s[idx] in root.sources : Rectangle {
+                                height: 40px;
+                                background: s == root.source
+                                    ? (dark ? Palette.dark-panel : Palette.light-panel)
+                                    : Colors.transparent;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    alignment: LayoutAlignment.start;
+                                    Text {
+                                        text: s;
+                                        color: s == root.source
+                                            ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                            : (dark ? Palette.dark-text : Palette.light-text);
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea {
+                                    clicked => { root.source-pick(idx); }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Адрес";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    // Маскированный ввод: `InputType.password` — как пароль
+                    // (секрет не виден на снимке и в журнале).
+                    Rectangle {
+                        height: Palette.field-height;
+                        border-radius: Palette.radius-control;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        border-width: Palette.border-width;
+                        border-color: root.error != ""
+                            ? (dark ? Palette.dark-error : Palette.light-error)
+                            : (root.focused-field == 1
+                                ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                : (dark ? Palette.dark-border : Palette.light-border));
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            alignment: LayoutAlignment.start;
+                            address-input := LineEdit {
+                                text: root.address;
+                                input-type: InputType.password;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                edited => { root.address-edited(address-input.text); }
+                            }
+                        }
+                    }
+                    if root.error != "" : Text {
+                        text: root.error;
+                        color: dark ? Palette.dark-error : Palette.light-error;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Название";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    Rectangle {
+                        height: Palette.field-height;
+                        border-radius: Palette.radius-control;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        border-width: Palette.border-width;
+                        border-color: root.focused-field == 2
+                            ? (dark ? Palette.dark-accent : Palette.light-accent)
+                            : (dark ? Palette.dark-border : Palette.light-border);
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            alignment: LayoutAlignment.start;
+                            name-input := LineEdit {
+                                text: root.name;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                edited => { root.name-edited(name-input.text); }
+                            }
+                        }
+                    }
+                    // Инфо-блок: accent-рамка, скругление 10.
+                    Rectangle {
+                        border-radius: Palette.radius-control;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                        VerticalLayout {
+                            padding: 12px;
+                            Text {
+                                text: "Секретные данные не попадут в историю событий.";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    // Низ справа: outlined «Отмена» и primary «Проверить».
+                    HorizontalLayout {
+                        padding-top: 4px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Отмена";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.cancel(); }
+                        }
+                        ActionButton {
+                            text: "Проверить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            clicked => { root.check(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Экран 48 «Уведомления» (ТЗ R48, эталон 48.png): модалка поверх
 // затемнённого экрана 14 «Общие настройки» (~55%): четыре строки
 // (заголовок 15 Semibold + подпись 13 вторичным) с тумблерами справа,
@@ -10825,6 +11041,15 @@ export component AppShell inherits Window {
     in property <bool> s06-auto: true;
     in property <string> s06-counter: "";
     in property <string> s06-subscription: "";
+    // Модалка 32 «Добавить сервер» (ТЗ R49): форма поверх экрана 06.
+    in property <bool> s32-open: false;
+    in property <[string]> s32-sources: [];
+    in property <string> s32-source: "";
+    in property <string> s32-address: "";
+    in property <string> s32-name: "";
+    in property <string> s32-error: "";
+    in property <bool> s32-list-open: false;
+    in property <int> s32-focused-field: 0;
     // Экран 07 «Модули».
     in property <bool> show-07: false;
     in property <[string]> s07-names: [];
@@ -11091,6 +11316,13 @@ export component AppShell inherits Window {
     callback as-apply();
     callback as-go-rule();
     callback s06-auto-toggled();
+    callback s06-add-server();
+    callback s32-cancel();
+    callback s32-source-clicked();
+    callback s32-source-pick(int);
+    callback s32-address-edited(string);
+    callback s32-name-edited(string);
+    callback s32-check();
     callback s07-row-picked(int);
     callback s07-install();
     callback s08-refresh();
@@ -11537,6 +11769,7 @@ export component AppShell inherits Window {
                     subscription: root.s06-subscription;
                     auto-toggled => { root.s06-auto-toggled(); }
                     soon => { root.soon(); }
+                    add-server => { root.s06-add-server(); }
                 }
                 if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && root.show-07 : Screen07 {
                     dark: root.dark;
@@ -12338,5 +12571,24 @@ export component AppShell inherits Window {
         toggle-success => { root.notif-toggle-success(); }
         toggle-stream => { root.notif-toggle-stream(); }
         save => { root.notif-save(); }
+    }
+    // Экран 32 (ТЗ R49): поверх всех слоёв — «Добавить сервер» поверх
+    // экрана 06; клик по фону и Esc — отмена без изменений.
+    AddServerDialog {
+        dark: root.dark;
+        open: root.s32-open;
+        sources: root.s32-sources;
+        source: root.s32-source;
+        address: root.s32-address;
+        name: root.s32-name;
+        error: root.s32-error;
+        list-open: root.s32-list-open;
+        focused-field: root.s32-focused-field;
+        cancel => { root.s32-cancel(); }
+        source-clicked => { root.s32-source-clicked(); }
+        source-pick(idx) => { root.s32-source-pick(idx); }
+        address-edited(text) => { root.s32-address-edited(text); }
+        name-edited(text) => { root.s32-name-edited(text); }
+        check => { root.s32-check(); }
     }
 }

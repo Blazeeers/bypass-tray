@@ -983,6 +983,24 @@ pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
     ui.set_s06_subscription(data.subscription_label.clone().into());
 }
 
+/// Данные модалки 32 «Добавить сервер» из модели в свойства Slint (capture
+/// и опрос): каталог источников, поле-выбор, маскируемый адрес (значение
+/// в журнал не попадает), название, ошибка и фокус.
+pub fn apply_screen32(ui: &AppShell, data: &model::Screen32Data) {
+    let sources: Vec<slint::SharedString> = model::SCREEN32_SOURCES
+        .iter()
+        .map(|source| (*source).into())
+        .collect();
+    ui.set_s32_sources(sources.as_slice().into());
+    ui.set_s32_open(data.open);
+    ui.set_s32_source(data.source.clone().into());
+    ui.set_s32_address(data.address.clone().into());
+    ui.set_s32_name(data.name.clone().into());
+    ui.set_s32_error(data.error.clone().into());
+    ui.set_s32_list_open(data.list_open);
+    ui.set_s32_focused_field(data.focus as i32);
+}
+
 /// Данные экрана 07 из модели в свойства Slint (capture и опрос).
 pub fn apply_screen_07(ui: &AppShell, data: &model::Screen07Data) {
     let names: Vec<slint::SharedString> = data
@@ -2935,6 +2953,47 @@ fn main() {
         shared.screen06_auto = !shared.screen06_auto;
     });
 
+    // Модалка 32 «Добавить сервер» (ТЗ R49): вход — «+ Добавить» экрана
+    // 06; «Проверить» — валидация адреса (ошибка под полем), валидно —
+    // закрыть и тост (метод добавления узла в ядре отсутствует —
+    // FIXTURE); «Отмена»/Esc/фон — закрыть без изменений. Адрес не
+    // логируется и не попадает в тосты.
+    let shared_s32 = Arc::clone(&shared);
+    ui.on_s06_add_server(move || {
+        let mut shared = shared_s32.lock().unwrap();
+        model::screen32_open(&mut shared.screen32);
+    });
+    let shared_s32 = Arc::clone(&shared);
+    ui.on_s32_cancel(move || {
+        model::screen32_close(&mut shared_s32.lock().unwrap().screen32);
+    });
+    let shared_s32 = Arc::clone(&shared);
+    ui.on_s32_source_clicked(move || {
+        model::screen32_toggle_list(&mut shared_s32.lock().unwrap().screen32);
+    });
+    let shared_s32 = Arc::clone(&shared);
+    ui.on_s32_source_pick(move |index| {
+        let mut shared = shared_s32.lock().unwrap();
+        if let Some(source) = model::SCREEN32_SOURCES.get(index.max(0) as usize) {
+            model::screen32_set_source(&mut shared.screen32, source);
+        }
+    });
+    let shared_s32 = Arc::clone(&shared);
+    ui.on_s32_address_edited(move |text| {
+        model::screen32_set_address(&mut shared_s32.lock().unwrap().screen32, text.as_str());
+    });
+    let shared_s32 = Arc::clone(&shared);
+    ui.on_s32_name_edited(move |text| {
+        model::screen32_set_name(&mut shared_s32.lock().unwrap().screen32, text.as_str());
+    });
+    let shared_s32 = Arc::clone(&shared);
+    ui.on_s32_check(move || {
+        let mut shared = shared_s32.lock().unwrap();
+        if model::screen32_check(&mut shared.screen32).is_ok() {
+            shared.toast = model::SCREEN32_DONE_TOAST.to_string();
+        }
+    });
+
     // Экран 07 (ТЗ R15): выбор строки — локальный; «Установка →» — переход
     // на вкладку «Установка»; остальные кнопки — тост «Скоро» через `soon`.
     let shared_s07 = Arc::clone(&shared);
@@ -3936,6 +3995,8 @@ fn main() {
                 apply_exception_dialog(&ui, &shared.exc_dialog, shared.exc_menu);
                 apply_add_site_dialog(&ui, &shared.add_site, &shared.screen05_rows);
                 ui.set_as_path_menu_open(shared.as_path_menu);
+                // Модалка 32 (ТЗ R49): «Добавить сервер» поверх экрана 06.
+                apply_screen32(&ui, &shared.screen32);
                 // Диалог 48 (ТЗ R48): «Уведомления» поверх экрана 14.
                 apply_notifications_dialog(&ui, &shared.notifications);
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
