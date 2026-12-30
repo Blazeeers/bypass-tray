@@ -4220,6 +4220,81 @@ pub fn traffic_view(
     }
 }
 
+/// Данные экрана 26 «Активные потоки» (ТЗ R36): строки таблицы с
+/// отформатированными скоростями, суммы «Итого», число потоков, время
+/// снимка, заметка, индекс выбранной строки (-1 — выбор не задан) и
+/// признак пустого списка.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Screen26Data {
+    pub rows: Vec<crate::traffic::FlowRow>,
+    pub total_rx: String,
+    pub total_tx: String,
+    pub count: String,
+    pub snapshot: String,
+    pub note: String,
+    pub selected: i32,
+    pub empty: bool,
+}
+
+/// Данные экрана 26 из данных таблицы: суммы и число — форматированные,
+/// `selected` — индекс строки или -1.
+pub fn screen_26_data(table: &crate::traffic::TableData) -> Screen26Data {
+    Screen26Data {
+        rows: table.rows.clone(),
+        total_rx: crate::traffic::format_mbps(table.total_rx),
+        total_tx: crate::traffic::format_mbps(table.total_tx),
+        count: crate::traffic::flows_count(table.count),
+        snapshot: table.snapshot_time.clone(),
+        note: table.note.clone(),
+        selected: table.selected.map_or(-1, |idx| idx as i32),
+        empty: table.rows.is_empty(),
+    }
+}
+
+/// Эпоха-секунды → ЧЧ:ММ:СС в локальной таймзоне (секунды для подписи
+/// «Снимок в …» экрана 26); при отказе — пустая строка.
+#[cfg(windows)]
+pub fn format_clock_secs_local(secs: u64) -> String {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    // FILETIME — 100-нс интервалы от 1601-01-01.
+    const EPOCH_OFFSET: u64 = 116_444_736_000_000_000;
+    let ticks = secs.saturating_mul(10_000_000) + EPOCH_OFFSET;
+    let filetime = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let zero = SYSTEMTIME {
+        wYear: 0,
+        wMonth: 0,
+        wDayOfWeek: 0,
+        wDay: 0,
+        wHour: 0,
+        wMinute: 0,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    let mut utc = zero;
+    let mut local = zero;
+    // SAFETY: указатели на локальные структуры, API только читает/пишет их.
+    unsafe {
+        if FileTimeToSystemTime(&filetime, &mut utc) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) != 0
+        {
+            return format!(
+                "{:02}:{:02}:{:02}",
+                local.wHour, local.wMinute, local.wSecond
+            );
+        }
+    }
+    String::new()
+}
+
+#[cfg(not(windows))]
+pub fn format_clock_secs_local(_secs: u64) -> String {
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6677,6 +6752,41 @@ mod tests {
         assert_eq!(data.summary_tx, "—");
         assert_eq!(data.flows_count, "—");
         assert!(data.by_path.is_empty());
+    }
+
+    /// Экран 26 (ТЗ R36): данные таблицы — суммы 16,0 / 2,0, «3 потока»,
+    /// выбор -1; пустой список — empty и «0 потоков»-склонение не важно.
+    #[test]
+    fn screen_26_data_maps_table() {
+        let fixture = crate::fixtures::screen_26();
+        let flows = traffic_flows_from(&fixture);
+        let table = crate::traffic::table_data(
+            &flows,
+            "Показаны только потоки, которые видит ядро.",
+            "14:32:18",
+            crate::traffic::SortColumn::Rx,
+            true,
+            Some("multiplayer.game.example|Напрямую"),
+        );
+        let data = screen_26_data(&table);
+        assert!(!data.empty);
+        assert_eq!(data.total_rx, "16,0");
+        assert_eq!(data.total_tx, "2,0");
+        assert_eq!(data.count, "3 потока");
+        assert_eq!(data.snapshot, "14:32:18");
+        assert_eq!(data.selected, 2);
+        assert_eq!(data.rows[0].target, "…video.example");
+        let empty = screen_26_data(&crate::traffic::table_data(
+            &[],
+            "",
+            "",
+            crate::traffic::SortColumn::Rx,
+            true,
+            None,
+        ));
+        assert!(empty.empty);
+        assert_eq!(empty.selected, -1);
+        assert_eq!(empty.count, "0 потоков");
     }
 
     /// Вид по индексу сегмента переключателя.

@@ -202,6 +202,134 @@ pub fn flows_count(count: usize) -> String {
     }
 }
 
+/// Колонка таблицы «Активные потоки» (экран 26): сортировка по клику
+/// на заголовок; повторный клик — обратный порядок.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortColumn {
+    #[default]
+    Rx,
+    Tx,
+    Target,
+    Path,
+}
+
+/// Строка таблицы «Активные потоки» (экран 26): маскированное назначение,
+/// путь и скорости Мбит/с. `key` — домен и путь: выбор строки сохраняется
+/// по этому ключу между обновлениями.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlowRow {
+    pub key: String,
+    pub target: String,
+    pub path: &'static str,
+    pub rx_bps: f64,
+    pub tx_bps: f64,
+    pub rx: String,
+    pub tx: String,
+}
+
+/// Данные таблицы экрана 26: строки, суммы «Итого», число потоков, время
+/// снимка, заметка и индекс выбранной строки (None — выбор не задан).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableData {
+    pub rows: Vec<FlowRow>,
+    pub total_rx: f64,
+    pub total_tx: f64,
+    pub count: usize,
+    pub snapshot_time: String,
+    pub note: String,
+    pub selected: Option<usize>,
+}
+
+/// Маскирование назначения (экран 26): IP — «…два последних октета»; домен
+/// длиннее 20 символов — «…две последние метки»; пустое — «Неизвестно».
+pub fn mask_target(target: &str) -> String {
+    let target = target.trim();
+    if target.is_empty() {
+        return "Неизвестно".to_string();
+    }
+    let parts: Vec<&str> = target.split('.').collect();
+    let is_ip = parts.len() == 4
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+    if is_ip {
+        return format!("…{}.{}", parts[2], parts[3]);
+    }
+    if target.chars().count() > 20 {
+        let last = parts.len() - 1;
+        if last >= 1 {
+            return format!("…{}.{}", parts[last - 1], parts[last]);
+        }
+        return format!("…{}", parts[last]);
+    }
+    target.to_string()
+}
+
+/// Строка таблицы из потока: назначение маскируется, скорости форматируются.
+pub fn flow_row(flow: &FlowSample) -> FlowRow {
+    FlowRow {
+        key: format!("{}|{}", flow.domain, flow.path.label()),
+        target: mask_target(&flow.domain),
+        path: flow.path.label(),
+        rx_bps: flow.rx_bps,
+        tx_bps: flow.tx_bps,
+        rx: format_mbps(flow.rx_bps),
+        tx: format_mbps(flow.tx_bps),
+    }
+}
+
+/// Сортировка строк по значению колонки; `descending` — по убыванию.
+pub fn sort_rows(rows: &mut [FlowRow], column: SortColumn, descending: bool) {
+    rows.sort_by(|a, b| {
+        let order = match column {
+            SortColumn::Target => a.target.cmp(&b.target),
+            SortColumn::Path => a.path.cmp(b.path),
+            SortColumn::Rx => a
+                .rx_bps
+                .partial_cmp(&b.rx_bps)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            SortColumn::Tx => a
+                .tx_bps
+                .partial_cmp(&b.tx_bps)
+                .unwrap_or(std::cmp::Ordering::Equal),
+        };
+        if descending { order.reverse() } else { order }
+    });
+}
+
+/// Суммы строки «Итого»: суммы скоростей строк (Мбит/с).
+pub fn table_sums(rows: &[FlowRow]) -> (f64, f64) {
+    rows.iter().fold((0.0, 0.0), |(rx, tx), row| {
+        (rx + row.rx_bps, tx + row.tx_bps)
+    })
+}
+
+/// Данные таблицы экрана 26: строки из потоков (маскированные, отсортированные),
+/// суммы, число потоков и индекс выбранной строки по ключу (None — ключа нет).
+pub fn table_data(
+    flows: &[FlowSample],
+    note: &str,
+    snapshot_time: &str,
+    column: SortColumn,
+    descending: bool,
+    selected_key: Option<&str>,
+) -> TableData {
+    let mut rows: Vec<FlowRow> = flows.iter().map(flow_row).collect();
+    sort_rows(&mut rows, column, descending);
+    let selected = selected_key.and_then(|key| rows.iter().position(|row| row.key == key));
+    let (total_rx, total_tx) = table_sums(&rows);
+    let count = rows.len();
+    TableData {
+        rows,
+        total_rx,
+        total_tx,
+        count,
+        snapshot_time: snapshot_time.to_string(),
+        note: note.to_string(),
+        selected,
+    }
+}
+
 /// SVG-команды ломаной для элемента `Path` в системе координат
 /// `viewbox_width × viewbox_height`: `t ∈ [0, span]` → x, Мбит/с из
 /// `[0, max_mbps]` → y (сверху вниз). Пустая история — пустая строка.
@@ -339,6 +467,107 @@ mod tests {
         assert_eq!(flows_count(5), "5 потоков");
         assert_eq!(flows_count(11), "11 потоков");
         assert_eq!(flows_count(21), "21 поток");
+    }
+
+    /// Экран 26: домен короче 20 символов остаётся как есть.
+    #[test]
+    fn mask_keeps_short_domain() {
+        assert_eq!(mask_target("video.example"), "video.example");
+        assert_eq!(mask_target("cdn.example"), "cdn.example");
+    }
+
+    /// Экран 26: домен длиннее 20 символов — «…» и две последние метки.
+    #[test]
+    fn mask_shortens_long_domain() {
+        assert_eq!(mask_target("streaming.video.example"), "…video.example");
+        assert_eq!(mask_target("multiplayer.game.example"), "…game.example");
+    }
+
+    /// Экран 26: IP — «…» и два последних октета.
+    #[test]
+    fn mask_shortens_ip() {
+        assert_eq!(mask_target("203.0.113.55"), "…113.55");
+        assert_eq!(mask_target("198.51.100.7"), "…100.7");
+    }
+
+    /// Экран 26: пустое назначение — «Неизвестно».
+    #[test]
+    fn mask_empty_is_unknown() {
+        assert_eq!(mask_target(""), "Неизвестно");
+        assert_eq!(mask_target("   "), "Неизвестно");
+    }
+
+    /// Экран 26: сортировка по ↓ по убыванию и по возрастанию (равные —
+    /// сохранают порядок строки).
+    #[test]
+    fn sort_rows_rx() {
+        // Домены фикстуры короче 20 символов: маскировка их не сокращает.
+        let mut rows: Vec<FlowRow> = fixture_flows().iter().map(flow_row).collect();
+        sort_rows(&mut rows, SortColumn::Rx, true);
+        assert_eq!(rows[0].target, "video.example");
+        assert_eq!(rows[1].target, "cdn.example");
+        assert_eq!(rows[2].target, "game.example");
+        sort_rows(&mut rows, SortColumn::Rx, false);
+        assert_eq!(rows[0].target, "cdn.example");
+        assert_eq!(rows[1].target, "game.example");
+        assert_eq!(rows[2].target, "video.example");
+    }
+
+    /// Экран 26: сортировка по назначению и пути.
+    #[test]
+    fn sort_rows_target_and_path() {
+        let mut rows: Vec<FlowRow> = fixture_flows().iter().map(flow_row).collect();
+        sort_rows(&mut rows, SortColumn::Target, false);
+        assert_eq!(rows[0].target, "cdn.example");
+        assert_eq!(rows[1].target, "game.example");
+        assert_eq!(rows[2].target, "video.example");
+        sort_rows(&mut rows, SortColumn::Path, false);
+        // Латиница раньше кириллицы: две группы VPN, затем «Напрямую».
+        assert_eq!(rows[0].path, "VPN");
+        assert_eq!(rows[1].path, "VPN");
+        assert_eq!(rows[2].path, "Напрямую");
+    }
+
+    /// Экран 26: суммы «Итого» фикстуры — 16,0 и 2,0.
+    #[test]
+    fn table_sums_match_fixture() {
+        let table = table_data(&fixture_flows(), "", "14:32:18", SortColumn::Rx, true, None);
+        let (rx, tx) = table_sums(&table.rows);
+        assert_eq!(rx, 16.0);
+        assert_eq!(tx, 2.0);
+        assert_eq!(table.total_rx, 16.0);
+        assert_eq!(table.total_tx, 2.0);
+        assert_eq!(table.count, 3);
+    }
+
+    /// Экран 26: выбор по ключу сохраняется при смене сортировки.
+    #[test]
+    fn table_selected_by_key_survives_sort() {
+        let key = "video.example|VPN";
+        let table = table_data(&fixture_flows(), "", "", SortColumn::Rx, true, Some(key));
+        assert_eq!(table.selected, Some(0));
+        let table = table_data(&fixture_flows(), "", "", SortColumn::Rx, false, Some(key));
+        assert_eq!(table.selected, Some(2));
+        let table = table_data(
+            &fixture_flows(),
+            "",
+            "",
+            SortColumn::Rx,
+            true,
+            Some("нет|такого"),
+        );
+        assert_eq!(table.selected, None);
+    }
+
+    /// Экран 26: строка таблицы — маскированное назначение и формат скоростей.
+    #[test]
+    fn flow_row_masks_and_formats() {
+        let row = flow_row(&fixture_flows()[0]);
+        assert_eq!(row.key, "video.example|VPN");
+        assert_eq!(row.target, "video.example");
+        assert_eq!(row.path, "VPN");
+        assert_eq!(row.rx, "8,0");
+        assert_eq!(row.tx, "1,0");
     }
 
     /// Команды ломаной: две точки в системе 1000×300, max 20, span 60.

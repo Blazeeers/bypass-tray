@@ -227,6 +227,12 @@ pub struct Shared {
     pub traffic_started: Option<std::time::Instant>,
     pub traffic_last_at: Option<std::time::Instant>,
     pub traffic_path_selected: Option<usize>,
+    /// Экран 26 «Активные потоки» (ТЗ R36): сортировка таблицы (колонка и
+    /// направление) и ключ выбранной строки (домен+путь) — выбор сохраняется
+    /// между обновлениями по таймеру.
+    pub table_sort: crate::traffic::SortColumn,
+    pub table_sort_desc: bool,
+    pub table_selected: Option<String>,
     /// Экран 28 «Сценарии» (ТЗ R28): локальный список сценариев (флаг
     /// изменений, баннер восстановления); сетевых команд нет.
     pub screen28: model::Screen28Data,

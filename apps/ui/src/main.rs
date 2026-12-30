@@ -485,6 +485,52 @@ pub fn apply_screen_25(
     ui.set_s25_no_data(data.no_data);
 }
 
+/// Данные экрана 26 из модели в свойства Slint (capture и опрос): строки
+/// таблицы, суммы «Итого», число потоков, заметка и подробности выбранной
+/// строки.
+pub fn apply_screen_26(ui: &AppShell, data: &model::Screen26Data, view_idx: usize) {
+    ui.set_s26_view_idx(view_idx as i32);
+    let titles: Vec<slint::SharedString> = model::VIEW_TITLES
+        .iter()
+        .map(|title| (*title).into())
+        .collect();
+    ui.set_s26_view_titles(titles.as_slice().into());
+    ui.set_s26_snapshot_time(data.snapshot.clone().into());
+    let rows: Vec<crate::FlowRow26> = data
+        .rows
+        .iter()
+        .map(|row| crate::FlowRow26 {
+            target: row.target.clone().into(),
+            path: row.path.into(),
+            rx: row.rx.clone().into(),
+            tx: row.tx.clone().into(),
+        })
+        .collect();
+    ui.set_s26_rows(slint::ModelRc::from(rows.as_slice()));
+    ui.set_s26_total_rx(data.total_rx.clone().into());
+    ui.set_s26_total_tx(data.total_tx.clone().into());
+    ui.set_s26_count(data.count.clone().into());
+    ui.set_s26_note(data.note.clone().into());
+    ui.set_s26_selected(data.selected);
+    ui.set_s26_empty(data.empty);
+    let selected = data
+        .rows
+        .get(usize::try_from(data.selected).unwrap_or(usize::MAX));
+    let (sel_target, sel_path, sel_rx, sel_tx) = match selected {
+        Some(row) => (
+            row.target.clone(),
+            row.path.to_string(),
+            row.rx.clone(),
+            row.tx.clone(),
+        ),
+        None => (String::new(), String::new(), String::new(), String::new()),
+    };
+    ui.set_s26_sel_target(sel_target.into());
+    ui.set_s26_sel_path(sel_path.into());
+    ui.set_s26_sel_rx(sel_rx.into());
+    ui.set_s26_sel_tx(sel_tx.into());
+}
+
 /// Данные экрана 28 из модели в свойства Slint (capture и опрос).
 pub fn apply_screen_28(ui: &AppShell, data: &model::Screen28Data) {
     let rows: Vec<crate::ScenarioRow> = data
@@ -1296,13 +1342,13 @@ fn main() {
     ui.on_service_why(move |_| {
         shared_soon.lock().unwrap().toast = "Скоро".to_string();
     });
-    // Переключатель вида экрана 01 (ТЗ R35): «Схема» — экран 01, «Трафик» —
-    // экран 25; «Таблица» и «Разбор» — тост «Скоро» (экраны не приняты).
+    // Переключатель вида экрана 01 (ТЗ R35/R36): «Схема» — экран 01,
+    // «Трафик» — экран 25, «Таблица» — экран 26; «Разбор» — тост «Скоро».
     let shared_view = Arc::clone(&shared);
     ui.on_view_picked(move |index| {
         let mut shared = shared_view.lock().unwrap();
         match index.max(0) as usize {
-            0 | 1 => shared.screen01_view = index.max(0) as usize,
+            0..=2 => shared.screen01_view = index.max(0) as usize,
             _ => shared.toast = "Скоро".to_string(),
         }
     });
@@ -1312,9 +1358,58 @@ fn main() {
     ui.on_s25_view_picked(move |index| {
         let mut shared = shared_view25.lock().unwrap();
         match index.max(0) as usize {
-            0 | 1 => shared.screen01_view = index.max(0) as usize,
+            0..=2 => shared.screen01_view = index.max(0) as usize,
             _ => shared.toast = "Скоро".to_string(),
         }
+    });
+    // Экран 26 (ТЗ R36): тот же переключатель вида; клик по заголовку
+    // колонки сортирует (повторный — обратный порядок), клик по строке
+    // выбирает её (сброс — «Сбросить выбор» и Esc).
+    let shared_view26 = Arc::clone(&shared);
+    ui.on_s26_view_picked(move |index| {
+        let mut shared = shared_view26.lock().unwrap();
+        match index.max(0) as usize {
+            0..=2 => shared.screen01_view = index.max(0) as usize,
+            _ => shared.toast = "Скоро".to_string(),
+        }
+    });
+    let shared_sort26 = Arc::clone(&shared);
+    ui.on_s26_sort_picked(move |index| {
+        let mut shared = shared_sort26.lock().unwrap();
+        let column = match index.max(0) as usize {
+            0 => crate::traffic::SortColumn::Target,
+            1 => crate::traffic::SortColumn::Path,
+            2 => crate::traffic::SortColumn::Rx,
+            _ => crate::traffic::SortColumn::Tx,
+        };
+        if shared.table_sort == column {
+            shared.table_sort_desc = !shared.table_sort_desc;
+        } else {
+            shared.table_sort = column;
+            shared.table_sort_desc = matches!(
+                column,
+                crate::traffic::SortColumn::Rx | crate::traffic::SortColumn::Tx
+            );
+        }
+    });
+    let shared_row26 = Arc::clone(&shared);
+    ui.on_s26_row_picked(move |index| {
+        let mut shared = shared_row26.lock().unwrap();
+        let idx = index.max(0) as usize;
+        // Ключ строки — из текущего порядка таблицы (сортировка и потоки).
+        let table = crate::traffic::table_data(
+            &shared.traffic_flows,
+            "",
+            "",
+            shared.table_sort,
+            shared.table_sort_desc,
+            None,
+        );
+        shared.table_selected = table.rows.get(idx).map(|row| row.key.clone());
+    });
+    let shared_reset26 = Arc::clone(&shared);
+    ui.on_s26_reset(move || {
+        shared_reset26.lock().unwrap().table_selected = None;
     });
     let shared_path25 = Arc::clone(&shared);
     ui.on_s25_path_picked(move |index| {
@@ -3017,9 +3112,11 @@ fn main() {
                 // идёт только пока экран активен и окно не свёрнуто.
                 let view = model::view_kind(shared.screen01_view);
                 let show25 = data01.is_some() && view == model::ViewKind::Traffic;
-                shared.traffic_view_active = show25;
+                let show26 = data01.is_some() && view == model::ViewKind::Table;
+                shared.traffic_view_active = show25 || show26;
                 ui.set_show_01(data01.is_some() && view == model::ViewKind::Schema);
                 ui.set_show_25(show25);
+                ui.set_show_26(show26);
                 if let Some(data) = data01 {
                     apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                     ui.set_disable_text(model::disable_scope_text(&data.paths).into());
@@ -3035,6 +3132,29 @@ fn main() {
                         shared.screen01_view,
                         shared.traffic_path_selected,
                     );
+                }
+                // Экран 26 «Активные потоки» (ТЗ R36): вид «Таблица»;
+                // потоки — из кэша `connections.list` (опрос тот же, что у
+                // экрана 25), заметка — фикстура или ошибка ядра.
+                if show26 {
+                    let fixture26 = fixtures::screen_26();
+                    let note = match shared.data.error("connections.list") {
+                        Some(reason) => format!("Ядро не ответило: {reason}"),
+                        None => fixture26["note"].as_str().unwrap_or_default().to_string(),
+                    };
+                    let secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    let table = crate::traffic::table_data(
+                        &shared.traffic_flows,
+                        &note,
+                        &model::format_clock_secs_local(secs),
+                        shared.table_sort,
+                        shared.table_sort_desc,
+                        shared.table_selected.as_deref(),
+                    );
+                    apply_screen_26(&ui, &model::screen_26_data(&table), shared.screen01_view);
                 }
                 // Данные экрана 02: ожидание снимается при изменении сеанса;
                 // uptime — из снимка либо фикстура + прошедшее время с момента
