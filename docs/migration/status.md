@@ -25,6 +25,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R18 | 5ebd699 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 10 (dark+light), 01/02/03/04/05/06/09/40/14/18 | fmt: 0; clippy: 0; test: 202 passed (79 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=34220 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 10` (dark+light) и регрессия 01/02/03/04/05/06/09/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R19 | d4b5d64 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/{Cargo.toml,README.md}, Cargo.lock, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 11 (dark+light), 01/02/03/04/05/06/09/10/40/14/18 | fmt: 0; clippy: 0; test: 206 passed (83 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=14264 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 11` (dark+light) и регрессия 01/02/03/04/05/06/09/10/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R20 | f3d30d5 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 12 (dark+light), 01/02/03/04/05/06/09/10/11/40/14/18 | fmt: 0; clippy: 0; test: 210 passed (87 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39676 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 12` (dark+light) и регрессия 01/02/03/04/05/06/09/10/11/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R21 | 6af8b81 | Qwen Code CLI | DONE | apps/ui/src/{model,main,capture}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 13 (dark+light), 01/02/03/04/05/06/09/10/11/12/40/14/18 | fmt: 0; clippy: 0; test: 214 passed (91 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=5096 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 13` (dark+light) и регрессия 01/02/03/04/05/06/09/10/11/12/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -366,3 +367,18 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   сводной строкой пустой фон; поле каталога — моноширинный Consolas 13 по ТЗ
   (в эталоне шрифт обычный); при нулевом выборе primary-кнопка приглушена
   (`blocked`), в эталоне показана активная.
+
+Примечания к R21:
+
+- Экран 13 «Контракт»: таблица строится классификатором шлюза
+  `state::gateway::classify` (Read → «Чтение», Command → «Изменение»; вне
+  белого списка — «Недоступен», действие «—»). Показаны пять методов эталона
+  13.png (`SCREEN13_METHODS`), а не все 78 разрешённых: панель эталона их не
+  вмещает (ТЗ допускает первые пять как в эталоне).
+- Протокол: `api_version` из кэша `core.hello` (REAL); нет данных или 1 —
+  «IPC v1», иначе «IPC vN» и баннер ошибки «Ядро несовместимо с клиентом».
+  «Сверить заново» шлёт `Query("core.hello")` с тостом «Сверено»; экран
+  пересобирается опросом из кэша чтений.
+- Отклонения от эталона 13.png: «Доступен» без окраски (как в эталоне);
+  карточки 90 DIP, строки таблицы 44 DIP, разделители 1 DIP (ТЗ); в эталоне
+  высота строки ≈53 DIP.

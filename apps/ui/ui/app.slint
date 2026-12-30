@@ -4421,6 +4421,191 @@ component Screen12 inherits Rectangle {
     }
 }
 
+// Строка таблицы контракта экрана 13 (ТЗ R21): метод, семейство, действие
+// и состояние; первые три колонки обычным 15, семейство/действие/состояние
+// в равных долях.
+export struct MethodRow13 {
+    method: string,
+    family: string,
+    action: string,
+    state: string,
+}
+
+// Экран 13 «Контракт» (ТЗ R21): заголовок с «Сверить заново», три карточки
+// (протокол/формат/доступ, радиус 16, высота 90), таблица методов из
+// классификатора шлюза; при несовместимом протоколе — баннер ошибки.
+component Screen13 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> protocol;
+    in property <bool> incompatible;
+    in property <[MethodRow13]> rows;
+    callback recheck();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 24px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Контракт";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Для разработчика · совместимость клиента и ядра";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                ActionButton {
+                    text: "Сверить заново";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.recheck(); }
+                }
+            }
+        }
+        if root.incompatible : StateBanner {
+            text: "Ядро несовместимо с клиентом";
+            tone: 2;
+            dark: root.dark;
+        }
+        // Три карточки во всю ширину: равные доли, промежуток 12.
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 0;
+            for i in 3 : PanelBox {
+                dark: root.dark;
+                height: 90px;
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: i == 0 ? "Протокол" : (i == 1 ? "Формат" : "Доступ");
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                    }
+                    Text {
+                        text: i == 0 ? root.protocol : (i == 1 ? "JSON-RPC 2.0" : "По возможностям");
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 20px;
+                        font-weight: 600;
+                    }
+                }
+            }
+        }
+        // Таблица методов: шапка 12 вторичным с разделителем, строки 44.
+        PanelBox {
+            dark: root.dark;
+            vertical-stretch: 0;
+            VerticalLayout {
+                spacing: 0;
+                HorizontalLayout {
+                    height: 40px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: "Метод";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        width: 340px;
+                        horizontal-stretch: 0;
+                    }
+                    Text {
+                        text: "Семейство";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: "Действие";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: "Состояние";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Divider { dark: root.dark; }
+                for r[idx] in root.rows : Rectangle {
+                    height: 44px;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text {
+                            text: r.method;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            width: 340px;
+                            horizontal-stretch: 0;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: r.family;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: r.action;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: r.state;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+                    if idx < root.rows.length - 1 : Divider { dark: root.dark; }
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -4586,6 +4771,11 @@ export component AppShell inherits Window {
     in property <bool> s12-run-enabled: false;
     in property <string> s12-catalog: "";
     in property <string> s12-note: "";
+    // Экран 13 «Контракт».
+    in property <bool> show-13: false;
+    in property <string> s13-protocol: "IPC v1";
+    in property <bool> s13-incompatible: false;
+    in property <[MethodRow13]> s13-rows: [];
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -4666,6 +4856,7 @@ export component AppShell inherits Window {
     callback s12-run();
     callback s12-report();
     callback s12-check-catalog();
+    callback s13-recheck();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -4978,7 +5169,14 @@ export component AppShell inherits Window {
                     report => { root.s12-report(); }
                     check-catalog => { root.s12-check-catalog(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && root.show-13 : Screen13 {
+                    dark: root.dark;
+                    protocol: root.s13-protocol;
+                    incompatible: root.s13-incompatible;
+                    rows: root.s13-rows;
+                    recheck => { root.s13-recheck(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

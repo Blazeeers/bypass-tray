@@ -44,6 +44,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "10"
             | "11"
             | "12"
+            | "13"
             | "40"
             | "14"
             | "18"
@@ -343,6 +344,18 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_12(&ui, &rows, false);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "13" => {
+            nav.set_section(3);
+            nav.set_developer(true);
+            nav.set_tab(4);
+            ui.set_show_13(true);
+            // Протокол — из core.hello фикстуры (FIXTURE); таблица —
+            // классификатор шлюза (REAL).
+            let mut data = crate::data::UiData::default();
+            data.set("core.hello", Ok(fixtures::data()["core.hello"].clone()));
+            crate::apply_screen_13(&ui, &model::screen_13_data(&data));
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         "40" => {
             nav.set_section(0);
             let snapshot = fixtures::snapshot_stopped();
@@ -412,7 +425,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
             });
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
-        | "40" | "14" | "18" => {
+        | "13" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

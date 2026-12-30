@@ -1900,6 +1900,80 @@ pub fn screen_12_start(rows: &mut [TestRow12]) {
     }
 }
 
+/// Строка таблицы контракта экрана 13 (ТЗ R21): метод, семейство (до первой
+/// точки), действие и состояние доступа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MethodRow13 {
+    pub method: String,
+    pub family: String,
+    pub action: String,
+    pub state: String,
+}
+
+/// Методы таблицы экрана 13 (эталон 13.png): пять методов белого списка
+/// шлюза; все разрешённые (78) не помещаются в панель эталона.
+pub const SCREEN13_METHODS: [&str; 5] = [
+    "routing.state",
+    "profiles.apply",
+    "connections.list",
+    "settings.get",
+    "settings.patch",
+];
+
+/// Строка таблицы по методу (ТЗ R21): действие — из классификатора
+/// `state::gateway` (Read → «Чтение», Command → «Изменение»); «Доступен»,
+/// если метод в белом списке, иначе «Недоступен» (действие «—»).
+pub fn screen_13_row(method: &str) -> MethodRow13 {
+    let family = method.split('.').next().unwrap_or(method).to_string();
+    let (action, state) = match state::gateway::classify(method) {
+        Some(state::gateway::Access::Read) => ("Чтение", "Доступен"),
+        Some(state::gateway::Access::Command) => ("Изменение", "Доступен"),
+        None => ("—", "Недоступен"),
+    };
+    MethodRow13 {
+        method: method.to_string(),
+        family,
+        action: action.to_string(),
+        state: state.to_string(),
+    }
+}
+
+/// Строки таблицы экрана 13 (ТЗ R21): методы `SCREEN13_METHODS` через
+/// классификатор шлюза.
+pub fn screen_13_rows() -> Vec<MethodRow13> {
+    SCREEN13_METHODS
+        .iter()
+        .map(|method| screen_13_row(method))
+        .collect()
+}
+
+/// Данные экрана 13 (ТЗ R21): протокол из `core.hello` (нет данных или
+/// версия 1 — «IPC v1»; иначе «IPC vN» и признак несовместимости) и таблица.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen13Data {
+    pub protocol: String,
+    pub incompatible: bool,
+    pub rows: Vec<MethodRow13>,
+}
+
+/// Сборка экрана 13 из кэша чтений (ТЗ R21): «Сверить заново» перечитывает
+/// `core.hello`, опрос пересобирает экран этим вызовом.
+pub fn screen_13_data(data: &UiData) -> Screen13Data {
+    let (protocol, incompatible) = match data
+        .get("core.hello")
+        .and_then(|hello| hello["api_version"].as_u64())
+    {
+        None => ("IPC v1".to_string(), false),
+        Some(1) => ("IPC v1".to_string(), false),
+        Some(version) => (format!("IPC v{version}"), true),
+    };
+    Screen13Data {
+        protocol,
+        incompatible,
+        rows: screen_13_rows(),
+    }
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -3002,6 +3076,85 @@ mod tests {
         assert_eq!(rows[0].state, TestState12::Passed);
         assert_eq!(rows[2].state, TestState12::Blocked);
         assert_eq!(screen_12_selected_count(&rows), 2);
+    }
+
+    /// Экран 13: действие и состояние — из классификатора `state::gateway`.
+    #[test]
+    fn screen_13_rows_use_gateway_classifier() {
+        let rows = screen_13_rows();
+        assert_eq!(rows.len(), SCREEN13_METHODS.len());
+        let by_method: Vec<(&str, &MethodRow13)> =
+            rows.iter().map(|row| (row.method.as_str(), row)).collect();
+        let routing = dict_get(&by_method, "routing.state");
+        assert_eq!(routing.action, "Чтение");
+        assert_eq!(routing.state, "Доступен");
+        assert_eq!(routing.family, "routing");
+        let apply = dict_get(&by_method, "profiles.apply");
+        assert_eq!(apply.action, "Изменение");
+        assert_eq!(apply.family, "profiles");
+        let list = dict_get(&by_method, "connections.list");
+        assert_eq!(list.action, "Чтение");
+        assert_eq!(list.family, "connections");
+        let get = dict_get(&by_method, "settings.get");
+        assert_eq!(get.action, "Чтение");
+        assert_eq!(get.family, "settings");
+        let patch = dict_get(&by_method, "settings.patch");
+        assert_eq!(patch.action, "Изменение");
+        assert_eq!(patch.family, "settings");
+    }
+
+    /// Экран 13: метод вне белого списка — «Недоступен», действие «—».
+    #[test]
+    fn screen_13_row_denied_when_not_whitelisted() {
+        for method in [
+            "events.subscribe",
+            "modules.credentials.get",
+            "bogus.method",
+        ] {
+            let row = screen_13_row(method);
+            assert_eq!(row.state, "Недоступен", "{method}");
+            assert_eq!(row.action, "—", "{method}");
+        }
+    }
+
+    /// Экран 13: протокол из `core.hello`; версия ≠ 1 — несовместимость.
+    #[test]
+    fn screen_13_protocol_from_hello() {
+        let data = UiData::default();
+        let default = screen_13_data(&data);
+        assert_eq!(default.protocol, "IPC v1");
+        assert!(!default.incompatible);
+        let mut data = data;
+        data.set("core.hello", Ok(json!({"api_version": 1})));
+        let first = screen_13_data(&data);
+        assert_eq!(first.protocol, "IPC v1");
+        assert!(!first.incompatible);
+        data.set("core.hello", Ok(json!({"api_version": 2})));
+        let second = screen_13_data(&data);
+        assert_eq!(second.protocol, "IPC v2");
+        assert!(second.incompatible);
+    }
+
+    /// Экран 13: «Сверить заново» — перечитанный `core.hello` пересобирает
+    /// экран; таблица остаётся из классификатора шлюза.
+    #[test]
+    fn screen_13_recheck_rebuilds_from_cache() {
+        let mut data = UiData::default();
+        data.set("core.hello", Ok(json!({"api_version": 1})));
+        let before = screen_13_data(&data);
+        data.set("core.hello", Ok(json!({"api_version": 3})));
+        let after = screen_13_data(&data);
+        assert_eq!(after.protocol, "IPC v3");
+        assert!(after.incompatible);
+        assert_eq!(after.rows, before.rows);
+    }
+
+    fn dict_get<'a>(pairs: &[(&str, &'a MethodRow13)], method: &str) -> &'a MethodRow13 {
+        pairs
+            .iter()
+            .find(|(name, _)| *name == method)
+            .map(|(_, row)| *row)
+            .unwrap_or_else(|| panic!("{method} нет в строках"))
     }
 
     #[test]

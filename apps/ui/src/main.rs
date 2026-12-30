@@ -523,6 +523,23 @@ pub fn apply_screen_12(ui: &AppShell, rows: &[model::TestRow12], expanded: bool)
     ui.set_s12_note(fixture["note"].as_str().unwrap_or_default().into());
 }
 
+/// Данные экрана 13 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_13(ui: &AppShell, data: &model::Screen13Data) {
+    let rows: Vec<crate::MethodRow13> = data
+        .rows
+        .iter()
+        .map(|row| crate::MethodRow13 {
+            method: row.method.clone().into(),
+            family: row.family.clone().into(),
+            action: row.action.clone().into(),
+            state: row.state.clone().into(),
+        })
+        .collect();
+    ui.set_s13_rows(slint::ModelRc::from(rows.as_slice()));
+    ui.set_s13_protocol(data.protocol.clone().into());
+    ui.set_s13_incompatible(data.incompatible);
+}
+
 /// Копирование строки в буфер обмена Windows (ТЗ R19 «Копировать»):
 /// CF_UNICODETEXT. `false` — буфер недоступен (вызывающий показывает тост
 /// «Скопировано»).
@@ -1343,6 +1360,17 @@ fn main() {
         shared_s12.lock().unwrap().toast = "Каталог недоступен в этой сборке".to_string();
     });
 
+    // Экран 13 (ТЗ R21): «Сверить заново» перечитывает core.hello и тостом
+    // «Сверено» подтверждает; опрос пересобирает экран из кэша чтений.
+    let shared_s13 = Arc::clone(&shared);
+    ui.on_s13_recheck(move || {
+        let mut shared = shared_s13.lock().unwrap();
+        shared.toast = "Сверено".to_string();
+        shared
+            .queue
+            .push_back(QueuedIntent::Query("core.hello".to_string()));
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1638,6 +1666,9 @@ fn main() {
                 // Экран 12: вкладка «Испытания» без заглушки.
                 let show12 = stub.is_empty() && screen == "12";
                 ui.set_show_12(show12);
+                // Экран 13: вкладка «Контракт» без заглушки.
+                let show13 = stub.is_empty() && screen == "13";
+                ui.set_show_13(show13);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1873,6 +1904,11 @@ fn main() {
                 // раскрытие локальные; реальных методов испытаний нет.
                 if show12 {
                     apply_screen_12(&ui, &shared.screen12_rows, shared.screen12_expanded);
+                }
+                // Данные экрана 13: протокол из кэша core.hello, таблица —
+                // из классификатора шлюза (REAL).
+                if show13 {
+                    apply_screen_13(&ui, &model::screen_13_data(&shared.data));
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {
