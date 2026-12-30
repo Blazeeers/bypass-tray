@@ -7,6 +7,7 @@ use ipc_bridge::protocol::Outcome;
 use serde_json::{Value, json};
 
 use crate::data::UiData;
+use crate::fixtures;
 
 /// Профиль для списка на «Главной» (источник имён — `profiles.list`, будущий
 /// этап; пока `id`/`name` из снимка `state.get`).
@@ -2655,6 +2656,335 @@ fn rule_domain(rule: &RuleItem) -> Option<&str> {
         .filter(|domain| !domain.is_empty())
 }
 
+// ---- Экран 24 «Настроить главную» (ТЗ R27) ----
+// Конструктор раскладки главной: пресеты, добавление/удаление/перемещение
+// плиток, предпросмотр, сохранение локально (`home_layout`). Раскладка не
+// шлёт сетевых команд: обработчики экрана не кладут намерения в очередь.
+
+/// Плитка раскладки: kind (связь с каталогом типов), заголовок, подпись
+/// («Верхняя строка»/«Внизу страницы») и признак выбранной.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HomeTileItem {
+    pub kind: String,
+    pub title: String,
+    pub caption: String,
+    pub selected: bool,
+}
+
+/// Строка библиотеки плиток: kind, заголовок и признак «Добавлено»
+/// (плитка уже в раскладке).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HomeLibraryItem {
+    pub kind: String,
+    pub title: String,
+    pub added: bool,
+}
+
+/// Пресет раскладки: id и заголовок для выпадающего списка.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HomePresetItem {
+    pub id: String,
+    pub title: String,
+}
+
+/// Данные экрана 24: пресет и его список, раскладка, библиотека, флаг
+/// изменений, баннер восстановления, тост (с временем показа — 3 с) и
+/// предпросмотр.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Screen24Data {
+    pub preset: String,
+    pub presets: Vec<HomePresetItem>,
+    pub preset_open: bool,
+    pub tiles: Vec<HomeTileItem>,
+    pub library: Vec<HomeLibraryItem>,
+    pub dirty: bool,
+    pub banner: String,
+    pub toast: String,
+    pub toast_at: Option<std::time::Instant>,
+    pub preview_open: bool,
+    pub selected: usize,
+}
+
+/// Каталог типов плиток фикстуры: [(kind, title, caption)].
+pub fn home24_types(fixture: &Value) -> Vec<(String, String, String)> {
+    fixture["tile_types"]
+        .as_array()
+        .map(|types| {
+            types
+                .iter()
+                .map(|type_| {
+                    (
+                        type_["kind"].as_str().unwrap_or_default().to_string(),
+                        type_["title"].as_str().unwrap_or_default().to_string(),
+                        type_["caption"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Id пресетов фикстуры (для разбора файла раскладки).
+pub fn home24_preset_ids(fixture: &Value) -> Vec<String> {
+    fixture["presets"]
+        .as_array()
+        .map(|presets| {
+            presets
+                .iter()
+                .map(|preset| preset["id"].as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Kind-ы пресета фикстуры; неизвестный пресет — пустой список.
+pub fn home24_preset_tiles(fixture: &Value, preset_id: &str) -> Vec<String> {
+    fixture["presets"]
+        .as_array()
+        .and_then(|presets| {
+            presets.iter().find_map(|preset| {
+                (preset["id"].as_str() == Some(preset_id)).then(|| {
+                    preset["tiles"]
+                        .as_array()
+                        .map(|tiles| {
+                            tiles
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                })
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// Плитки из kind-ов по каталогу типов фикстуры.
+fn home24_tiles_from_kinds(fixture: &Value, kinds: &[String]) -> Vec<HomeTileItem> {
+    let types = home24_types(fixture);
+    kinds
+        .iter()
+        .filter_map(|kind| {
+            types
+                .iter()
+                .find(|(type_kind, _, _)| type_kind == kind)
+                .map(|(type_kind, title, caption)| HomeTileItem {
+                    kind: type_kind.clone(),
+                    title: title.clone(),
+                    caption: caption.clone(),
+                    selected: false,
+                })
+        })
+        .collect()
+}
+
+/// Признак «Добавлено» у строк библиотеки: kind есть в раскладке.
+fn home24_refresh_library(data: &mut Screen24Data, fixture: &Value) {
+    let titles: Vec<(String, String)> = fixture["library"]
+        .as_array()
+        .map(|library| {
+            library
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|kind| {
+                    home24_types(fixture)
+                        .into_iter()
+                        .find(|(type_kind, _, _)| type_kind == kind)
+                        .map(|(_, title, _)| (kind.to_string(), title))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    data.library = titles
+        .into_iter()
+        .map(|(kind, title)| {
+            let added = data.tiles.iter().any(|tile| tile.kind == kind);
+            HomeLibraryItem { kind, title, added }
+        })
+        .collect();
+}
+
+/// Эталонное состояние 24.png: пресет «Простой» (три плитки), выбрана
+/// «Схема маршрутов» (вторая), изменений нет.
+pub fn screen_24_fixture() -> Screen24Data {
+    let fixture = fixtures::screen_24();
+    let mut data = Screen24Data {
+        preset: "simple".to_string(),
+        presets: fixture["presets"]
+            .as_array()
+            .map(|presets| {
+                presets
+                    .iter()
+                    .map(|preset| HomePresetItem {
+                        id: preset["id"].as_str().unwrap_or_default().to_string(),
+                        title: preset["title"].as_str().unwrap_or_default().to_string(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        preset_open: false,
+        tiles: home24_tiles_from_kinds(&fixture, &home24_preset_tiles(&fixture, "simple")),
+        library: Vec::new(),
+        dirty: false,
+        banner: String::new(),
+        toast: String::new(),
+        toast_at: None,
+        preview_open: false,
+        selected: 1,
+    };
+    home24_sync_selected(&mut data);
+    home24_refresh_library(&mut data, &fixture);
+    data
+}
+
+/// Флаг selected следует за `selected` (после смены пресета/удаления/отмены).
+fn home24_sync_selected(data: &mut Screen24Data) {
+    for (index, tile) in data.tiles.iter_mut().enumerate() {
+        tile.selected = index == data.selected;
+    }
+}
+
+/// Смена пресета: раскладка заменяется плитками пресета, изменений много.
+pub fn home24_apply_preset(data: &mut Screen24Data, fixture: &Value, preset_id: &str) {
+    let Some(preset) = data.presets.iter().find(|preset| preset.id == preset_id) else {
+        return;
+    };
+    data.preset = preset.id.clone();
+    data.preset_open = false;
+    let kinds = home24_preset_tiles(fixture, preset_id);
+    data.tiles = home24_tiles_from_kinds(fixture, &kinds);
+    data.selected = data.selected.min(data.tiles.len().saturating_sub(1));
+    home24_sync_selected(data);
+    data.dirty = true;
+    home24_refresh_library(data, fixture);
+}
+
+/// Клик по плитке: выбор (одна выбранная).
+pub fn home24_select(data: &mut Screen24Data, index: usize) {
+    if index >= data.tiles.len() {
+        return;
+    }
+    for other in data.tiles.iter_mut() {
+        other.selected = false;
+    }
+    data.tiles[index].selected = true;
+    data.selected = index;
+}
+
+/// «+» библиотеки: плитка в конец раскладки; уже в раскладке — не дублируется.
+pub fn home24_add(data: &mut Screen24Data, fixture: &Value, kind: &str) -> bool {
+    if data.tiles.iter().any(|tile| tile.kind == kind) {
+        return false;
+    }
+    let Some((_, title, caption)) = home24_types(fixture)
+        .into_iter()
+        .find(|(type_kind, _, _)| type_kind == kind)
+    else {
+        return false;
+    };
+    data.tiles.push(HomeTileItem {
+        kind: kind.to_string(),
+        title,
+        caption,
+        selected: false,
+    });
+    data.dirty = true;
+    home24_refresh_library(data, fixture);
+    true
+}
+
+/// «Выше»/«Ниже»: перемещение выбранной плитки; на границе — без изменений.
+pub fn home24_move(data: &mut Screen24Data, up: bool) {
+    let index = data.selected;
+    if up && index > 0 {
+        data.tiles.swap(index, index - 1);
+        data.selected = index - 1;
+    } else if !up && index + 1 < data.tiles.len() {
+        data.tiles.swap(index, index + 1);
+        data.selected = index + 1;
+    } else {
+        return;
+    }
+    data.dirty = true;
+}
+
+/// «Убрать»: удаление выбранной; у последней плитки — предупреждение
+/// «Раскладка станет пустой».
+pub fn home24_remove(data: &mut Screen24Data, fixture: &Value) {
+    if data.tiles.is_empty() {
+        return;
+    }
+    let index = data.selected.min(data.tiles.len() - 1);
+    data.tiles.remove(index);
+    data.selected = index.min(data.tiles.len().saturating_sub(1));
+    if data.tiles.is_empty() {
+        data.banner = "Раскладка станет пустой".to_string();
+    }
+    home24_sync_selected(data);
+    data.dirty = true;
+    home24_refresh_library(data, fixture);
+}
+
+/// «Сохранить»: атомарная запись файла; тост «Сохранено» на 3 с, изменений нет.
+pub fn home24_save(data: &mut Screen24Data, path: &std::path::Path) -> std::io::Result<()> {
+    let kinds: Vec<String> = data.tiles.iter().map(|tile| tile.kind.clone()).collect();
+    let layout = crate::home_layout::HomeLayout {
+        schema: crate::home_layout::SCHEMA,
+        preset: data.preset.clone(),
+        tiles: kinds,
+    };
+    crate::home_layout::save_atomic(path, &layout)?;
+    data.toast = "Сохранено".to_string();
+    data.toast_at = Some(std::time::Instant::now());
+    data.dirty = false;
+    Ok(())
+}
+
+/// «Отменить»: перечитать сохранённое состояние (или пресет по умолчанию);
+/// при восстановлении — баннер.
+pub fn home24_cancel(data: &mut Screen24Data, fixture: &Value, path: &std::path::Path) {
+    let preset_ids = home24_preset_ids(fixture);
+    let presets: Vec<&str> = preset_ids.iter().map(String::as_str).collect();
+    let types = home24_types(fixture);
+    let kinds: Vec<&str> = types.iter().map(|(kind, _, _)| kind.as_str()).collect();
+    let fallback_kinds = home24_preset_tiles(fixture, "simple");
+    let fallback = crate::home_layout::HomeLayout {
+        schema: crate::home_layout::SCHEMA,
+        preset: "simple".to_string(),
+        tiles: fallback_kinds,
+    };
+    let (layout, restored) = crate::home_layout::load(path, &presets, &kinds, &fallback);
+    data.preset = layout.preset.clone();
+    data.tiles = home24_tiles_from_kinds(fixture, &layout.tiles);
+    data.selected = data.selected.min(data.tiles.len().saturating_sub(1));
+    home24_sync_selected(data);
+    data.preset_open = false;
+    data.dirty = false;
+    data.banner = if restored {
+        "Раскладка восстановлена по умолчанию".to_string()
+    } else {
+        String::new()
+    };
+    home24_refresh_library(data, fixture);
+}
+
+/// Начальное состояние экрана: сохранённая раскладка либо пресет «Простой»
+/// (повреждённый файл — баннер восстановления).
+pub fn home24_init(fixture: &Value) -> Screen24Data {
+    let mut data = screen_24_fixture();
+    home24_cancel(&mut data, fixture, &crate::home_layout::default_path());
+    data
+}
+
+/// Заголовок пресета по id (для чипа «Простой ▼»).
+pub fn home24_preset_title<'a>(data: &'a Screen24Data, preset_id: &str) -> &'a str {
+    data.presets
+        .iter()
+        .find(|preset| preset.id == preset_id)
+        .map_or("Простой", |preset| preset.title.as_str())
+}
+
 /// Проверка черновика (START.md A4): пустое имя, дубликат имени/домена,
 /// отсутствие путей (в том числе у «Авто»), «Другие назначения» не последняя.
 pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
@@ -4296,5 +4626,119 @@ mod tests {
         assert_eq!(nums, vec![1, 2, 3, 4, 5]);
         assert_eq!(data.rules[3].action, "Авто");
         assert_eq!(data.rules[3].paths, ["Обход DPI", "VPN"]);
+    }
+
+    /// Фикстура экрана 24: пресет «Простой» — три плитки как в эталоне,
+    /// выбрана «Схема маршрутов», библиотека из четырёх строк без «Добавлено».
+    #[test]
+    fn screen_24_fixture_matches_atlas() {
+        let data = screen_24_fixture();
+        let titles: Vec<&str> = data.tiles.iter().map(|tile| tile.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Состояние и профиль",
+                "Схема маршрутов",
+                "Скорость и задержка"
+            ]
+        );
+        assert_eq!(data.tiles[1].kind, "scheme");
+        assert!(data.tiles[1].selected);
+        assert_eq!(data.selected, 1);
+        assert_eq!(data.preset, "simple");
+        assert_eq!(home24_preset_title(&data, "simple"), "Простой");
+        assert!(!data.dirty);
+        assert_eq!(data.library.len(), 4);
+        assert!(data.library.iter().all(|row| !row.added));
+        assert!(!data.preview_open);
+    }
+
+    /// Смена пресета заменяет раскладку и помечает изменения.
+    #[test]
+    fn screen_24_apply_preset_replaces_tiles() {
+        let mut data = screen_24_fixture();
+        let fixture = fixtures::screen_24();
+        home24_apply_preset(&mut data, &fixture, "minimum");
+        assert_eq!(data.tiles.len(), 2);
+        assert!(data.dirty);
+        assert!(!data.preset_open);
+        home24_apply_preset(&mut data, &fixture, "diagnostics");
+        assert_eq!(data.tiles.len(), 4);
+        home24_apply_preset(&mut data, &fixture, "unknown");
+        assert_eq!(data.tiles.len(), 4, "неизвестный пресет игнорируется");
+    }
+
+    /// «+» добавляет в конец; повторный клик не дублирует; библиотека помечает.
+    #[test]
+    fn screen_24_add_from_library() {
+        let mut data = screen_24_fixture();
+        let fixture = fixtures::screen_24();
+        assert!(home24_add(&mut data, &fixture, "my-profiles"));
+        assert_eq!(data.tiles.len(), 4);
+        assert_eq!(data.tiles[3].kind, "my-profiles");
+        assert!(!home24_add(&mut data, &fixture, "my-profiles"));
+        assert_eq!(data.tiles.len(), 4);
+        assert!(data.library[0].added);
+        assert!(!data.library[1].added);
+        assert!(!home24_add(&mut data, &fixture, "bogus"));
+    }
+
+    /// «Выше»/«Ниже» на границах не двигают; «Убрать» последней плитки —
+    /// предупреждение «Раскладка станет пустой».
+    #[test]
+    fn screen_24_move_bounds_and_remove_last() {
+        let mut data = screen_24_fixture();
+        let fixture = fixtures::screen_24();
+        home24_select(&mut data, 0);
+        home24_move(&mut data, true);
+        assert_eq!(data.selected, 0, "верхняя граница");
+        home24_move(&mut data, true);
+        assert_eq!(data.tiles[0].kind, "status");
+        home24_move(&mut data, false);
+        assert_eq!(data.selected, 1);
+        home24_move(&mut data, false);
+        assert_eq!(data.selected, 2, "нижняя граница");
+        assert!(data.dirty);
+        while data.tiles.len() > 1 {
+            home24_remove(&mut data, &fixture);
+        }
+        home24_remove(&mut data, &fixture);
+        assert_eq!(data.banner, "Раскладка станет пустой");
+        assert!(data.tiles.is_empty());
+    }
+
+    /// Save/cancel: roundtrip через файл; повреждённый файл — баннер
+    /// восстановления и пресет «Простой».
+    #[test]
+    fn screen_24_save_cancel_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-model-24-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("home-layout.json");
+        let fixture = fixtures::screen_24();
+        let mut data = screen_24_fixture();
+        home24_apply_preset(&mut data, &fixture, "minimum");
+        home24_save(&mut data, &path).unwrap();
+        assert_eq!(data.toast, "Сохранено");
+        assert!(data.toast_at.is_some());
+        assert!(!data.dirty);
+        home24_apply_preset(&mut data, &fixture, "diagnostics");
+        home24_cancel(&mut data, &fixture, &path);
+        assert_eq!(data.preset, "minimum");
+        assert_eq!(data.tiles.len(), 2);
+        assert!(!data.dirty);
+        assert!(data.banner.is_empty());
+        std::fs::write(&path, "битый файл").unwrap();
+        home24_cancel(&mut data, &fixture, &path);
+        assert_eq!(data.preset, "simple");
+        assert_eq!(data.tiles.len(), 3);
+        assert_eq!(data.banner, "Раскладка восстановлена по умолчанию");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

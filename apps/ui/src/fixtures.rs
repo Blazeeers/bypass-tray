@@ -379,6 +379,40 @@ pub fn screen_15() -> Value {
     })
 }
 
+/// Данные экрана 24 «Настроить главную» (FIXTURE, ТЗ R27): 13 типов
+/// плиток (kind/title/caption), четыре пресета с плитками и строки
+/// библиотеки. В контракте метода раскладки нет — источник только здесь;
+/// раскладка хранится локально (`home_layout`), сетевых команд нет.
+pub fn screen_24() -> Value {
+    json!({
+        "tile_types": [
+            {"kind": "status", "title": "Состояние и профиль", "caption": "Верхняя строка"},
+            {"kind": "scheme", "title": "Схема маршрутов", "caption": ""},
+            {"kind": "speed", "title": "Скорость и задержка", "caption": "Внизу страницы"},
+            {"kind": "my-profiles", "title": "Мои профили", "caption": ""},
+            {"kind": "active-node", "title": "Активный узел", "caption": ""},
+            {"kind": "events", "title": "События", "caption": ""},
+            {"kind": "speed-history", "title": "История скорости", "caption": ""},
+            {"kind": "checks", "title": "Проверки", "caption": ""},
+            {"kind": "connections", "title": "Соединения", "caption": ""},
+            {"kind": "modules", "title": "Модули", "caption": ""},
+            {"kind": "updates", "title": "Обновления", "caption": ""},
+            {"kind": "logs", "title": "Журнал", "caption": ""},
+            {"kind": "transfer", "title": "Перенос", "caption": ""}
+        ],
+        "presets": [
+            {"id": "minimum", "title": "Минимум", "tiles": ["status", "scheme"]},
+            {"id": "simple", "title": "Простой",
+             "tiles": ["status", "scheme", "speed"]},
+            {"id": "my-profiles", "title": "Мои профили",
+             "tiles": ["status", "my-profiles", "speed"]},
+            {"id": "diagnostics", "title": "Диагностика",
+             "tiles": ["status", "scheme", "speed", "speed-history"]}
+        ],
+        "library": ["my-profiles", "active-node", "events", "speed-history"]
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -860,6 +894,45 @@ mod tests {
         assert_eq!(rows[4]["title"], json!("Смена профиля"));
         assert_eq!(fixture["catalog"], json!("D:/BypassLab/test-data"));
         assert!(fixture["note"].as_str().unwrap().contains("Изолированные"));
+    }
+
+    /// Фикстура экрана 24: 13 типов плиток, пресеты 2/3/3/4, библиотека —
+    /// четыре строки; все kind пресетов есть среди типов.
+    #[test]
+    fn screen_24_fixture_values() {
+        let fixture = screen_24();
+        let types = fixture["tile_types"].as_array().unwrap();
+        assert_eq!(types.len(), 13);
+        let kinds: Vec<&str> = types
+            .iter()
+            .map(|type_| type_["kind"].as_str().unwrap())
+            .collect();
+        let unique: std::collections::BTreeSet<&str> = kinds.iter().copied().collect();
+        assert_eq!(unique.len(), 13, "kind уникальны");
+        for type_ in types {
+            assert!(type_["title"].as_str().unwrap().len() > 2);
+        }
+        let presets = fixture["presets"].as_array().unwrap();
+        assert_eq!(presets.len(), 4);
+        let counts: Vec<usize> = presets
+            .iter()
+            .map(|preset| preset["tiles"].as_array().unwrap().len())
+            .collect();
+        assert_eq!(counts, [2, 3, 3, 4]);
+        let ids: Vec<&str> = presets
+            .iter()
+            .map(|preset| preset["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["minimum", "simple", "my-profiles", "diagnostics"]);
+        for preset in presets {
+            for kind in preset["tiles"].as_array().unwrap() {
+                assert!(
+                    kinds.contains(&kind.as_str().unwrap()),
+                    "kind пресета есть среди типов: {kind}"
+                );
+            }
+        }
+        assert_eq!(fixture["library"].as_array().unwrap().len(), 4);
     }
 
     /// Секретов нет: подстрок `token|password|secret|api_key` в JSON нет вовсе

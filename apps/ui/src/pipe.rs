@@ -14,6 +14,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 use crate::data::UiData;
+use crate::fixtures;
 use crate::log::UiLog;
 use crate::model;
 use crate::nav::{Nav, Settings};
@@ -192,6 +193,9 @@ pub struct Shared {
     pub adv_open: bool,
     pub adv_data: model::Screen23Data,
     pub adv_menu: Option<usize>,
+    /// Экран 24 «Настроить главную» (ТЗ R27): локальная раскладка главной
+    /// (пресет, плитки, библиотека, флаг изменений); сетевых команд нет.
+    pub home24: model::Screen24Data,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -218,6 +222,7 @@ impl Shared {
             screen11_selected: Some(model::SCREEN11_DEFAULT_SELECTED.to_string()),
             screen12_rows: model::screen_12_rows(),
             screen17_auto_check: true,
+            home24: model::home24_init(&fixtures::screen_24()),
             ..Default::default()
         }
     }

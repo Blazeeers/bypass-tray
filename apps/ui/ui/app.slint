@@ -2101,6 +2101,21 @@ export struct Rule23Item {
     selected: bool,
 }
 
+// Строка плитки экрана 24 (ТЗ R27); selected — выбранная плитка,
+// scheme — «Схема маршрутов» (вложенная карточка-предпросмотр).
+export struct HomeTile24Item {
+    title: string,
+    caption: string,
+    selected: bool,
+    scheme: bool,
+}
+
+// Строка библиотеки плиток экрана 24 (ТЗ R27); added — «Добавлено».
+export struct HomeLibrary24Item {
+    title: string,
+    added: bool,
+}
+
 // Строка экрана 02: заголовок Semibold 15 + подпись 13 вторичным, справа слот.
 component Row02 inherits Rectangle {
     in property <bool> dark;
@@ -3683,6 +3698,420 @@ component Screen23 inherits Rectangle {
             vertical-stretch: 1;
             horizontal-stretch: 0;
         }
+    }
+}
+
+// Экран 24 «Настроить главную» (ТЗ R27): конструктор раскладки главной —
+// пресет-выпадашка, список плиток (ручка «⠿», выбор, «Выше»/«Ниже»/«Убрать»,
+// у «Схемы маршрутов» вложенная карточка-предпросмотр) и библиотека плиток.
+// Раскладка локальная: «Сохранить» пишет файл, сетевых команд нет.
+component Screen24 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> preset-label: "";
+    in property <[string]> presets: [];
+    in property <bool> preset-open: false;
+    in property <[HomeTile24Item]> tiles: [];
+    in property <[HomeLibrary24Item]> library: [];
+    in property <string> banner: "";
+    in property <bool> save-enabled: false;
+    in property <bool> preview-open: false;
+    in property <[string]> preview-tiles: [];
+    callback preset-toggle();
+    callback preset-picked(int);
+    callback tile-selected(int);
+    callback tile-params();
+    callback tile-move(bool);
+    callback tile-remove(int);
+    callback library-add(int);
+    callback save();
+    callback cancel();
+    callback preview();
+    callback preview-close();
+    callback preview-save();
+    callback find();
+    callback open-rest();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        // Шапка: заголовок и подпись слева, «Отменить»/«Предпросмотр»/
+        // «Сохранить» справа; «Сохранить» неактивна без изменений.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Настроить главную";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Раскладка не меняет профиль подключения.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                ActionButton {
+                    text: "Отменить";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.cancel(); }
+                }
+                ActionButton {
+                    text: "Предпросмотр";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.preview(); }
+                }
+                ActionButton {
+                    text: "Сохранить";
+                    dark: root.dark;
+                    primary: true;
+                    blocked: !root.save-enabled;
+                    clicked => { root.save(); }
+                }
+            }
+        }
+        // Баннер: восстановление по умолчанию либо «Раскладка станет пустой».
+        if root.banner != "" : StateBanner {
+            vertical-stretch: 0;
+            text: root.banner;
+            tone: 1;
+            dark: root.dark;
+        }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 20px;
+            alignment: LayoutAlignment.start;
+            // Левая панель: пресет и плитки раскладки; растёт по контенту.
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 12px;
+                    // Выпадающий пресет: чип «Простой ▼» и список при открытии.
+                    ActionButton {
+                        text: root.preset-label + " ▼";
+                        dark: root.dark;
+                        outlined: true;
+                        btn-height: 40px;
+                        clicked => { root.preset-toggle(); }
+                    }
+                    if root.preset-open : Rectangle {
+                        border-radius: Palette.radius-control;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-border : Palette.light-border;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        VerticalLayout {
+                            padding: 4px;
+                            spacing: 0;
+                            for p[idx] in root.presets : Rectangle {
+                                height: 36px;
+                                TouchArea {
+                                    clicked => { root.preset-picked(idx); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    alignment: LayoutAlignment.start;
+                                    Text {
+                                        text: root.presets[idx];
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 14px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Плитки раскладки: выбранная — accent-обводка; у
+                    // «Схемы маршрутов» вложенная карточка-предпросмотр.
+                    for t[idx] in root.tiles : Rectangle {
+                        border-radius: Palette.radius-control;
+                        border-width: t.selected ? 2px : 0px;
+                        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                        // Клик по плитке выбирает её; кнопки ниже по слою
+                        // не перекрывают TouchArea (как в Screen23).
+                        TouchArea {
+                            clicked => { root.tile-selected(idx); }
+                        }
+                        VerticalLayout {
+                            spacing: 12px;
+                            HorizontalLayout {
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 12px;
+                                alignment: LayoutAlignment.space-between;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: LayoutAlignment.start;
+                                    Text {
+                                        text: "⠿";
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 14px;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        alignment: LayoutAlignment.center;
+                                        Text {
+                                            text: t.title;
+                                            color: dark ? Palette.dark-text : Palette.light-text;
+                                            font-family: "Segoe UI";
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                        }
+                                        if t.caption != "" : Text {
+                                            text: t.caption;
+                                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                            font-family: "Segoe UI";
+                                            font-size: 12px;
+                                        }
+                                    }
+                                }
+                                if !t.selected : ActionButton {
+                                    text: "Параметры";
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 34px;
+                                    clicked => { root.tile-params(); }
+                                }
+                            }
+                            // Выбранная плитка: карточка-предпросмотр схемы и
+                            // действия «Выше»/«Ниже»/«Убрать».
+                            if t.selected : VerticalLayout {
+                                spacing: 12px;
+                                padding-bottom: 12px;
+                                if t.scheme : Rectangle {
+                                    border-radius: Palette.radius-control;
+                                    border-width: Palette.border-width;
+                                    border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        spacing: 12px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: LayoutAlignment.start;
+                                            Text {
+                                                text: "Интернет";
+                                                color: dark ? Palette.dark-accent : Palette.light-accent;
+                                                font-family: "Segoe UI";
+                                                font-size: 14px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: "———";
+                                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                                font-family: "Segoe UI";
+                                                font-size: 14px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: "Обход DPI";
+                                                color: dark ? Palette.dark-accent : Palette.light-accent;
+                                                font-family: "Segoe UI";
+                                                font-size: 14px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: "———";
+                                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                                font-family: "Segoe UI";
+                                                font-size: 14px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: "YouTube";
+                                                color: dark ? Palette.dark-accent : Palette.light-accent;
+                                                font-family: "Segoe UI";
+                                                font-size: 14px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        ActionButton {
+                                            text: "Параметры";
+                                            dark: root.dark;
+                                            outlined: true;
+                                            btn-height: 34px;
+                                            clicked => { root.tile-params(); }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: LayoutAlignment.start;
+                                    ActionButton {
+                                        text: "Выше";
+                                        dark: root.dark;
+                                        outlined: true;
+                                        btn-height: 34px;
+                                        clicked => { root.tile-move(true); }
+                                    }
+                                    ActionButton {
+                                        text: "Ниже";
+                                        dark: root.dark;
+                                        outlined: true;
+                                        btn-height: 34px;
+                                        clicked => { root.tile-move(false); }
+                                    }
+                                    ActionButton {
+                                        text: "Убрать";
+                                        dark: root.dark;
+                                        outlined: true;
+                                        btn-height: 34px;
+                                        clicked => { root.tile-remove(idx); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Правая панель: библиотека плиток — «Поиск»/«13 типов плиток»,
+            // строки с «+» и «Остальные плитки».
+            PanelBox {
+                dark: root.dark;
+                width: root.width - 100px - (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 0;
+                    HorizontalLayout {
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 16px;
+                        alignment: LayoutAlignment.space-between;
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: LayoutAlignment.center;
+                            Text {
+                                text: "Поиск";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: "13 типов плиток";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 12px;
+                            }
+                        }
+                        ActionButton {
+                            text: "Найти";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 34px;
+                            clicked => { root.find(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    for l[idx] in root.library : VerticalLayout {
+                        spacing: 0;
+                        HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            Text {
+                                text: l.title;
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            if !l.added : ActionButton {
+                                text: "+";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-width: 34px;
+                                btn-height: 34px;
+                                clicked => { root.library-add(idx); }
+                            }
+                            if l.added : Text {
+                                text: "Добавлено";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if idx < root.library.length - 1 : Divider { dark: root.dark; }
+                    }
+                    Divider { dark: root.dark; }
+                    HorizontalLayout {
+                        padding-top: 14px;
+                        padding-bottom: 6px;
+                        spacing: 16px;
+                        alignment: LayoutAlignment.space-between;
+                        Text {
+                            text: "Остальные плитки";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        ActionButton {
+                            text: "Открыть";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 34px;
+                            clicked => { root.open-rest(); }
+                        }
+                    }
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (как в Screen23).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+    // Предпросмотр главной: список плиток и пометка «После применения»;
+    // «Сохранить» пишет раскладку, Esc закрывает (Modal).
+    Modal {
+        title: "Предпросмотр главной";
+        button-texts: ["Закрыть", "Сохранить"];
+        open: root.preview-open;
+        dark: root.dark;
+        VerticalLayout {
+            spacing: 12px;
+            Text {
+                text: "После применения";
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 14px;
+            }
+            for t in root.preview-tiles : Text {
+                text: t;
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+            }
+        }
+        action(idx) => {
+            if (idx == 1) {
+                root.preview-save();
+            } else {
+                root.preview-close();
+            }
+        }
+        close-requested => { root.preview-close(); }
     }
 }
 
@@ -6419,6 +6848,17 @@ export component AppShell inherits Window {
     in property <bool> s23-menu-open: false;
     in property <string> s23-menu-title: "";
     in property <[string]> s23-menu-actions: [];
+    // Экран 24 «Настроить главную» (ТЗ R27): раскладка в свойствах.
+    in property <bool> show-24: false;
+    in property <string> s24-preset-label: "";
+    in property <[string]> s24-presets: [];
+    in property <bool> s24-preset-open: false;
+    in property <[HomeTile24Item]> s24-tiles: [];
+    in property <[HomeLibrary24Item]> s24-library: [];
+    in property <string> s24-banner: "";
+    in property <bool> s24-save-enabled: false;
+    in property <bool> s24-preview-open: false;
+    in property <[string]> s24-preview-tiles: [];
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -6595,6 +7035,20 @@ export component AppShell inherits Window {
     callback s23-show-issue();
     callback s23-menu-chosen(int);
     callback s23-menu-close();
+    callback s24-preset-toggle();
+    callback s24-preset-picked(int);
+    callback s24-tile-selected(int);
+    callback s24-tile-params();
+    callback s24-tile-move(bool);
+    callback s24-tile-remove(int);
+    callback s24-library-add(int);
+    callback s24-save();
+    callback s24-cancel();
+    callback s24-preview();
+    callback s24-preview-close();
+    callback s24-preview-save();
+    callback s24-find();
+    callback s24-open-rest();
     callback s04-chose-picked(int);
     callback s04-fallback-toggled();
     callback s04-ask-toggled();
@@ -6883,6 +7337,34 @@ export component AppShell inherits Window {
                     menu-chosen(idx) => { root.s23-menu-chosen(idx); }
                     menu-close => { root.s23-menu-close(); }
                 }
+                // Экран 24 «Настроить главную» (ТЗ R27): вкладка «Настроить
+                // главную» раздела Главная.
+                if root.show-24 : Screen24 {
+                    dark: root.dark;
+                    preset-label: root.s24-preset-label;
+                    presets: root.s24-presets;
+                    preset-open: root.s24-preset-open;
+                    tiles: root.s24-tiles;
+                    library: root.s24-library;
+                    banner: root.s24-banner;
+                    save-enabled: root.s24-save-enabled;
+                    preview-open: root.s24-preview-open;
+                    preview-tiles: root.s24-preview-tiles;
+                    preset-toggle => { root.s24-preset-toggle(); }
+                    preset-picked(idx) => { root.s24-preset-picked(idx); }
+                    tile-selected(idx) => { root.s24-tile-selected(idx); }
+                    tile-params => { root.s24-tile-params(); }
+                    tile-move(up) => { root.s24-tile-move(up); }
+                    tile-remove(idx) => { root.s24-tile-remove(idx); }
+                    library-add(idx) => { root.s24-library-add(idx); }
+                    save => { root.s24-save(); }
+                    cancel => { root.s24-cancel(); }
+                    preview => { root.s24-preview(); }
+                    preview-close => { root.s24-preview-close(); }
+                    preview-save => { root.s24-preview-save(); }
+                    find => { root.s24-find(); }
+                    open-rest => { root.s24-open-rest(); }
+                }
                 if !root.show-wizard && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && root.show-03 : Screen03 {
                     dark: root.dark;
                     templates: root.s03-templates;
@@ -7071,7 +7553,7 @@ export component AppShell inherits Window {
                     update-later => { root.s17-update-later(); }
                     toggle-auto => { root.s17-toggle-auto(); }
                 }
-                if !root.show-wizard && !root.show-23 && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
+                if !root.show-wizard && !root.show-23 && !root.show-24 && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

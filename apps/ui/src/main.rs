@@ -7,6 +7,7 @@ mod args;
 mod capture;
 mod data;
 mod fixtures;
+mod home_layout;
 mod log;
 mod model;
 mod nav;
@@ -108,6 +109,34 @@ fn wizard_save(shared: &mut pipe::Shared) {
     shared.wizard_open = false;
     shared.wizard_menu = None;
     shared.toast = "Сохранено (локально)".to_string();
+}
+
+/// Экран 24 «Настроить главную» (ТЗ R27): локальная раскладка — обработчики
+/// меняют только `Shared::home24` и тост, намерений в очередь не кладут.
+fn s24_preset(shared: &mut pipe::Shared, index: usize) {
+    let fixture = fixtures::screen_24();
+    let id = shared
+        .home24
+        .presets
+        .get(index)
+        .map(|preset| preset.id.clone());
+    if let Some(id) = id {
+        model::home24_apply_preset(&mut shared.home24, &fixture, &id);
+    }
+}
+
+/// «Отменить»: перечитать сохранённое состояние (или пресет по умолчанию).
+fn s24_cancel(shared: &mut pipe::Shared, path: &std::path::Path) {
+    let fixture = fixtures::screen_24();
+    model::home24_cancel(&mut shared.home24, &fixture, path);
+}
+
+/// «Сохранить»: атомарная запись файла и тост «Сохранено».
+fn s24_save(shared: &mut pipe::Shared, path: &std::path::Path) {
+    match model::home24_save(&mut shared.home24, path) {
+        Ok(()) => shared.toast = shared.home24.toast.clone(),
+        Err(error) => shared.toast = format!("Не удалось сохранить: {error}"),
+    }
 }
 
 /// Данные экрана 01 из модели в свойства Slint (capture и опрос).
@@ -309,6 +338,47 @@ pub fn apply_screen_23(ui: &AppShell, data: &model::Screen23Data, menu: Option<u
         .map(|action| (*action).into())
         .collect();
     ui.set_s23_menu_actions(actions.as_slice().into());
+}
+
+/// Данные экрана 24 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_24(ui: &AppShell, data: &model::Screen24Data) {
+    let tiles: Vec<crate::HomeTile24Item> = data
+        .tiles
+        .iter()
+        .map(|tile| crate::HomeTile24Item {
+            title: tile.title.clone().into(),
+            caption: tile.caption.clone().into(),
+            selected: tile.selected,
+            scheme: tile.kind == "scheme",
+        })
+        .collect();
+    ui.set_s24_tiles(slint::ModelRc::from(tiles.as_slice()));
+    let library: Vec<crate::HomeLibrary24Item> = data
+        .library
+        .iter()
+        .map(|row| crate::HomeLibrary24Item {
+            title: row.title.clone().into(),
+            added: row.added,
+        })
+        .collect();
+    ui.set_s24_library(slint::ModelRc::from(library.as_slice()));
+    let presets: Vec<slint::SharedString> = data
+        .presets
+        .iter()
+        .map(|preset| preset.title.clone().into())
+        .collect();
+    ui.set_s24_presets(presets.as_slice().into());
+    ui.set_s24_preset_label(model::home24_preset_title(data, &data.preset).into());
+    ui.set_s24_preset_open(data.preset_open);
+    ui.set_s24_banner(data.banner.clone().into());
+    ui.set_s24_save_enabled(data.dirty);
+    ui.set_s24_preview_open(data.preview_open);
+    let preview: Vec<slint::SharedString> = data
+        .tiles
+        .iter()
+        .map(|tile| tile.title.clone().into())
+        .collect();
+    ui.set_s24_preview_tiles(preview.as_slice().into());
 }
 
 /// Данные экрана 04 из модели в свойства Slint (capture и опрос).
@@ -1249,6 +1319,85 @@ fn main() {
     ui.on_s23_menu_close(move || {
         shared_adv.lock().unwrap().adv_menu = None;
     });
+    // Экран 24 «Настроить главную» (ТЗ R27): локальная раскладка главной —
+    // пресеты, плитки, библиотека, предпросмотр; сетевых команд нет.
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_preset_toggle(move || {
+        let mut shared = shared_s24.lock().unwrap();
+        shared.home24.preset_open = !shared.home24.preset_open;
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_preset_picked(move |index| {
+        s24_preset(&mut shared_s24.lock().unwrap(), index.max(0) as usize);
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_tile_selected(move |index| {
+        model::home24_select(
+            &mut shared_s24.lock().unwrap().home24,
+            index.max(0) as usize,
+        );
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_tile_params(move || {
+        shared_s24.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_tile_move(move |up| {
+        model::home24_move(&mut shared_s24.lock().unwrap().home24, up);
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_tile_remove(move |index| {
+        let fixture = fixtures::screen_24();
+        let mut shared = shared_s24.lock().unwrap();
+        model::home24_select(&mut shared.home24, index.max(0) as usize);
+        model::home24_remove(&mut shared.home24, &fixture);
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_library_add(move |index| {
+        let fixture = fixtures::screen_24();
+        let mut shared = shared_s24.lock().unwrap();
+        let kind = shared
+            .home24
+            .library
+            .get(index.max(0) as usize)
+            .map(|row| row.kind.clone());
+        if let Some(kind) = kind {
+            model::home24_add(&mut shared.home24, &fixture, &kind);
+        }
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_save(move || {
+        let path = home_layout::default_path();
+        s24_save(&mut shared_s24.lock().unwrap(), &path);
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_cancel(move || {
+        let path = home_layout::default_path();
+        s24_cancel(&mut shared_s24.lock().unwrap(), &path);
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_preview(move || {
+        shared_s24.lock().unwrap().home24.preview_open = true;
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_preview_close(move || {
+        shared_s24.lock().unwrap().home24.preview_open = false;
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_preview_save(move || {
+        let path = home_layout::default_path();
+        let mut shared = shared_s24.lock().unwrap();
+        shared.home24.preview_open = false;
+        s24_save(&mut shared, &path);
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_find(move || {
+        shared_s24.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s24 = Arc::clone(&shared);
+    ui.on_s24_open_rest(move || {
+        shared_s24.lock().unwrap().toast = "Скоро".to_string();
+    });
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -1850,6 +1999,15 @@ fn main() {
                 ui.set_banner_tone(i32::from(ui_model.banner_tone));
                 ui.set_link_lost(ui_model.link_lost);
                 ui.set_snapshot_stale(ui_model.snapshot_stale);
+                // Тост экрана 24 (ТЗ R27): «Сохранено» показывается 3 с.
+                if let Some(at) = shared.home24.toast_at
+                    && at.elapsed() >= Duration::from_secs(3)
+                {
+                    shared.home24.toast_at = None;
+                    if shared.toast == shared.home24.toast {
+                        shared.toast = String::new();
+                    }
+                }
                 ui.set_toast(shared.toast.clone().into());
                 // Навигация (R8): вкладки раздела и экран.
                 let nav = &shared.nav;
@@ -2074,6 +2232,20 @@ fn main() {
                             false,
                             String::new(),
                         ),
+                        // «Настроить главную» (ТЗ R27): экран 24, заглушки нет.
+                        "24" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
                         _ => (
                             false,
                             false,
@@ -2126,6 +2298,9 @@ fn main() {
                 // Экран 17: вкладка «Обновления» без заглушки.
                 let show17 = stub.is_empty() && screen == "17";
                 ui.set_show_17(show17);
+                // Экран 24 «Настроить главную» (ТЗ R27): вкладка «Настроить
+                // главную»; раскладка локальная, сетевых команд нет.
+                let show24 = stub.is_empty() && screen == "24";
                 ui.set_stub_title(stub.into());
                 // Мастер «Создать профиль» (ТЗ R25): поверх экрана 03;
                 // черновик и меню — в памяти процесса. Экран 23 (ТЗ R26)
@@ -2134,6 +2309,10 @@ fn main() {
                 ui.set_show_23(shared.adv_open);
                 if shared.adv_open {
                     apply_screen_23(&ui, &shared.adv_data, shared.adv_menu);
+                }
+                ui.set_show_24(show24);
+                if show24 {
+                    apply_screen_24(&ui, &shared.home24);
                 }
                 if shared.wizard_open {
                     apply_wizard(&ui, &shared.wizard_draft, shared.wizard_menu);
@@ -2569,5 +2748,40 @@ mod tests {
         wizard_cancel(&mut shared);
         assert!(!shared.wizard_open);
         assert_eq!(shared.wizard_draft, model::WizardDraft::default());
+    }
+
+    /// Экран 24 (ТЗ R27): ни одна операция раскладки не отправляет намерений —
+    /// очередь и полёт остаются пустыми (zero network commands).
+    #[test]
+    fn screen_24_is_zero_network() {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-main-24-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("home-layout.json");
+        let fixture = fixtures::screen_24();
+        let mut shared = pipe::Shared {
+            home24: model::screen_24_fixture(),
+            ..Default::default()
+        };
+        s24_preset(&mut shared, 3);
+        let kind = shared.home24.library[0].kind.clone();
+        model::home24_add(&mut shared.home24, &fixture, &kind);
+        model::home24_select(&mut shared.home24, 0);
+        model::home24_move(&mut shared.home24, true);
+        model::home24_remove(&mut shared.home24, &fixture);
+        shared.home24.preset_open = true;
+        shared.home24.preview_open = true;
+        s24_save(&mut shared, &path);
+        assert_eq!(shared.toast, "Сохранено");
+        s24_cancel(&mut shared, &path);
+        assert!(shared.queue.is_empty(), "экран 24 не шлёт намерений");
+        assert!(shared.pending.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
