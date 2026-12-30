@@ -855,6 +855,144 @@ pub fn screen_06_data(auto_select: bool) -> Screen06Data {
     }
 }
 
+/// Статус модуля экрана 07 (ТЗ R15): работает, остановлен, не установлен.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleStatus {
+    Running,
+    Stopped,
+    NotInstalled,
+}
+
+/// Строка компонента экрана 07 (ТЗ R15): id, название, подпись, статус,
+/// поля правой панели и признак выбора.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleItem {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub status: ModuleStatus,
+    pub detail_state: String,
+    pub detail_dependents: String,
+    pub detail_control: String,
+    pub selected: bool,
+}
+
+/// Данные экрана 07 для Slint: строки компонентов и индекс выбора.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen07Data {
+    pub modules: Vec<ModuleItem>,
+    pub selected: usize,
+}
+
+/// Статус → подпись справа в строке экрана 07.
+pub fn module_status_text(status: ModuleStatus) -> &'static str {
+    match status {
+        ModuleStatus::Running => "Работает",
+        ModuleStatus::Stopped => "Остановлен",
+        ModuleStatus::NotInstalled => "Не установлен",
+    }
+}
+
+/// Статус из записи живого `modules.list`: поле `status`
+/// («running»/«stopped»/«not_installed») либо `enabled` (true — работает,
+/// false — остановлен); нет полей — None (остаётся фикстура).
+fn module_status_from_entry(entry: &Value) -> Option<ModuleStatus> {
+    match entry["status"].as_str() {
+        Some("running") => Some(ModuleStatus::Running),
+        Some("stopped") => Some(ModuleStatus::Stopped),
+        Some("not_installed") => Some(ModuleStatus::NotInstalled),
+        _ => entry["enabled"].as_bool().map(|on| {
+            if on {
+                ModuleStatus::Running
+            } else {
+                ModuleStatus::Stopped
+            }
+        }),
+    }
+}
+
+/// Строки экрана 07 из фикстуры (порядок как в эталоне); при наличии
+/// `modules.list` статусы сопоставляются по id, остальное — фикстура.
+pub fn screen_07_rows(modules_list: Option<&Value>) -> Vec<ModuleItem> {
+    crate::fixtures::screen_07()["modules"]
+        .as_array()
+        .map(|modules| {
+            modules
+                .iter()
+                .map(|module| {
+                    let id = module["id"].as_str().unwrap_or_default().to_string();
+                    let mut item = ModuleItem {
+                        id: id.clone(),
+                        name: module["name"].as_str().unwrap_or_default().to_string(),
+                        subtitle: module["subtitle"].as_str().unwrap_or_default().to_string(),
+                        status: match module["status"].as_str() {
+                            Some("stopped") => ModuleStatus::Stopped,
+                            Some("not_installed") => ModuleStatus::NotInstalled,
+                            _ => ModuleStatus::Running,
+                        },
+                        detail_state: module["detail_state"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        detail_dependents: module["detail_dependents"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        detail_control: module["detail_control"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        selected: false,
+                    };
+                    if let Some(entry) = modules_list
+                        .and_then(|list| list["modules"].as_array())
+                        .and_then(|modules| {
+                            modules
+                                .iter()
+                                .find(|module| module["id"].as_str() == Some(id.as_str()))
+                        })
+                        .and_then(module_status_from_entry)
+                    {
+                        item.status = entry;
+                    }
+                    item
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Дефолтный выбор экрана 07: zapret2 (эталон 07.png); если его нет или он
+/// не работает — первый работающий; если работающих нет — первый.
+pub fn screen_07_default_selected(modules: &[ModuleItem]) -> usize {
+    modules
+        .iter()
+        .position(|module| module.id == "zapret2" && module.status == ModuleStatus::Running)
+        .or_else(|| {
+            modules
+                .iter()
+                .position(|module| module.status == ModuleStatus::Running)
+        })
+        .unwrap_or(0)
+}
+
+/// Данные экрана 07 для Slint: строки с флагом выбора (индекс урезается
+/// до размера списка).
+pub fn screen_07_data(rows: &[ModuleItem], selected: usize) -> Screen07Data {
+    let selected = selected.min(rows.len().saturating_sub(1));
+    Screen07Data {
+        modules: rows
+            .iter()
+            .enumerate()
+            .map(|(idx, module)| ModuleItem {
+                selected: idx == selected,
+                ..module.clone()
+            })
+            .collect(),
+        selected,
+    }
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -1492,6 +1630,50 @@ mod tests {
         assert_eq!(data.ready_count, 1);
         assert_eq!(data.total_count, 3);
         assert_eq!(data.subscription_label, "Обновлена сегодня");
+    }
+
+    /// Экран 07: статусы → подписи, дефолтный выбор — zapret2; живой
+    /// `modules.list` меняет статус по id, остальные — фикстура; без
+    /// работающих дефолт — первый.
+    #[test]
+    fn screen_07_rows_and_default() {
+        let rows = screen_07_rows(None);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(module_status_text(rows[0].status), "Работает");
+        assert_eq!(module_status_text(rows[3].status), "Остановлен");
+        assert_eq!(module_status_text(rows[4].status), "Не установлен");
+        assert_eq!(screen_07_default_selected(&rows), 1);
+        // Живой список: id совпал — статус из записи; остальные — фикстура.
+        let list = json!({"modules": [
+            {"id": "zapret2", "enabled": false},
+            {"id": "wintun", "status": "running"}
+        ]});
+        let rows = screen_07_rows(Some(&list));
+        assert_eq!(rows[1].status, ModuleStatus::Stopped);
+        assert_eq!(rows[4].status, ModuleStatus::Running);
+        assert_eq!(rows[0].status, ModuleStatus::Running);
+        // Нет работающих — дефолт первый.
+        let rows = screen_07_rows(Some(&json!({"modules": [
+            {"id": "xray", "status": "stopped"},
+            {"id": "zapret2", "status": "stopped"},
+            {"id": "tgws", "status": "not_installed"}
+        ]})));
+        assert_eq!(screen_07_default_selected(&rows), 0);
+    }
+
+    /// Данные экрана 07: выбор ставит флаг строке; индекс вне списка
+    /// урезается до последнего.
+    #[test]
+    fn screen_07_data_selection() {
+        let rows = screen_07_rows(None);
+        let data = screen_07_data(&rows, 3);
+        assert_eq!(data.selected, 3);
+        assert!(data.modules[3].selected);
+        assert!(!data.modules[1].selected);
+        assert_eq!(data.modules[3].name, "sing-box");
+        let data = screen_07_data(&rows, 99);
+        assert_eq!(data.selected, 4);
+        assert!(data.modules[4].selected);
     }
 
     #[test]

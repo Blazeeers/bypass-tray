@@ -193,6 +193,33 @@ pub fn screen_06() -> Value {
     })
 }
 
+/// Данные экрана 07 «Модули» (FIXTURE, ТЗ R15): компоненты со статусами и
+/// подписями правой панели (порядок как в эталоне 07.png). В контракте нет
+/// метода списка компонентов под эталон (`modules.list` отдаёт другие id) —
+/// источник только здесь; в живом режиме статусы сопоставляются по id.
+pub fn screen_07() -> Value {
+    json!({
+        "modules": [
+            {"id": "xray", "name": "Xray", "subtitle": "Соединение с VPN", "status": "running",
+             "detail_state": "Готов к работе", "detail_dependents": "VPN, маршрутизация",
+             "detail_control": "Режим «Вручную»"},
+            {"id": "zapret2", "name": "zapret2", "subtitle": "Обход DPI", "status": "running",
+             "detail_state": "Готов к работе", "detail_dependents": "YouTube, Discord",
+             "detail_control": "Режим «Автоматически»"},
+            {"id": "tgws", "name": "TGWS", "subtitle": "Локальный мост Telegram", "status": "running",
+             "detail_state": "Готов к работе", "detail_dependents": "Telegram",
+             "detail_control": "Режим «Автоматически»"},
+            {"id": "sing-box", "name": "sing-box", "subtitle": "Туннельный режим", "status": "stopped",
+             "detail_state": "Остановлен", "detail_dependents": "—",
+             "detail_control": "Управление недоступно"},
+            {"id": "wintun", "name": "Wintun", "subtitle": "Драйвер виртуального адаптера",
+             "status": "not_installed",
+             "detail_state": "Не установлен", "detail_dependents": "—",
+             "detail_control": "Требуются права администратора"}
+        ]
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -435,6 +462,36 @@ mod tests {
         assert_eq!(screen_04(), screen_04());
         assert_eq!(screen_05(), screen_05());
         assert_eq!(screen_06(), screen_06());
+        assert_eq!(screen_07(), screen_07());
+    }
+
+    /// Фикстура экрана 07: пять компонентов в порядке эталона, статусы
+    /// running/running/running/stopped/not_installed, подписи непустые.
+    #[test]
+    fn screen_07_fixture_values() {
+        let fixture = screen_07();
+        let modules = fixture["modules"].as_array().unwrap();
+        assert_eq!(modules.len(), 5);
+        let ids: Vec<&str> = modules
+            .iter()
+            .map(|module| module["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["xray", "zapret2", "tgws", "sing-box", "wintun"]);
+        let statuses: Vec<&str> = modules
+            .iter()
+            .map(|module| module["status"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            statuses,
+            ["running", "running", "running", "stopped", "not_installed"]
+        );
+        for module in modules {
+            assert!(module["subtitle"].as_str().unwrap().len() > 2);
+            assert!(module["detail_state"].as_str().unwrap().len() > 1);
+            assert!(module["detail_control"].as_str().unwrap().len() > 1);
+        }
+        assert_eq!(modules[1]["name"], json!("zapret2"));
+        assert_eq!(modules[1]["detail_dependents"], json!("YouTube, Discord"));
     }
 
     /// Фикстура экрана 06: четыре узла в порядке эталона, статусы
@@ -558,6 +615,7 @@ mod tests {
         }
         all.push_str(&serde_json::to_string(&profiles03()).unwrap());
         all.push_str(&serde_json::to_string(&screen_04()).unwrap());
+        all.push_str(&serde_json::to_string(&screen_07()).unwrap());
         let lower = all.to_lowercase();
         for needle in ["token", "password", "secret", "api_key"] {
             assert!(!lower.contains(needle), "секретная подстрока: {needle}");

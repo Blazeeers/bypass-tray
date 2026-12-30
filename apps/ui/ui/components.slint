@@ -89,9 +89,13 @@ export component ActionButton inherits Rectangle {
     in property <bool> blocked: false;
     // Высота кнопки: по умолчанию поле 40 DIP; экраны Атласа местами 36.
     in property <length> btn-height: Palette.field-height;
+    // Ширина: 0 — по подписи; иначе фиксированная (кнопка во всю колонку).
+    in property <length> btn-width: 0px;
     callback clicked();
     height: root.btn-height;
-    width: label.preferred-width + 32px;
+    width: root.btn-width > 0px
+        ? root.btn-width
+        : label.preferred-width + 32px;
     border-radius: Palette.radius-control;
     background: root.primary
         ? (root.dark ? Palette.dark-accent : Palette.light-accent)

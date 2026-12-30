@@ -251,6 +251,61 @@ pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
     ui.set_s06_subscription(data.subscription_label.clone().into());
 }
 
+/// Данные экрана 07 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_07(ui: &AppShell, data: &model::Screen07Data) {
+    let names: Vec<slint::SharedString> = data
+        .modules
+        .iter()
+        .map(|module| module.name.clone().into())
+        .collect();
+    ui.set_s07_names(slint::ModelRc::from(names.as_slice()));
+    let subtitles: Vec<slint::SharedString> = data
+        .modules
+        .iter()
+        .map(|module| module.subtitle.clone().into())
+        .collect();
+    ui.set_s07_subtitles(slint::ModelRc::from(subtitles.as_slice()));
+    let status_text: Vec<slint::SharedString> = data
+        .modules
+        .iter()
+        .map(|module| model::module_status_text(module.status).into())
+        .collect();
+    ui.set_s07_status_text(slint::ModelRc::from(status_text.as_slice()));
+    let accent: Vec<bool> = data
+        .modules
+        .iter()
+        .map(|module| module.status == model::ModuleStatus::Running)
+        .collect();
+    ui.set_s07_status_accent(slint::ModelRc::from(accent.as_slice()));
+    let selected: Vec<bool> = data.modules.iter().map(|module| module.selected).collect();
+    ui.set_s07_selected(slint::ModelRc::from(selected.as_slice()));
+    let detail = data.modules.get(data.selected);
+    ui.set_s07_detail_name(
+        detail
+            .map(|module| module.name.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s07_detail_state(
+        detail
+            .map(|module| module.detail_state.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s07_detail_dependents(
+        detail
+            .map(|module| module.detail_dependents.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s07_detail_control(
+        detail
+            .map(|module| module.detail_control.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -733,6 +788,19 @@ fn main() {
         shared.screen06_auto = !shared.screen06_auto;
     });
 
+    // Экран 07 (ТЗ R15): выбор строки — локальный; «Установка →» — переход
+    // на вкладку «Установка»; остальные кнопки — тост «Скоро» через `soon`.
+    let shared_s07 = Arc::clone(&shared);
+    ui.on_s07_row_picked(move |index| {
+        shared_s07.lock().unwrap().screen07_selected = Some(index.max(0) as usize);
+    });
+    let shared_s07 = Arc::clone(&shared);
+    ui.on_s07_install(move || {
+        let mut shared = shared_s07.lock().unwrap();
+        shared.nav.set_section(2);
+        shared.nav.set_tab(2);
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -791,170 +859,206 @@ fn main() {
                     .map(|value| model::screen_40(&value["link"], &value["session"]))
                     .unwrap_or(false);
                 let screen = nav.screen();
-                let (show40, show14, show18, show01, show02, show03, show04, show05, show06, stub) =
-                    match nav.stub.clone() {
-                        Some(stub) => (
-                            false, false, false, false, false, false, false, false, false, stub,
+                let (
+                    show40,
+                    show14,
+                    show18,
+                    show01,
+                    show02,
+                    show03,
+                    show04,
+                    show05,
+                    show06,
+                    show07,
+                    stub,
+                ) = match nav.stub.clone() {
+                    Some(stub) => (
+                        false, false, false, false, false, false, false, false, false, false, stub,
+                    ),
+                    None => match screen {
+                        "40" => (
+                            show_40,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
                         ),
-                        None => match screen {
-                            "40" => (
-                                show_40,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                String::new(),
-                            ),
-                            "01" => {
-                                let running = snapshot
-                                    .as_ref()
-                                    .map(|value| model::session_is_running(&value["session"]))
-                                    .unwrap_or(false);
-                                if running {
-                                    (
-                                        false,
-                                        false,
-                                        false,
-                                        true,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        String::new(),
-                                    )
-                                } else if show_40 {
-                                    (
-                                        true,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        String::new(),
-                                    )
-                                } else {
-                                    (
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        nav.tabs()[nav.current_tab()].title.to_string(),
-                                    )
-                                }
+                        "01" => {
+                            let running = snapshot
+                                .as_ref()
+                                .map(|value| model::session_is_running(&value["session"]))
+                                .unwrap_or(false);
+                            if running {
+                                (
+                                    false,
+                                    false,
+                                    false,
+                                    true,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    String::new(),
+                                )
+                            } else if show_40 {
+                                (
+                                    true,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    String::new(),
+                                )
+                            } else {
+                                (
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    nav.tabs()[nav.current_tab()].title.to_string(),
+                                )
                             }
-                            // «Сеанс» показывается при любом состоянии сеанса:
-                            // stopped — «Остановлено», «—», кнопки неактивны.
-                            "02" => (
-                                false,
-                                false,
-                                false,
-                                false,
-                                true,
-                                false,
-                                false,
-                                false,
-                                false,
-                                String::new(),
-                            ),
-                            "03" => (
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                true,
-                                false,
-                                false,
-                                false,
-                                String::new(),
-                            ),
-                            "04" => (
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                true,
-                                false,
-                                false,
-                                String::new(),
-                            ),
-                            "05" => (
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                true,
-                                false,
-                                String::new(),
-                            ),
-                            "06" => (
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                true,
-                                String::new(),
-                            ),
-                            "14" => (
-                                false,
-                                true,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                String::new(),
-                            ),
-                            "18" => (
-                                false,
-                                false,
-                                true,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                String::new(),
-                            ),
-                            _ => (
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                false,
-                                nav.tabs()[nav.current_tab()].title.to_string(),
-                            ),
-                        },
-                    };
+                        }
+                        // «Сеанс» показывается при любом состоянии сеанса:
+                        // stopped — «Остановлено», «—», кнопки неактивны.
+                        "02" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
+                        "03" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
+                        "04" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
+                        "05" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            false,
+                            false,
+                            String::new(),
+                        ),
+                        "06" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            false,
+                            String::new(),
+                        ),
+                        "07" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            String::new(),
+                        ),
+                        "14" => (
+                            false,
+                            true,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
+                        "18" => (
+                            false,
+                            false,
+                            true,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
+                        _ => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            nav.tabs()[nav.current_tab()].title.to_string(),
+                        ),
+                    },
+                };
                 ui.set_show_40(show40);
                 ui.set_show_14(show14);
                 ui.set_show_18(show18);
@@ -963,6 +1067,7 @@ fn main() {
                 ui.set_show_04(show04);
                 ui.set_show_05(show05);
                 ui.set_show_06(show06);
+                ui.set_show_07(show07);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1101,6 +1206,17 @@ fn main() {
                 if show06 {
                     let data06 = model::screen_06_data(shared.screen06_auto);
                     apply_screen_06(&ui, &data06);
+                }
+                // Данные экрана 07: строки — фикстура (FIXTURE; реального
+                // источника списка под эталон нет), статусы — из кэша
+                // modules.list по id; выбор — локальный.
+                if show07 {
+                    let rows = model::screen_07_rows(shared.data.get("modules.list").as_ref());
+                    let selected = shared
+                        .screen07_selected
+                        .unwrap_or_else(|| model::screen_07_default_selected(&rows));
+                    let data07 = model::screen_07_data(&rows, selected);
+                    apply_screen_07(&ui, &data07);
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

@@ -129,6 +129,8 @@ pub struct Shared {
     pub screen05_show_on_scheme: bool,
     /// Экран 06 (ТЗ R14): локальный переключатель «Автоматически».
     pub screen06_auto: bool,
+    /// Экран 07 (ТЗ R15): локально выбранный компонент (None — дефолт).
+    pub screen07_selected: Option<usize>,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -279,7 +281,8 @@ async fn client_peek(
 }
 
 /// Один refresh на изменение снимка (смысловой `seq` — config_rev/session/
-/// link): при link connected запрашиваются `core.hello` и `routing.state` (ТЗ R7).
+/// link): при link connected запрашиваются `core.hello`, `routing.state`
+/// (ТЗ R7) и `modules.list` (статусы экрана 07, ТЗ R15).
 /// Без таймера-опроса: следующий запрос — на следующем изменении снимка.
 async fn refresh_data(
     client: &mut PipeClient,
@@ -296,7 +299,7 @@ async fn refresh_data(
     if snapshot.get("link").and_then(Value::as_str) != Some("connected") {
         return Ok(()); // ядро не подключено — читать нечего.
     }
-    for method in ["core.hello", "routing.state"] {
+    for method in ["core.hello", "routing.state", "modules.list"] {
         let id = query_id(counter);
         pending.insert(
             id.clone(),
