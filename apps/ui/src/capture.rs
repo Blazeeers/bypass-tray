@@ -58,6 +58,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "33"
             | "34"
             | "35"
+            | "36"
             | "40"
             | "14"
             | "18"
@@ -295,6 +296,24 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             ui.set_link_lost_visible(dialog.open);
             ui.set_link_lost_body(model::link_lost_body(&dialog).into());
             ui.set_link_lost_retrying(dialog.retrying);
+        }
+        "36" => {
+            // Экран 36 «Разрешить VPN один раз?» (ТЗ R32): экран 01 в
+            // состоянии фикстуры + модалка решения (эталон 36.png); отсчёт —
+            // полный срок фикстуры (102 с → «Осталось 1 мин 42 с»).
+            nav.set_section(0);
+            let snapshot = fixtures::snapshot();
+            let profiles_list = fixtures::data()["profiles.list"].clone();
+            ui.set_show_01(true);
+            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+                crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
+                ui.set_disable_text(model::disable_scope_text(&data.paths).into());
+            }
+            ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+            let mut shared = crate::pipe::Shared::new();
+            model::vpn_prompt_event(&mut shared, &fixtures::screen_36());
+            let view = model::vpn_prompt_view(&shared.vpn_prompt, shared.vpn_prompt.deadline_secs);
+            crate::apply_vpn_prompt(&ui, &view);
         }
         "02" => {
             nav.set_section(0);
@@ -578,7 +597,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "28" | "33"
-        | "34" | "35" | "40" | "14" | "18" => {
+        | "34" | "35" | "36" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

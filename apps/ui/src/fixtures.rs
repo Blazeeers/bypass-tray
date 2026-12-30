@@ -482,6 +482,24 @@ pub fn screen_33() -> Value {
     })
 }
 
+/// Событие `routing.action_required` экрана 36 «Разрешить VPN один раз?»
+/// (FIXTURE, ТЗ R32): токен «fixture-token», сеть «portal.example.org»,
+/// ревизия 12, срок 102 с, все три действия. В контракте ядра событие —
+/// только источник открытия окна; тексты модалки — здесь.
+pub fn screen_36() -> Value {
+    json!({
+        "token": "fixture-token",
+        "network": "portal.example.org",
+        "config_rev": 12,
+        "generation": "gen-1",
+        "deadline_secs": 102,
+        "allowed_actions": ["ignore", "change_profile", "allow_once"],
+        "title": "Разрешить VPN один раз?",
+        "info": "Прямой путь недоступен. Разрешение действует на одно новое решение для этого назначения.",
+        "deadline_title": "Срок действия",
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {

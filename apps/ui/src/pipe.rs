@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ipc_bridge::bridge::PipeClient;
-use ipc_bridge::protocol::{Intent, Outcome, QueryOutcome, ServerMessage};
+use ipc_bridge::protocol::{Intent, Outcome, QueryOutcome, RespondAction, ServerMessage};
 use ipc_bridge::session::current_session_id;
 use serde_json::Value;
 use tokio::time::Instant;
@@ -76,6 +76,13 @@ pub enum QueuedIntent {
     Query(String),
     /// `updater.check` экрана 17 (ТЗ R24): ручная проверка обновлений.
     UpdaterCheck,
+    /// `routing.respond` экрана 36 (ТЗ R32): действие, токен решения и
+    /// ревизия на момент открытия окна.
+    RespondAction {
+        action: model::VpnAction,
+        token: String,
+        expected_config_rev: u64,
+    },
 }
 
 /// Общее состояние потока pipe и потока Slint.
@@ -214,6 +221,11 @@ pub struct Shared {
     pub link_lost_was: bool,
     pub link_lost_retry_at: Option<std::time::Instant>,
     pub reconnect_reset: bool,
+    /// Модалка «Разрешить VPN один раз?» (ТЗ R32): состояние решения
+    /// `routing.action_required` и баннер после истечения/смены/пропуска
+    /// (перекрывает баннер экрана на время опроса).
+    pub vpn_prompt: model::VpnPrompt,
+    pub vpn_banner: String,
     /// Запрос выхода приложения (ТЗ R30): «Выйти» либо Ack `Applied`
     /// остановки; поток Slint гасит цикл событий по этому флагу.
     pub quit_pending: bool,
@@ -333,6 +345,12 @@ async fn client_peek(
                             if ok {
                                 model::link_lost_success(&mut shared.link_lost);
                             }
+                            // Экран 36 (ТЗ R32): событие routing.action_required
+                            // приходит полем снимка (трей перенаправит события
+                            // ядра); токен в журнал не попадает.
+                            if let Some(event) = snapshot.get("action_required") {
+                                model::vpn_prompt_event(&mut shared, event);
+                            }
                         }
                         refresh_data(&mut client, &mut last_seq, &mut pending, &counter, &snapshot).await?;
                     }
@@ -399,7 +417,13 @@ async fn client_peek(
                                 ));
                             }
                         }
-                        shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
+                        if kind == "RespondAction" {
+                            // Экран 36 (ТЗ R32): тост/переход/баннер ставит
+                            // vpn_prompt_ack по виду действия; общий тост не нужен.
+                            model::vpn_prompt_ack(&mut shared.lock().unwrap(), &result);
+                        } else {
+                            shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
+                        }
                     }
                     ServerMessage::QueryResult { id, result } => {
                         // Ответ на запрос чтения: метод из реестра полёта.
@@ -528,6 +552,7 @@ async fn drain_intents(
             QueuedIntent::SettingsPatch { .. } => "SettingsPatch",
             QueuedIntent::SettingsPatch15 { .. } => "SettingsPatch15",
             QueuedIntent::UpdaterCheck => "UpdaterCheck",
+            QueuedIntent::RespondAction { .. } => "RespondAction",
             QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
@@ -575,6 +600,13 @@ async fn drain_intents(
                 params: serde_json::json!({}),
                 expected_config_rev: Some(expected_rev),
             },
+            // Контракт `routing.respond` (ТЗ R32): действие, токен решения
+            // и ревизия на момент открытия окна.
+            QueuedIntent::RespondAction {
+                action,
+                token,
+                expected_config_rev,
+            } => respond_wire(action, &token, expected_config_rev, id.clone()),
             QueuedIntent::Query(_) => unreachable!("Query обработан выше"),
         };
         shared
@@ -583,6 +615,27 @@ async fn drain_intents(
             .pending
             .insert(id.clone(), kind.to_string());
         client.send_intent(&id, &wire).await?;
+    }
+}
+
+/// Wire-намерение `routing.respond` (ТЗ R32): действие, токен решения и
+/// ревизия на момент открытия окна.
+pub fn respond_wire(
+    action: model::VpnAction,
+    token: &str,
+    expected_config_rev: u64,
+    operation_id: String,
+) -> Intent {
+    Intent::RespondAction {
+        operation_id,
+        action: match action {
+            model::VpnAction::AllowOnce => RespondAction::AllowOnce,
+            model::VpnAction::ChangeProfile => RespondAction::ChangeProfile,
+            model::VpnAction::Ignore => RespondAction::Ignore,
+        },
+        token: Some(token.to_string()),
+        patch: None,
+        expected_config_rev: Some(expected_config_rev),
     }
 }
 
@@ -739,5 +792,47 @@ mod tests {
             "Ack без фазы Stopping не закрывает диалог"
         );
         assert!(shared.exit.open);
+    }
+
+    /// Wire-намерение `routing.respond` (ТЗ R32): тип, действие, токен и
+    /// ревизия в кадре.
+    #[test]
+    fn respond_action_wire_carries_token_and_rev() {
+        let intent = respond_wire(
+            model::VpnAction::AllowOnce,
+            "fixture-token",
+            12,
+            "op-1".to_string(),
+        );
+        let value = serde_json::to_value(&intent).unwrap();
+        assert_eq!(value["type"], "RespondAction");
+        assert_eq!(value["action"], "allow_once");
+        assert_eq!(value["token"], "fixture-token");
+        assert_eq!(value["expected_config_rev"], 12);
+        assert_eq!(value["operation_id"], "op-1");
+    }
+
+    /// Экран 36 (ТЗ R32): Ack `Applied` закрывает окно решения; окно
+    /// закрыто — ack игнорируется (повторный ack не ставит тост/переход).
+    #[test]
+    fn respond_ack_applied_closes_prompt() {
+        let mut shared = Shared::new();
+        model::vpn_prompt_event(
+            &mut shared,
+            &serde_json::json!({"token": "fixture-token", "network": "n", "config_rev": 12,
+                                "generation": "g", "deadline_secs": 102,
+                                "allowed_actions": ["allow_once"]}),
+        );
+        assert!(model::vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            model::VpnAction::AllowOnce
+        ));
+        model::vpn_prompt_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.vpn_prompt.open);
+        assert_eq!(shared.toast, model::VPN_ALLOW_ONCE_TOAST);
+        // Повторный ack при закрытом окне — без эффекта.
+        shared.toast = "старый".to_string();
+        model::vpn_prompt_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert_eq!(shared.toast, "старый");
     }
 }

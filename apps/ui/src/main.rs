@@ -446,6 +446,41 @@ pub fn apply_welcome_texts(ui: &AppShell) {
     ui.set_welcome_profiles(profiles.as_slice().into());
 }
 
+/// Данные модалки «Разрешить VPN один раз?» из модели в свойства Slint
+/// (capture и опрос): видимость, отсчёт, кнопки по `allowed`, отправка.
+pub fn apply_vpn_prompt(ui: &AppShell, view: &model::VpnPromptView) {
+    ui.set_vpn_visible(view.open);
+    ui.set_vpn_remaining(view.remaining.clone().into());
+    ui.set_vpn_allow_visible(view.allow);
+    ui.set_vpn_change_visible(view.change);
+    ui.set_vpn_skip_visible(view.skip);
+    ui.set_vpn_sending(view.sending);
+}
+
+/// «Пропустить»/Esc модалки «Разрешить VPN один раз?» (ТЗ R32): Ignore
+/// разрешён — намерение, окно закрыто, тост «Решение пропущено»; пустой
+/// `allowed` — закрытие без отправки с тостом; иначе закрытие с баннером.
+pub fn vpn_skip(shared: &mut pipe::Shared) {
+    match model::vpn_prompt_skip(&mut shared.vpn_prompt) {
+        model::VpnSkip::Send => {
+            let token = shared.vpn_prompt.token.clone();
+            let rev = shared.vpn_prompt.config_rev;
+            shared.queue.push_back(QueuedIntent::RespondAction {
+                action: model::VpnAction::Ignore,
+                token,
+                expected_config_rev: rev,
+            });
+            shared.toast = model::VPN_SKIPPED_TOAST.to_string();
+        }
+        model::VpnSkip::Close => {
+            shared.toast = model::VPN_SKIPPED_TOAST.to_string();
+        }
+        model::VpnSkip::Banner => {
+            shared.vpn_banner = model::VPN_SKIPPED_BANNER.to_string();
+        }
+    }
+}
+
 /// «Диагностика» в модалке потери связи (ТЗ R31): закрыть модалку, перейти
 /// в раздел Диагностика → вкладка «Проверки»; если связи нет — тост
 /// «Ядро недоступно».
@@ -1635,6 +1670,39 @@ fn main() {
     ui.on_link_lost_cancel(move || {
         model::link_lost_cancel(&mut shared_link_lost.lock().unwrap().link_lost);
     });
+    // Модалка «Разрешить VPN один раз?» (ТЗ R32): кнопки шлют
+    // `routing.respond` с токеном и ревизией решения; «Пропустить»/Esc —
+    // Ignore если разрешён, иначе закрытие (тост или баннер).
+    let shared_vpn = Arc::clone(&shared);
+    ui.on_vpn_allow(move || {
+        let mut shared = shared_vpn.lock().unwrap();
+        if model::vpn_prompt_respond(&mut shared.vpn_prompt, model::VpnAction::AllowOnce) {
+            let token = shared.vpn_prompt.token.clone();
+            let rev = shared.vpn_prompt.config_rev;
+            shared.queue.push_back(QueuedIntent::RespondAction {
+                action: model::VpnAction::AllowOnce,
+                token,
+                expected_config_rev: rev,
+            });
+        }
+    });
+    let shared_vpn = Arc::clone(&shared);
+    ui.on_vpn_change(move || {
+        let mut shared = shared_vpn.lock().unwrap();
+        if model::vpn_prompt_respond(&mut shared.vpn_prompt, model::VpnAction::ChangeProfile) {
+            let token = shared.vpn_prompt.token.clone();
+            let rev = shared.vpn_prompt.config_rev;
+            shared.queue.push_back(QueuedIntent::RespondAction {
+                action: model::VpnAction::ChangeProfile,
+                token,
+                expected_config_rev: rev,
+            });
+        }
+    });
+    let shared_vpn = Arc::clone(&shared);
+    ui.on_vpn_skip(move || vpn_skip(&mut shared_vpn.lock().unwrap()));
+    let shared_vpn = Arc::clone(&shared);
+    ui.on_vpn_escape(move || vpn_skip(&mut shared_vpn.lock().unwrap()));
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -2237,10 +2305,32 @@ fn main() {
                     shared.connect_pending = false;
                 }
                 ui.set_link_chip(ui_model.link_chip.into());
-                ui.set_banner_text(ui_model.banner_text.into());
-                ui.set_banner_tone(i32::from(ui_model.banner_tone));
+                // Баннер экрана 36 (ТЗ R32: истечение/смена/пропуск)
+                // перекрывает баннер снимка, пока установлен.
+                let (banner_text, banner_tone) = if shared.vpn_banner.is_empty() {
+                    (ui_model.banner_text, ui_model.banner_tone)
+                } else {
+                    (shared.vpn_banner.clone(), 1u8)
+                };
+                ui.set_banner_text(banner_text.into());
+                ui.set_banner_tone(i32::from(banner_tone));
                 ui.set_link_lost(ui_model.link_lost);
                 ui.set_snapshot_stale(ui_model.snapshot_stale);
+                // Модалка «Разрешить VPN один раз?» (ТЗ R32): отсчёт раз в
+                // секунду (опрос 100 мс); истечение закрывает окно с баннером;
+                // кнопки — только из `allowed`.
+                let elapsed = shared
+                    .vpn_prompt
+                    .started_at
+                    .map(|at| at.elapsed().as_secs().min(u64::from(u32::MAX)) as u32)
+                    .unwrap_or(0);
+                let remaining = model::vpn_prompt_remaining(&shared.vpn_prompt, elapsed);
+                if shared.vpn_prompt.open && remaining == 0 {
+                    model::vpn_prompt_expire(&mut shared.vpn_prompt);
+                    shared.vpn_banner = model::VPN_EXPIRED_BANNER.to_string();
+                }
+                let view = model::vpn_prompt_view(&shared.vpn_prompt, remaining);
+                apply_vpn_prompt(&ui, &view);
                 // Модалка «Связь с ядром потеряна» (ТЗ R31): открывается
                 // переходом в потерянное состояние (link lost / snapshot
                 // stale), закрывается новым успешным снимком; Esc закрывает

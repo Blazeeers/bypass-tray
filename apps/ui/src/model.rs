@@ -3540,6 +3540,233 @@ pub fn link_lost_cancel(state: &mut LinkLostDialog) {
     state.open = false;
 }
 
+// ---- Экран 36 «Разрешить VPN один раз?» (ТЗ R32) ----
+// Решение ядра `routing.action_required`: окно поверх затемнённой схемы
+// Главная→Схема. Токен живёт только в состоянии и в намерении
+// `routing.respond` — в журнал, тосты и баннеры не попадает.
+
+/// Баннеры экрана 36 (ТЗ R32): истечение срока, смена ситуации, закрытие
+/// без отправки.
+pub const VPN_EXPIRED_BANNER: &str = "Срок действия решения истёк";
+pub const VPN_CHANGED_BANNER: &str = "Ситуация изменилась. Решение больше не требуется.";
+pub const VPN_SKIPPED_BANNER: &str = "Решение пропущено";
+/// Тосты экрана 36: разрешение и пропуск решения.
+pub const VPN_ALLOW_ONCE_TOAST: &str = "Разрешено один раз для этого назначения";
+pub const VPN_SKIPPED_TOAST: &str = "Решение пропущено";
+
+/// Действие подтверждения `routing.respond` (значения контракта).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VpnAction {
+    AllowOnce,
+    ChangeProfile,
+    Ignore,
+}
+
+impl VpnAction {
+    /// Значение контракта: элемент `allowed_actions` и тело `routing.respond`.
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::AllowOnce => "allow_once",
+            Self::ChangeProfile => "change_profile",
+            Self::Ignore => "ignore",
+        }
+    }
+}
+
+/// Состояние модалки «Разрешить VPN один раз?» (ТЗ R32): решение ядра
+/// `routing.action_required`. `token` — только здесь и в намерении.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VpnPrompt {
+    pub open: bool,
+    pub token: String,
+    pub network: String,
+    pub config_rev: u64,
+    pub generation: String,
+    pub deadline_secs: u32,
+    pub allowed: Vec<String>,
+    /// Момент открытия: отсчёт срока действия (опрос раз в 100 мс).
+    pub started_at: Option<std::time::Instant>,
+    /// `routing.respond` в полёте: кнопки заблокированы «Отправляем…».
+    pub sending: bool,
+    /// Действие в полёте: `Applied` закрывает окно по его виду.
+    pub pending_action: Option<VpnAction>,
+}
+
+/// Видимость кнопок и отсчёт для Slint: кнопки только из `allowed`;
+/// пустой список — только «Пропустить» как безопасное закрытие.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VpnPromptView {
+    pub open: bool,
+    pub remaining: String,
+    pub allow: bool,
+    pub change: bool,
+    pub skip: bool,
+    pub sending: bool,
+}
+
+/// Вид модалки: отсчёт в секундах и признаки кнопок по `allowed`.
+pub fn vpn_prompt_view(state: &VpnPrompt, remaining_secs: u32) -> VpnPromptView {
+    VpnPromptView {
+        open: state.open,
+        remaining: vpn_prompt_remaining_text(remaining_secs),
+        allow: vpn_prompt_allowed(state, VpnAction::AllowOnce),
+        change: vpn_prompt_allowed(state, VpnAction::ChangeProfile),
+        skip: vpn_prompt_allowed(state, VpnAction::Ignore),
+        sending: state.sending,
+    }
+}
+
+/// Действие разрешено ядром: есть в `allowed`; пустой список — только
+/// «Пропустить» как безопасное закрытие.
+pub fn vpn_prompt_allowed(state: &VpnPrompt, action: VpnAction) -> bool {
+    if state.allowed.is_empty() {
+        return action == VpnAction::Ignore;
+    }
+    state.allowed.iter().any(|item| item == action.wire())
+}
+
+/// Отсчёт срока действия: «Осталось M мин S с», менее минуты — «Осталось S с».
+pub fn vpn_prompt_remaining_text(secs: u32) -> String {
+    if secs < 60 {
+        format!("Осталось {secs} с")
+    } else {
+        format!("Осталось {} мин {} с", secs / 60, secs % 60)
+    }
+}
+
+/// Оставшиеся секунды: срок минус прошедшие с открытия.
+pub fn vpn_prompt_remaining(state: &VpnPrompt, elapsed_secs: u32) -> u32 {
+    state.deadline_secs.saturating_sub(elapsed_secs)
+}
+
+/// Событие `routing.action_required`: смена сети или поколения закрывает
+/// окно без отправки; непустой токен — открывает решение заново; пустой —
+/// окно закрыто (решения нет).
+pub fn vpn_prompt_event(shared: &mut crate::pipe::Shared, event: &Value) {
+    let network = event["network"].as_str().unwrap_or_default().to_string();
+    let generation = match &event["generation"] {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    if shared.vpn_prompt.open
+        && (network != shared.vpn_prompt.network || generation != shared.vpn_prompt.generation)
+    {
+        shared.vpn_prompt = VpnPrompt::default();
+        shared.vpn_banner = VPN_CHANGED_BANNER.to_string();
+        return;
+    }
+    let token = event["token"].as_str().unwrap_or_default();
+    if token.is_empty() {
+        shared.vpn_prompt = VpnPrompt::default();
+        return;
+    }
+    let allowed = event["allowed_actions"]
+        .as_array()
+        .map(|actions| {
+            actions
+                .iter()
+                .filter_map(|action| action.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    shared.vpn_prompt = VpnPrompt {
+        open: true,
+        token: token.to_string(),
+        network,
+        config_rev: event["config_rev"].as_u64().unwrap_or(0),
+        generation,
+        deadline_secs: event["deadline_secs"].as_u64().unwrap_or(0) as u32,
+        allowed,
+        started_at: Some(std::time::Instant::now()),
+        sending: false,
+        pending_action: None,
+    };
+    shared.vpn_banner.clear();
+}
+
+/// Клик по кнопке: можно ли отправить `routing.respond`. Пустой `allowed`
+/// — только «Пропустить» (закрытие без отправки, см. [`vpn_prompt_skip`]).
+/// «Пропустить» закрывает окно сразу; остальные действия ждут ack
+/// (`sending` — кнопки заблокированы).
+pub fn vpn_prompt_respond(state: &mut VpnPrompt, action: VpnAction) -> bool {
+    if !state.open || state.sending || !vpn_prompt_allowed(state, action) {
+        return false;
+    }
+    if action == VpnAction::Ignore {
+        state.open = false;
+        return true;
+    }
+    state.sending = true;
+    state.pending_action = Some(action);
+    true
+}
+
+/// Итог «Пропустить»/Esc: `Send` — намерение Ignore и окно закрыто;
+/// `Close` — пустой `allowed`, окно закрыто без отправки; `Banner` —
+/// закрыто без отправки с баннером «Решение пропущено».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VpnSkip {
+    Send,
+    Close,
+    Banner,
+}
+
+/// «Пропустить»/Esc: решение закрывается; Ignore отправляется только если
+/// разрешён ядром.
+pub fn vpn_prompt_skip(state: &mut VpnPrompt) -> VpnSkip {
+    if !state.open {
+        return VpnSkip::Close;
+    }
+    if !state.allowed.is_empty() && vpn_prompt_allowed(state, VpnAction::Ignore) {
+        state.open = false;
+        return VpnSkip::Send;
+    }
+    let empty = state.allowed.is_empty();
+    *state = VpnPrompt::default();
+    if empty {
+        VpnSkip::Close
+    } else {
+        VpnSkip::Banner
+    }
+}
+
+/// Срок истёк: окно закрыто, отправка невозможна; баннер ставит вызывающий.
+pub fn vpn_prompt_expire(state: &mut VpnPrompt) {
+    *state = VpnPrompt::default();
+}
+
+/// Ack `routing.respond` (ТЗ R32): `Applied` — окно закрыто (тост для
+/// `allow_once`, переход Маршруты→Профили для `change_profile`); `Busy` —
+/// кнопки остаются заблокированными; `StaleRevision`/`Failed` — окно
+/// остаётся, баннер с текстом итога и refresh.
+pub fn vpn_prompt_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
+    if !shared.vpn_prompt.open {
+        return;
+    }
+    match outcome {
+        Outcome::Applied { .. } => {
+            let action = shared.vpn_prompt.pending_action.take();
+            shared.vpn_prompt = VpnPrompt::default();
+            shared.toast = match action {
+                Some(VpnAction::AllowOnce) => VPN_ALLOW_ONCE_TOAST.to_string(),
+                Some(VpnAction::ChangeProfile) => {
+                    shared.nav.set_section(1);
+                    shared.nav.set_tab(0);
+                    String::new()
+                }
+                _ => String::new(),
+            };
+        }
+        Outcome::Busy => {}
+        _ => {
+            shared.vpn_prompt.sending = false;
+            shared.vpn_prompt.pending_action = None;
+            shared.vpn_banner = ack_toast("RespondAction", outcome);
+            shared.queue.push_back(crate::pipe::QueuedIntent::Refresh);
+        }
+    }
+}
+
 /// Проверка черновика (START.md A4): пустое имя, дубликат имени/домена,
 /// отсутствие путей (в том числе у «Авто»), «Другие назначения» не последняя.
 pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
@@ -5546,5 +5773,247 @@ mod tests {
         link_lost_cancel(&mut state);
         assert!(!state.open);
         assert!(!link_lost_retry(&mut state));
+    }
+
+    /// Экран 36 (ТЗ R32): окно открывается событием `routing.action_required`
+    /// только с непустым токеном; поля решения берутся из события.
+    #[test]
+    fn vpn_prompt_opens_only_with_token() {
+        let mut shared = crate::pipe::Shared::new();
+        let event = json!({
+            "token": "", "network": "portal.example.org", "config_rev": 12,
+            "generation": "gen-1", "deadline_secs": 102,
+            "allowed_actions": ["ignore", "change_profile", "allow_once"],
+        });
+        vpn_prompt_event(&mut shared, &event);
+        assert!(!shared.vpn_prompt.open, "пустой токен — окна нет");
+        let event = json!({
+            "token": "fixture-token", "network": "portal.example.org", "config_rev": 12,
+            "generation": "gen-1", "deadline_secs": 102,
+            "allowed_actions": ["ignore", "change_profile", "allow_once"],
+        });
+        vpn_prompt_event(&mut shared, &event);
+        assert!(shared.vpn_prompt.open);
+        assert_eq!(shared.vpn_prompt.network, "portal.example.org");
+        assert_eq!(shared.vpn_prompt.config_rev, 12);
+        assert_eq!(shared.vpn_prompt.generation, "gen-1");
+        assert_eq!(shared.vpn_prompt.deadline_secs, 102);
+        assert_eq!(shared.vpn_prompt.allowed.len(), 3);
+    }
+
+    /// Кнопки фильтруются по `allowed`: полный список — три кнопки;
+    /// один `allow_once` — только он; пустой список — только «Пропустить».
+    #[test]
+    fn vpn_prompt_buttons_filtered_by_allowed() {
+        let mut shared = crate::pipe::Shared::new();
+        let mut open = |allowed: Vec<&str>| {
+            let actions: Vec<Value> = allowed.into_iter().map(|action| json!(action)).collect();
+            vpn_prompt_event(
+                &mut shared,
+                &json!({"token": "fixture-token", "network": "n", "config_rev": 1,
+                        "generation": "g", "deadline_secs": 60, "allowed_actions": actions}),
+            );
+            vpn_prompt_view(&shared.vpn_prompt, 60)
+        };
+        let view = open(vec!["ignore", "change_profile", "allow_once"]);
+        assert!(view.allow && view.change && view.skip);
+        let view = open(vec!["allow_once"]);
+        assert!(view.allow && !view.change && !view.skip);
+        let view = open(vec![]);
+        assert!(
+            !view.allow && !view.change && view.skip,
+            "пустой список — только пропуск"
+        );
+    }
+
+    /// Отсчёт: «Осталось M мин S с» и «Осталось S с» для менее минуты.
+    #[test]
+    fn vpn_prompt_remaining_text_formats() {
+        assert_eq!(vpn_prompt_remaining_text(102), "Осталось 1 мин 42 с");
+        assert_eq!(vpn_prompt_remaining_text(42), "Осталось 42 с");
+        assert_eq!(vpn_prompt_remaining_text(0), "Осталось 0 с");
+        let mut shared = crate::pipe::Shared::new();
+        vpn_prompt_event(
+            &mut shared,
+            &json!({"token": "t", "network": "n", "config_rev": 1, "generation": "g",
+                    "deadline_secs": 102, "allowed_actions": ["ignore"]}),
+        );
+        assert_eq!(vpn_prompt_remaining(&shared.vpn_prompt, 0), 102);
+        assert_eq!(vpn_prompt_remaining(&shared.vpn_prompt, 102), 0);
+        assert_eq!(
+            vpn_prompt_remaining(&shared.vpn_prompt, 500),
+            0,
+            "срок не уходит в минус"
+        );
+    }
+
+    /// «Разрешить один раз»: одно намерение в полёте, повторный клик
+    /// игнорируется; истечение срока закрывает окно и блокирует отправку.
+    #[test]
+    fn vpn_prompt_allow_once_blocks_until_ack_and_expiry() {
+        let mut shared = crate::pipe::Shared::new();
+        vpn_prompt_event(
+            &mut shared,
+            &json!({"token": "fixture-token", "network": "n", "config_rev": 12,
+                    "generation": "g", "deadline_secs": 102,
+                    "allowed_actions": ["ignore", "change_profile", "allow_once"]}),
+        );
+        assert!(vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            VpnAction::AllowOnce
+        ));
+        assert!(shared.vpn_prompt.sending);
+        assert!(!vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            VpnAction::AllowOnce
+        ));
+        vpn_prompt_expire(&mut shared.vpn_prompt);
+        assert!(!shared.vpn_prompt.open);
+        assert!(!vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            VpnAction::AllowOnce
+        ));
+        assert!(!vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            VpnAction::Ignore
+        ));
+    }
+
+    /// Смена сети или поколения закрывает окно без отправки и с баннером
+    /// «Ситуация изменилась. Решение больше не требуется.»; очередь пуста.
+    #[test]
+    fn vpn_prompt_network_change_closes_without_send() {
+        let mut shared = crate::pipe::Shared::new();
+        let event = json!({"token": "fixture-token", "network": "portal.example.org",
+                           "config_rev": 12, "generation": "gen-1", "deadline_secs": 102,
+                           "allowed_actions": ["ignore", "allow_once"]});
+        vpn_prompt_event(&mut shared, &event);
+        assert!(shared.vpn_prompt.open);
+        let changed = json!({"token": "fixture-token", "network": "other.example.org",
+                             "config_rev": 12, "generation": "gen-1", "deadline_secs": 102,
+                             "allowed_actions": ["ignore", "allow_once"]});
+        vpn_prompt_event(&mut shared, &changed);
+        assert!(!shared.vpn_prompt.open);
+        assert!(shared.queue.is_empty(), "смена сети не шлёт намерений");
+        assert_eq!(shared.vpn_banner, VPN_CHANGED_BANNER);
+        let new_generation = json!({"token": "fixture-token", "network": "portal.example.org",
+                                    "config_rev": 12, "generation": "gen-2", "deadline_secs": 102,
+                                    "allowed_actions": ["ignore"]});
+        vpn_prompt_event(&mut shared, &new_generation);
+        assert!(shared.vpn_prompt.open, "новое поколение — новое решение");
+        assert!(shared.vpn_banner.is_empty());
+    }
+
+    /// «Пропустить»/Esc: ignore разрешён — намерение и тост; пустой
+    /// `allowed` — закрытие без отправки; иначе закрытие с баннером.
+    #[test]
+    fn vpn_prompt_skip_paths() {
+        let mut shared = crate::pipe::Shared::new();
+        let event = json!({"token": "fixture-token", "network": "n", "config_rev": 12,
+                           "generation": "g", "deadline_secs": 102,
+                           "allowed_actions": ["ignore", "allow_once"]});
+        vpn_prompt_event(&mut shared, &event);
+        assert_eq!(vpn_prompt_skip(&mut shared.vpn_prompt), VpnSkip::Send);
+        assert!(!shared.vpn_prompt.open);
+        let event = json!({"token": "fixture-token", "network": "n", "config_rev": 12,
+                           "generation": "g", "deadline_secs": 102, "allowed_actions": []});
+        vpn_prompt_event(&mut shared, &event);
+        assert_eq!(vpn_prompt_skip(&mut shared.vpn_prompt), VpnSkip::Close);
+        let event = json!({"token": "fixture-token", "network": "n", "config_rev": 12,
+                           "generation": "g", "deadline_secs": 102, "allowed_actions": ["allow_once"]});
+        vpn_prompt_event(&mut shared, &event);
+        assert_eq!(vpn_prompt_skip(&mut shared.vpn_prompt), VpnSkip::Banner);
+        assert!(!shared.vpn_prompt.open);
+    }
+
+    /// Ack `Applied`: `allow_once` закрывает окно с тостом; `change_profile`
+    /// закрывает и переходит на Маршруты→Профили; `StaleRevision` оставляет
+    /// окно с баннером и refresh в очереди.
+    #[test]
+    fn vpn_prompt_ack_applied_and_stale() {
+        let mut shared = crate::pipe::Shared::new();
+        let event = json!({"token": "fixture-token", "network": "n", "config_rev": 12,
+                           "generation": "g", "deadline_secs": 102,
+                           "allowed_actions": ["ignore", "change_profile", "allow_once"]});
+        vpn_prompt_event(&mut shared, &event);
+        assert!(vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            VpnAction::AllowOnce
+        ));
+        vpn_prompt_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.vpn_prompt.open);
+        assert_eq!(shared.toast, VPN_ALLOW_ONCE_TOAST);
+        vpn_prompt_event(&mut shared, &event);
+        assert!(vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            VpnAction::ChangeProfile
+        ));
+        vpn_prompt_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.vpn_prompt.open);
+        assert_eq!(shared.nav.section, 1);
+        assert_eq!(shared.nav.current_tab(), 0, "Маршруты → Профили");
+        vpn_prompt_event(&mut shared, &event);
+        assert!(vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            VpnAction::AllowOnce
+        ));
+        vpn_prompt_ack(
+            &mut shared,
+            &Outcome::StaleRevision {
+                config_rev: Some(13),
+            },
+        );
+        assert!(shared.vpn_prompt.open, "устаревшая ревизия — окно остаётся");
+        assert!(!shared.vpn_prompt.sending);
+        assert!(!shared.vpn_banner.is_empty());
+        assert!(
+            shared
+                .queue
+                .iter()
+                .any(|intent| matches!(intent, crate::pipe::QueuedIntent::Refresh))
+        );
+    }
+
+    /// Токен не попадает в пользовательские строки (тосты, баннеры, вид),
+    /// в журнал ui.log и в буфер событий экрана 10.
+    #[test]
+    fn vpn_prompt_token_never_logged() {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-ui-vpn-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = crate::log::UiLog::open(&dir).unwrap();
+        let mut shared = crate::pipe::Shared::new();
+        let event = json!({"token": "fixture-token", "network": "n", "config_rev": 12,
+                           "generation": "g", "deadline_secs": 102,
+                           "allowed_actions": ["ignore", "allow_once"]});
+        vpn_prompt_event(&mut shared, &event);
+        assert!(vpn_prompt_respond(
+            &mut shared.vpn_prompt,
+            VpnAction::AllowOnce
+        ));
+        vpn_prompt_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        let view = vpn_prompt_view(&shared.vpn_prompt, 102);
+        assert!(!view.remaining.contains("fixture-token"));
+        assert!(!shared.toast.contains("fixture-token"));
+        assert!(!shared.vpn_banner.contains("fixture-token"));
+        // Буфер экрана 10 не меняется решением (строка фикстуры с
+        // `Authorization` — для теста очистки экспорта, не событие решения).
+        let initial = crate::pipe::Shared::new().screen10_buffer;
+        assert_eq!(
+            shared.screen10_buffer, initial,
+            "события экрана 10 не тронуты решением"
+        );
+        // Журнал: строки потока не содержат токен (модель ничего не пишет).
+        log.info(&format!("тост: {}", shared.toast));
+        drop(log);
+        let text = std::fs::read_to_string(dir.join("ui.log")).unwrap();
+        assert!(!text.contains("fixture-token"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

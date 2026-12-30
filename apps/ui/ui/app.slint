@@ -7430,6 +7430,143 @@ component LinkLostDialog inherits FocusScope {
     }
 }
 
+// Модалка «Разрешить VPN один раз?» (ТЗ R32, эталон 36.png): поверх
+// затемнённой схемы Главная→Схема; кнопки только из allowed_actions;
+// Esc = «Пропустить». Клик по фону не закрывает.
+component VpnPromptDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> remaining: "";
+    in property <bool> allow-visible: false;
+    in property <bool> change-visible: false;
+    in property <bool> skip-visible: false;
+    in property <bool> sending: false;
+    callback allow-once();
+    callback change-profile();
+    callback skip();
+    callback escape();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc = «Пропустить» (решение, а не опасное действие).
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.escape();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону не подтверждает действие.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 36.png (~550 DIP): три кнопки в ряд
+                // справа; в ТЗ R32 указано ~430 — расхождение в пользу
+                // эталона (как в R29/R30/R31).
+                width: 550px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Разрешить VPN один раз?";
+                VerticalLayout {
+                    spacing: 0;
+                    // Заголовок 19 Semibold.
+                    VerticalLayout {
+                        padding-bottom: 12px;
+                        Text {
+                            text: "Разрешить VPN один раз?";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                    }
+                    // Информационный блок: accent-рамка, скругление 12,
+                    // вложенный фон #131E24 (Palette.dark-inset).
+                    VerticalLayout {
+                        padding-top: 12px;
+                        Rectangle {
+                            border-radius: 12px;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            border-width: Palette.border-width;
+                            border-color: dark ? #2E6E62 : #8FC6BB;
+                            HorizontalLayout {
+                                padding: 12px;
+                                Text {
+                                    text: "Прямой путь недоступен. Разрешение действует на одно новое решение для этого назначения.";
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    // «Срок действия» 14 Semibold и отсчёт 13 вторичным.
+                    VerticalLayout {
+                        spacing: 4px;
+                        padding-top: 12px;
+                        Text {
+                            text: "Срок действия";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.remaining;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    // Низ: три кнопки справа; во время отправки — блок.
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            visible: root.skip-visible;
+                            text: "Пропустить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            blocked: root.sending;
+                            clicked => { root.skip(); }
+                        }
+                        ActionButton {
+                            visible: root.change-visible;
+                            text: "Сменить профиль";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            blocked: root.sending;
+                            clicked => { root.change-profile(); }
+                        }
+                        ActionButton {
+                            visible: root.allow-visible;
+                            text: root.sending ? "Отправляем…" : "Разрешить один раз";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.sending;
+                            clicked => { root.allow-once(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -7575,6 +7712,13 @@ export component AppShell inherits Window {
     in property <bool> link-lost-visible: false;
     in property <string> link-lost-body: "";
     in property <bool> link-lost-retrying: false;
+    // Модалка «Разрешить VPN один раз?» (ТЗ R32).
+    in property <bool> vpn-visible: false;
+    in property <string> vpn-remaining: "";
+    in property <bool> vpn-allow-visible: false;
+    in property <bool> vpn-change-visible: false;
+    in property <bool> vpn-skip-visible: false;
+    in property <bool> vpn-sending: false;
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -7785,6 +7929,10 @@ export component AppShell inherits Window {
     callback link-lost-retry();
     callback link-lost-diagnostics();
     callback link-lost-cancel();
+    callback vpn-allow();
+    callback vpn-change();
+    callback vpn-skip();
+    callback vpn-escape();
     callback s04-chose-picked(int);
     callback s04-fallback-toggled();
     callback s04-ask-toggled();
@@ -8573,5 +8721,19 @@ export component AppShell inherits Window {
         retry => { root.link-lost-retry(); }
         diagnostics => { root.link-lost-diagnostics(); }
         cancel => { root.link-lost-cancel(); }
+    }
+    // Экран 36 (ТЗ R32): поверх всех слоёв — решение «Разрешить VPN один раз?».
+    VpnPromptDialog {
+        dark: root.dark;
+        open: root.vpn-visible;
+        remaining: root.vpn-remaining;
+        allow-visible: root.vpn-allow-visible;
+        change-visible: root.vpn-change-visible;
+        skip-visible: root.vpn-skip-visible;
+        sending: root.vpn-sending;
+        allow-once => { root.vpn-allow(); }
+        change-profile => { root.vpn-change(); }
+        skip => { root.vpn-skip(); }
+        escape => { root.vpn-escape(); }
     }
 }
