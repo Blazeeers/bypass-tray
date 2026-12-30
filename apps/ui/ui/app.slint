@@ -4119,6 +4119,308 @@ component Screen11 inherits Rectangle {
     }
 }
 
+// Строка испытания экрана 12 (ТЗ R20): код Semibold 15 + подпись 12
+// вторичным; справа статус (0 — «Пройдено» акцентом, 1 — «Заблокировано»
+// предупреждением, 3 — «Ожидает запуска»/«Не выбрано» вторичным) и кнопка
+// «Выбрать»/«✓ Выбран» для состояний 2–3; выбранная строка подсвечена.
+export struct TestRow12 {
+    code: string,
+    title: string,
+    state: int,
+    selected: bool,
+}
+
+component TestRow12Item inherits Rectangle {
+    in property <bool> dark;
+    in property <string> code;
+    in property <string> title;
+    in property <int> state;
+    in property <bool> selected;
+    callback pick();
+    height: 64px;
+    background: root.selected
+        ? (dark ? Palette.dark-inset : Palette.light-inset)
+        : Colors.transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 16px;
+        alignment: LayoutAlignment.space-between;
+        VerticalLayout {
+            spacing: 4px;
+            alignment: LayoutAlignment.center;
+            Text {
+                text: root.code;
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.title;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 12px;
+            }
+        }
+        HorizontalLayout {
+            alignment: LayoutAlignment.center;
+            spacing: 12px;
+            if root.state == 0 : Text {
+                text: "Пройдено";
+                color: dark ? Palette.dark-accent : Palette.light-accent;
+                font-family: "Segoe UI";
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            if root.state == 1 : Text {
+                text: "Заблокировано";
+                color: dark ? Palette.dark-warning : Palette.light-warning;
+                font-family: "Segoe UI";
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            if root.state == 3 : Text {
+                text: root.selected ? "Ожидает запуска" : "Не выбрано";
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            if root.state == 2 || root.state == 3 : ActionButton {
+                text: root.selected ? "✓ Выбран" : "Выбрать";
+                dark: root.dark;
+                outlined: true;
+                btn-height: 36px;
+                clicked => { root.pick(); }
+            }
+        }
+    }
+}
+
+// Экран 12 «Испытания» (ТЗ R20): заголовок с «Отчёт» и «Запустить
+// выбранные» (активна при выборе), панель «Набор проверок» (строки T01–T04,
+// сводная строка T05–T19 с «Развернуть»/«Свернуть») и панель «Тестовый
+// стенд» (каталог, заметка, «Проверить каталог»).
+component Screen12 inherits Rectangle {
+    in property <bool> dark;
+    in property <[TestRow12]> rows;
+    in property <[TestRow12]> extra;
+    in property <bool> expanded;
+    in property <bool> run-enabled;
+    in property <string> catalog;
+    in property <string> note;
+    callback select(int);
+    callback expand();
+    callback run();
+    callback report();
+    callback check-catalog();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Испытания";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Для разработчика · отдельный тестовый каталог";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                alignment: LayoutAlignment.center;
+                spacing: 10px;
+                ActionButton {
+                    text: "Отчёт";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.report(); }
+                }
+                ActionButton {
+                    text: "Запустить выбранные";
+                    dark: root.dark;
+                    primary: true;
+                    blocked: !root.run-enabled;
+                    clicked => { root.run(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 1;
+            // Левая панель: набор проверок со строками и разделителями.
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Набор проверок";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 0;
+                            for r[idx] in root.rows : Rectangle {
+                                TestRow12Item {
+                                    dark: root.dark;
+                                    code: r.code;
+                                    title: r.title;
+                                    state: r.state;
+                                    selected: r.selected;
+                                    pick => { root.select(idx); }
+                                }
+                                if idx < root.rows.length - 1 || root.expanded : Divider { dark: root.dark; }
+                            }
+                            // Сводная строка T05–T19: «Развернуть»/«Свернуть».
+                            Rectangle {
+                                height: 64px;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 16px;
+                                    alignment: LayoutAlignment.space-between;
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        alignment: LayoutAlignment.center;
+                                        Text {
+                                            text: "T05 – T19";
+                                            color: dark ? Palette.dark-text : Palette.light-text;
+                                            font-family: "Segoe UI";
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                        }
+                                        Text {
+                                            text: "Остальные испытания";
+                                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                            font-family: "Segoe UI";
+                                            font-size: 12px;
+                                        }
+                                    }
+                                    ActionButton {
+                                        text: root.expanded ? "Свернуть" : "Развернуть";
+                                        dark: root.dark;
+                                        outlined: true;
+                                        btn-height: 36px;
+                                        clicked => { root.expand(); }
+                                    }
+                                }
+                            }
+                            if root.expanded : Divider { dark: root.dark; }
+                            for r[idx] in root.extra : Rectangle {
+                                visible: root.expanded;
+                                TestRow12Item {
+                                    dark: root.dark;
+                                    code: r.code;
+                                    title: r.title;
+                                    state: r.state;
+                                    selected: r.selected;
+                                    pick => { root.select(4 + idx); }
+                                }
+                                if idx < root.extra.length - 1 : Divider { dark: root.dark; }
+                            }
+                        }
+                    }
+                }
+            }
+            // Правая панель: тестовый стенд (каталог, заметка, проверка).
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Тестовый стенд";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Каталог";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                        }
+                        // Поле-рамка: вложенный фон, рамка 1, радиус 10,
+                        // высота 36, моношрифт 13.
+                        Rectangle {
+                            height: 36px;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    text: root.catalog;
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Consolas";
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                        // Плашка-заметка: фон вложенный, радиус 10, рамка 1.
+                        Rectangle {
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            VerticalLayout {
+                                padding: 14px;
+                                Text {
+                                    text: root.note;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        ActionButton {
+                            text: "Проверить каталог";
+                            dark: root.dark;
+                            outlined: true;
+                            clicked => { root.check-catalog(); }
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -4276,6 +4578,14 @@ export component AppShell inherits Window {
     in property <string> s11-type: "";
     in property <string> s11-value: "";
     in property <bool> s11-selected: false;
+    // Экран 12 «Испытания».
+    in property <bool> show-12: false;
+    in property <[TestRow12]> s12-rows: [];
+    in property <[TestRow12]> s12-extra: [];
+    in property <bool> s12-expanded: false;
+    in property <bool> s12-run-enabled: false;
+    in property <string> s12-catalog: "";
+    in property <string> s12-note: "";
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -4351,6 +4661,11 @@ export component AppShell inherits Window {
     callback s11-copy-path();
     callback s11-row-clicked(int);
     callback s11-open(int);
+    callback s12-select(int);
+    callback s12-expand();
+    callback s12-run();
+    callback s12-report();
+    callback s12-check-catalog();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -4649,7 +4964,21 @@ export component AppShell inherits Window {
                     row-clicked(idx) => { root.s11-row-clicked(idx); }
                     open(idx) => { root.s11-open(idx); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && root.show-12 : Screen12 {
+                    dark: root.dark;
+                    rows: root.s12-rows;
+                    extra: root.s12-extra;
+                    expanded: root.s12-expanded;
+                    run-enabled: root.s12-run-enabled;
+                    catalog: root.s12-catalog;
+                    note: root.s12-note;
+                    select(idx) => { root.s12-select(idx); }
+                    expand => { root.s12-expand(); }
+                    run => { root.s12-run(); }
+                    report => { root.s12-report(); }
+                    check-catalog => { root.s12-check-catalog(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

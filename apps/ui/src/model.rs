@@ -1815,6 +1815,91 @@ pub fn screen_11_selected(tree: &Value, path: &str) -> Option<Selected11> {
     })
 }
 
+/// Статус испытания экрана 12 (ТЗ R20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestState12 {
+    /// «Пройдено» — акцентом.
+    Passed,
+    /// «Заблокировано» — предупреждением.
+    Blocked,
+    /// «Ожидает запуска» — кнопка «Выбрать».
+    Pending,
+    /// «Не выбрано»/«Ожидает запуска» — статус и кнопка «Выбрать».
+    Idle,
+}
+
+/// Строка испытания экрана 12 (ТЗ R20): код, подпись, статус, выбор.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestRow12 {
+    pub code: String,
+    pub title: String,
+    pub state: TestState12,
+    pub selected: bool,
+}
+
+/// Начальный набор испытаний экрана 12 (ТЗ R20): T01–T04 со статусами
+/// эталона, T05–T19 — «Не выбрано» (Idle). Источник — фикстура
+/// `fixtures::screen_12` (FIXTURE; реальных методов испытаний в контракте нет).
+pub fn screen_12_rows() -> Vec<TestRow12> {
+    crate::fixtures::screen_12()["rows"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|row| TestRow12 {
+                    code: row["code"].as_str().unwrap_or_default().to_string(),
+                    title: row["title"].as_str().unwrap_or_default().to_string(),
+                    state: match row["state"].as_str() {
+                        Some("passed") => TestState12::Passed,
+                        Some("blocked") => TestState12::Blocked,
+                        Some("pending") => TestState12::Pending,
+                        _ => TestState12::Idle,
+                    },
+                    selected: false,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Видимые строки экрана 12 (ТЗ R20): T01–T04 всегда, T05–T19 только при
+/// развороте «Развернуть».
+pub fn screen_12_visible(rows: &[TestRow12], expanded: bool) -> Vec<TestRow12> {
+    let head = rows.len().min(4);
+    let mut visible = rows[..head].to_vec();
+    if expanded {
+        visible.extend_from_slice(&rows[head..]);
+    }
+    visible
+}
+
+/// «Выбрать»/«✓ Выбран» (ТЗ R20): переключение выбора строки по индексу
+/// видимого списка (с учётом разворота T05–T19).
+pub fn screen_12_toggle_select(rows: &mut [TestRow12], index: usize, expanded: bool) {
+    let visible = screen_12_visible(rows, expanded);
+    let Some(code) = visible.get(index).map(|row| row.code.clone()) else {
+        return;
+    };
+    if let Some(row) = rows.iter_mut().find(|row| row.code == code) {
+        row.selected = !row.selected;
+    }
+}
+
+/// Число выбранных испытаний (ТЗ R20): «Запустить выбранные» активна
+/// только при ненулевом значении.
+pub fn screen_12_selected_count(rows: &[TestRow12]) -> usize {
+    rows.iter().filter(|row| row.selected).count()
+}
+
+/// «Запустить выбранные» (ТЗ R20, FIXTURE): выбранные испытания локально
+/// помечаются «Ожидает запуска» (Pending); прогон к ядру не подключён.
+pub fn screen_12_start(rows: &mut [TestRow12]) {
+    for row in rows.iter_mut() {
+        if row.selected {
+            row.state = TestState12::Pending;
+        }
+    }
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -2862,6 +2947,61 @@ mod tests {
         // Источник без кэша routing.state — фикстура (FIXTURE).
         let data = UiData::default();
         assert_eq!(screen_11_tree(&data), tree);
+    }
+
+    /// Экран 12: начальные статусы T01–T04 как в эталоне, T05–T19 — Idle,
+    /// ничего не выбрано; подписи T05 и T19 — короткие из ТЗ.
+    #[test]
+    fn screen_12_initial_states() {
+        let rows = screen_12_rows();
+        assert_eq!(rows.len(), 19);
+        assert_eq!(rows[0].code, "T01");
+        assert_eq!(rows[0].title, "Базовая проверка");
+        assert_eq!(rows[0].state, TestState12::Passed);
+        assert_eq!(rows[1].state, TestState12::Passed);
+        assert_eq!(rows[2].state, TestState12::Blocked);
+        assert_eq!(rows[3].state, TestState12::Pending);
+        assert_eq!(rows[3].title, "Ожидает запуска");
+        assert!(
+            rows[4..]
+                .iter()
+                .all(|row| row.state == TestState12::Idle && !row.selected)
+        );
+        assert_eq!(rows[4].title, "Смена профиля");
+        assert_eq!(rows[18].title, "Длинные имена");
+        assert_eq!(screen_12_selected_count(&rows), 0);
+    }
+
+    /// Экран 12: видимый список (4 свёрнуто, 19 развёрнуто), выбор по
+    /// индексу видимого списка, повторный клик снимает выбор.
+    #[test]
+    fn screen_12_visible_and_toggle_select() {
+        let mut rows = screen_12_rows();
+        assert_eq!(screen_12_visible(&rows, false).len(), 4);
+        assert_eq!(screen_12_visible(&rows, true).len(), 19);
+        screen_12_toggle_select(&mut rows, 3, false); // T04
+        screen_12_toggle_select(&mut rows, 5, true); // T06
+        assert!(rows[3].selected);
+        assert!(rows[5].selected);
+        assert_eq!(screen_12_selected_count(&rows), 2);
+        screen_12_toggle_select(&mut rows, 3, false);
+        assert!(!rows[3].selected);
+        assert_eq!(screen_12_selected_count(&rows), 1);
+    }
+
+    /// Экран 12: «Запустить выбранные» помечает выбранные Pending;
+    /// непрошедшие статусы не меняются.
+    #[test]
+    fn screen_12_start_marks_selected_pending() {
+        let mut rows = screen_12_rows();
+        screen_12_toggle_select(&mut rows, 3, false); // T04
+        screen_12_toggle_select(&mut rows, 4, true); // T05
+        screen_12_start(&mut rows);
+        assert_eq!(rows[3].state, TestState12::Pending);
+        assert_eq!(rows[4].state, TestState12::Pending);
+        assert_eq!(rows[0].state, TestState12::Passed);
+        assert_eq!(rows[2].state, TestState12::Blocked);
+        assert_eq!(screen_12_selected_count(&rows), 2);
     }
 
     #[test]

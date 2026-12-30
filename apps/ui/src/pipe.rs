@@ -158,6 +158,10 @@ pub struct Shared {
     /// (None — ничего не выбрано).
     pub screen11_expanded: Vec<String>,
     pub screen11_selected: Option<String>,
+    /// Экран 12 (ТЗ R20): строки испытаний T01–T19 и раскрытие списка
+    /// «T05 – T19».
+    pub screen12_rows: Vec<model::TestRow12>,
+    pub screen12_expanded: bool,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -182,6 +186,7 @@ impl Shared {
                 .map(|path| path.to_string())
                 .collect(),
             screen11_selected: Some(model::SCREEN11_DEFAULT_SELECTED.to_string()),
+            screen12_rows: model::screen_12_rows(),
             ..Default::default()
         }
     }

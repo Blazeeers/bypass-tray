@@ -494,6 +494,35 @@ pub fn apply_screen_11(
     }
 }
 
+/// Данные экрана 12 из модели в свойства Slint (capture и опрос): строки
+/// T01–T04 и сводные T05–T19 раздельно, каталог и заметка из фикстуры.
+pub fn apply_screen_12(ui: &AppShell, rows: &[model::TestRow12], expanded: bool) {
+    let to_slint = |rows: &[model::TestRow12]| -> Vec<crate::TestRow12> {
+        rows.iter()
+            .map(|row| crate::TestRow12 {
+                code: row.code.clone().into(),
+                title: row.title.clone().into(),
+                state: match row.state {
+                    model::TestState12::Passed => 0,
+                    model::TestState12::Blocked => 1,
+                    model::TestState12::Pending => 2,
+                    model::TestState12::Idle => 3,
+                },
+                selected: row.selected,
+            })
+            .collect()
+    };
+    let head: Vec<model::TestRow12> = rows.iter().take(4).cloned().collect();
+    let extra: Vec<model::TestRow12> = rows.iter().skip(4).cloned().collect();
+    let fixture = fixtures::screen_12();
+    ui.set_s12_rows(slint::ModelRc::from(to_slint(&head).as_slice()));
+    ui.set_s12_extra(slint::ModelRc::from(to_slint(&extra).as_slice()));
+    ui.set_s12_expanded(expanded);
+    ui.set_s12_run_enabled(model::screen_12_selected_count(rows) > 0);
+    ui.set_s12_catalog(fixture["catalog"].as_str().unwrap_or_default().into());
+    ui.set_s12_note(fixture["note"].as_str().unwrap_or_default().into());
+}
+
 /// Копирование строки в буфер обмена Windows (ТЗ R19 «Копировать»):
 /// CF_UNICODETEXT. `false` — буфер недоступен (вызывающий показывает тост
 /// «Скопировано»).
@@ -1282,6 +1311,38 @@ fn main() {
         copy_selected_path(&mut shared_s11.lock().unwrap());
     });
 
+    // Экран 12 (ТЗ R20): выбор теста — локальный; «Запустить выбранные»
+    // помечает выбранные «Ожидает запуска» и тостом сообщает о будущем
+    // прогоне; «Отчёт» и «Проверить каталог» — тосты-заглушки (FIXTURE).
+    let shared_s12 = Arc::clone(&shared);
+    ui.on_s12_select(move |index| {
+        let mut shared = shared_s12.lock().unwrap();
+        let expanded = shared.screen12_expanded;
+        model::screen_12_toggle_select(&mut shared.screen12_rows, index.max(0) as usize, expanded);
+    });
+    let shared_s12 = Arc::clone(&shared);
+    ui.on_s12_expand(move || {
+        let mut shared = shared_s12.lock().unwrap();
+        shared.screen12_expanded = !shared.screen12_expanded;
+    });
+    let shared_s12 = Arc::clone(&shared);
+    ui.on_s12_run(move || {
+        let mut shared = shared_s12.lock().unwrap();
+        if model::screen_12_selected_count(&shared.screen12_rows) == 0 {
+            return;
+        }
+        model::screen_12_start(&mut shared.screen12_rows);
+        shared.toast = "Тестовый прогон будет подключён позже".to_string();
+    });
+    let shared_s12 = Arc::clone(&shared);
+    ui.on_s12_report(move || {
+        shared_s12.lock().unwrap().toast = "Отчёт будет позже".to_string();
+    });
+    let shared_s12 = Arc::clone(&shared);
+    ui.on_s12_check_catalog(move || {
+        shared_s12.lock().unwrap().toast = "Каталог недоступен в этой сборке".to_string();
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1574,6 +1635,9 @@ fn main() {
                 // Экран 11: вкладка «Маркеры» без заглушки.
                 let show11 = stub.is_empty() && screen == "11";
                 ui.set_show_11(show11);
+                // Экран 12: вкладка «Испытания» без заглушки.
+                let show12 = stub.is_empty() && screen == "12";
+                ui.set_show_12(show12);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1804,6 +1868,11 @@ fn main() {
                         .as_deref()
                         .and_then(|path| model::screen_11_selected(&tree, path));
                     apply_screen_11(&ui, &rows, selected.as_ref());
+                }
+                // Данные экрана 12: строки локальные (FIXTURE), выбор и
+                // раскрытие локальные; реальных методов испытаний нет.
+                if show12 {
+                    apply_screen_12(&ui, &shared.screen12_rows, shared.screen12_expanded);
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

@@ -336,6 +336,39 @@ pub fn screen_11() -> Value {
     })
 }
 
+/// Данные экрана 12 «Испытания» (FIXTURE, ТЗ R20): строки T01–T19 (T01–T04 —
+/// статусы как в эталоне 12.png, T05–T19 — короткие подписи), каталог
+/// тестового стенда и заметка про изолированные данные. Реальных методов
+/// испытаний в контракте нет — источник только здесь; каталог задаётся
+/// отдельно и не реальный личный.
+pub fn screen_12() -> Value {
+    json!({
+        "rows": [
+            {"code": "T01", "title": "Базовая проверка", "state": "passed"},
+            {"code": "T02", "title": "Результат последнего запуска", "state": "passed"},
+            {"code": "T03", "title": "Нужно подключить стенд", "state": "blocked"},
+            {"code": "T04", "title": "Ожидает запуска", "state": "pending"},
+            {"code": "T05", "title": "Смена профиля"},
+            {"code": "T06", "title": "Обрыв VPN"},
+            {"code": "T07", "title": "Возврат маршрута"},
+            {"code": "T08", "title": "Отказ драйвера"},
+            {"code": "T09", "title": "Двойное применение"},
+            {"code": "T10", "title": "Чужая ревизия"},
+            {"code": "T11", "title": "Остановка ядра"},
+            {"code": "T12", "title": "Рестарт с pending"},
+            {"code": "T13", "title": "Импорт подписки"},
+            {"code": "T14", "title": "Нет прав"},
+            {"code": "T15", "title": "Ошибка плагина"},
+            {"code": "T16", "title": "Потеря связи"},
+            {"code": "T17", "title": "Мини-окно"},
+            {"code": "T18", "title": "DPI и масштаб"},
+            {"code": "T19", "title": "Длинные имена"}
+        ],
+        "catalog": "D:/BypassLab/test-data",
+        "note": "Изолированные данные. Конфигурация основного сеанса не изменится."
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -799,6 +832,24 @@ mod tests {
         assert_eq!(events[0]["right_ok"], json!(false));
         assert_eq!(events[1]["right_ok"], json!(true));
         assert_eq!(events[2]["caption"], json!(""));
+    }
+
+    /// Фикстура экрана 12: 19 строк T01–T19 (T01–T04 со статусами), каталог
+    /// стенда и заметка про изолированные данные.
+    #[test]
+    fn screen_12_fixture_values() {
+        let fixture = screen_12();
+        let rows = fixture["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 19);
+        assert_eq!(rows[0]["code"], json!("T01"));
+        assert_eq!(rows[0]["state"], json!("passed"));
+        assert_eq!(rows[2]["state"], json!("blocked"));
+        assert_eq!(rows[3]["state"], json!("pending"));
+        assert!(rows[4]["state"].is_null());
+        assert_eq!(rows[18]["code"], json!("T19"));
+        assert_eq!(rows[4]["title"], json!("Смена профиля"));
+        assert_eq!(fixture["catalog"], json!("D:/BypassLab/test-data"));
+        assert!(fixture["note"].as_str().unwrap().contains("Изолированные"));
     }
 
     /// Секретов нет: подстрок `token|password|secret|api_key` в JSON нет вовсе
