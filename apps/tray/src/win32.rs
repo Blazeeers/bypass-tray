@@ -1,5 +1,6 @@
 //! Win32-слой трея: скрытое окно-получатель, иконка трея, меню
-//! (`TrackPopupMenuEx`), цикл сообщений, сон/возврат, одиночный экземпляр.
+//! (`TrackPopupMenuEx`), глобальная клавиша F2, цикл сообщений, сон/возврат,
+//! одиночный экземпляр.
 //!
 //! Без Slint: меню — чистая [`crate::menu::menu_model`], Win32 только рисует.
 
@@ -13,6 +14,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, VK_F2};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     Shell_NotifyIconW,
@@ -20,11 +22,11 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
     FindWindowW, GetCursorPos, GetMessageW, IDC_ARROW, IDI_APPLICATION, IDNO, IDYES, LoadCursorW,
-    LoadIconW, MB_YESNO, MB_YESNOCANCEL, MF_CHECKED, MF_DISABLED, MF_ENABLED, MF_POPUP, MF_STRING,
-    MSG, MessageBoxW, PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-    TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
-    WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSEXW,
+    LoadIconW, MB_YESNO, MB_YESNOCANCEL, MF_CHECKED, MF_DISABLED, MF_ENABLED, MF_GRAYED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MSG, MessageBoxW, PBT_APMRESUMEAUTOMATIC, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+    TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
 use crate::app::AppShared;
@@ -48,12 +50,16 @@ pub const TRAY_ID: u32 = 1;
 
 pub const IDM_OPEN: usize = 101;
 pub const IDM_CONNECT: usize = 102;
-pub const IDM_START: usize = 103;
-pub const IDM_STOP: usize = 104;
-pub const IDM_RESTART: usize = 105;
-pub const IDM_EXIT: usize = 106;
+pub const IDM_STOP: usize = 103;
+pub const IDM_RESTART: usize = 104;
+pub const IDM_EXIT: usize = 105;
+pub const IDM_STATUS: usize = 106;
+pub const IDM_CHECK_ALL: usize = 107;
+pub const IDM_SETTINGS: usize = 108;
 /// База id пунктов подменю «Профиль» (id = база + позиция).
 pub const IDM_PROFILE_BASE: usize = 200;
+/// Идентификатор глобальной горячей клавиши F2 (RegisterHotKey).
+pub const HOTKEY_F2_ID: usize = 1;
 
 /// Состояние одиночного экземпляра.
 pub enum InstanceState {
@@ -109,6 +115,7 @@ pub fn register_taskbar_message() -> u32 {
 
 /// Создать скрытое окно-получатель (не top-level в панели задач) и контекст.
 pub fn create_window(app: Arc<AppShared>, handle: Handle, taskbar_created: u32) -> HWND {
+    let log = Arc::clone(&app.log);
     let context = Win32Context {
         app,
         handle,
@@ -132,7 +139,7 @@ pub fn create_window(app: Arc<AppShared>, handle: Handle, taskbar_created: u32) 
             panic!("не удалось зарегистрировать класс окна");
         }
         let title = wide(WINDOW_TITLE);
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             0,
             class_name.as_ptr(),
             title.as_ptr(),
@@ -145,7 +152,16 @@ pub fn create_window(app: Arc<AppShared>, handle: Handle, taskbar_created: u32) 
             std::ptr::null_mut(),
             hinstance,
             std::ptr::null(),
-        )
+        );
+        // Глобальная клавиша F2 (остановить сеанс): при конфликте —
+        // предупреждение в журнал, не падение (ТЗ R50).
+        if RegisterHotKey(hwnd, HOTKEY_F2_ID as i32, 0, VK_F2 as u32) == 0 {
+            log.warn(&format!(
+                "F2: RegisterHotKey не удался (ошибка {})",
+                GetLastError()
+            ));
+        }
+        hwnd
     }
 }
 
@@ -175,6 +191,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             handle_command(ctx, hwnd, wparam & 0xFFFF);
             0
         }
+        WM_HOTKEY => {
+            // F2: остановить сеанс, только если это разрешено (гейт как у пункта меню).
+            if wparam == HOTKEY_F2_ID {
+                let snapshot = ctx.app.latest.lock().unwrap().clone();
+                if menu::stop_allowed(&snapshot) {
+                    let app = Arc::clone(&ctx.app);
+                    let handle = ctx.handle.clone();
+                    handle.spawn(async move {
+                        app.command(Intent::StopSession {
+                            operation_id: new_operation_id(),
+                        })
+                        .await;
+                    });
+                }
+            }
+            0
+        }
         WM_POWERBROADCAST => {
             if (wparam as u32) == PBT_APMRESUMEAUTOMATIC {
                 // Сон/возврат: актуализировать состояние.
@@ -185,6 +218,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             1 // TRUE — обработано
         }
         WM_CLOSE | WM_DESTROY => {
+            unsafe { UnregisterHotKey(hwnd, HOTKEY_F2_ID as i32) };
             unsafe { PostQuitMessage(0) };
             0
         }
@@ -209,12 +243,6 @@ fn handle_command(ctx: &Win32Context, hwnd: HWND, id: usize) {
             let handle = ctx.handle.clone();
             handle.spawn(async move { app.connect_core().await });
         }
-        IDM_START => send_intent(
-            ctx,
-            Intent::StartSession {
-                operation_id: new_operation_id(),
-            },
-        ),
         IDM_STOP => send_intent(
             ctx,
             Intent::StopSession {
@@ -227,6 +255,11 @@ fn handle_command(ctx: &Win32Context, hwnd: HWND, id: usize) {
                 operation_id: new_operation_id(),
             },
         ),
+        // «Проверить всё»: актуализация снимка (тот же путь, что у UI).
+        IDM_CHECK_ALL => send_intent(ctx, Intent::Refresh),
+        // «Настройки»: открыть окно UI; переход на раздел «Настройки»
+        // не передаётся (отклонение R50, см. README).
+        IDM_SETTINGS => ctx.app.open_ui(),
         IDM_EXIT => handle_exit(ctx, hwnd),
         id if id >= IDM_PROFILE_BASE => {
             let position = id - IDM_PROFILE_BASE;
@@ -406,12 +439,21 @@ unsafe fn build_menu(entries: &[MenuEntry]) -> windows_sys::Win32::UI::WindowsAn
                     checked,
                 } => {
                     let mut flags = if *enabled { MF_ENABLED } else { MF_DISABLED };
+                    // Статусная строка — серая (эталон R50): некликабельна.
+                    if matches!(id, MenuItemId::Status) {
+                        flags |= MF_GRAYED;
+                    }
                     flags |= MF_STRING;
                     if *checked {
                         flags |= MF_CHECKED;
                     }
+                    // `\t` в тексте AppendMenuW разделяет колонки (подсказки
+                    // «Enter»/«F2» справа, как в эталоне).
                     let label = wide(label);
                     AppendMenuW(menu, flags, menu_id(id, index), label.as_ptr());
+                }
+                MenuEntry::Separator => {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                 }
                 MenuEntry::Submenu { label, entries } => {
                     let submenu = build_menu(entries);
@@ -426,11 +468,13 @@ unsafe fn build_menu(entries: &[MenuEntry]) -> windows_sys::Win32::UI::WindowsAn
 
 fn menu_id(id: &MenuItemId, index: usize) -> usize {
     match id {
+        MenuItemId::Status => IDM_STATUS,
         MenuItemId::Open => IDM_OPEN,
         MenuItemId::Connect => IDM_CONNECT,
-        MenuItemId::Start => IDM_START,
         MenuItemId::Stop => IDM_STOP,
         MenuItemId::Restart => IDM_RESTART,
+        MenuItemId::CheckAll => IDM_CHECK_ALL,
+        MenuItemId::Settings => IDM_SETTINGS,
         MenuItemId::Exit => IDM_EXIT,
         MenuItemId::ApplyProfile(_) => IDM_PROFILE_BASE + index,
     }
@@ -493,12 +537,14 @@ mod tests {
 
     #[test]
     fn menu_id_mapping() {
-        assert_eq!(menu_id(&MenuItemId::Open, 0), IDM_OPEN);
-        assert_eq!(menu_id(&MenuItemId::Connect, 1), IDM_CONNECT);
-        assert_eq!(menu_id(&MenuItemId::Start, 2), IDM_START);
+        assert_eq!(menu_id(&MenuItemId::Status, 0), IDM_STATUS);
+        assert_eq!(menu_id(&MenuItemId::Open, 1), IDM_OPEN);
+        assert_eq!(menu_id(&MenuItemId::Connect, 2), IDM_CONNECT);
         assert_eq!(menu_id(&MenuItemId::Stop, 3), IDM_STOP);
         assert_eq!(menu_id(&MenuItemId::Restart, 4), IDM_RESTART);
-        assert_eq!(menu_id(&MenuItemId::Exit, 5), IDM_EXIT);
+        assert_eq!(menu_id(&MenuItemId::CheckAll, 5), IDM_CHECK_ALL);
+        assert_eq!(menu_id(&MenuItemId::Settings, 6), IDM_SETTINGS);
+        assert_eq!(menu_id(&MenuItemId::Exit, 7), IDM_EXIT);
         assert_eq!(
             menu_id(&MenuItemId::ApplyProfile("p".into()), 0),
             IDM_PROFILE_BASE
@@ -507,5 +553,14 @@ mod tests {
             menu_id(&MenuItemId::ApplyProfile("p".into()), 2),
             IDM_PROFILE_BASE + 2
         );
+    }
+
+    /// Id горячей клавиши F2 не пересекается с id команд меню и сообщениями WM_APP.
+    #[test]
+    fn hotkey_id_distinct() {
+        assert_ne!(HOTKEY_F2_ID, IDM_OPEN);
+        assert_ne!(HOTKEY_F2_ID, WM_OPEN_UI as usize);
+        assert_ne!(HOTKEY_F2_ID, WM_TRAY_CALLBACK as usize);
+        assert_ne!(HOTKEY_F2_ID, WM_SNAPSHOT_CHANGED as usize);
     }
 }
