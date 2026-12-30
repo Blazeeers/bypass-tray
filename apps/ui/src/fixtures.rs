@@ -761,6 +761,19 @@ pub fn screen_46() -> Value {
     })
 }
 
+/// Значения диалога 47 «Добавить сайт» (FIXTURE, ТЗ R47, эталон 47.png):
+/// название «Рабочий портал», домен portal.example.org, путь «Только VPN»
+/// (индекс 3 в `model::WHY_CONNECTIONS`), закрепление ВКЛ. Домен совпадает
+/// с адресом строки «Рабочий портал» фикстуры экрана 05.
+pub fn screen_47() -> Value {
+    json!({
+        "name": "Рабочий портал",
+        "domain": "portal.example.org",
+        "path": 3,
+        "pin": true,
+    })
+}
+
 /// Подписи экрана 17 «Обновления» (FIXTURE, эталон 17.png): строки
 /// «Доступные версии» и тумблер «Проверять автоматически» (ВКЛ).
 /// В библие не подключена: подписи держит модель (`SCREEN17_*_DEFAULT`),
@@ -1385,5 +1398,31 @@ mod tests {
         assert_eq!(fixture["stage"].as_u64().unwrap(), 3);
         assert_eq!(fixture["stage_total"].as_u64().unwrap(), 5);
         assert_eq!(fixture["percent"].as_u64().unwrap(), 45);
+    }
+
+    /// Фикстура 47: значения эталона 47.png; домен совпадает с адресом
+    /// строки «Рабочий портал» экрана 05, путь — «Только VPN» (ТЗ R47).
+    #[test]
+    fn screen_47_fixture_matches_screen_05_row() {
+        let fixture = screen_47();
+        assert_eq!(fixture["name"].as_str().unwrap(), "Рабочий портал");
+        assert_eq!(fixture["domain"].as_str().unwrap(), "portal.example.org");
+        assert_eq!(fixture["path"].as_u64().unwrap(), 3);
+        assert!(fixture["pin"].as_bool().unwrap());
+        let fixture05 = screen_05();
+        let address = fixture05["rules"]
+            .as_array()
+            .and_then(|rules| {
+                rules.iter().find_map(|rule| {
+                    (rule["id"].as_str() == Some("work-portal"))
+                        .then(|| rule["address"].as_str().unwrap_or_default())
+                })
+            })
+            .unwrap_or_default();
+        assert_eq!(address, fixture["domain"].as_str().unwrap());
+        assert_eq!(
+            model::WHY_CONNECTIONS[fixture["path"].as_u64().unwrap() as usize],
+            "Только VPN"
+        );
     }
 }

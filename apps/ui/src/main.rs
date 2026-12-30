@@ -146,6 +146,51 @@ pub fn apply_exception_dialog(ui: &AppShell, dialog: &model::ExceptionDialog, me
     ui.set_exc_conn_menu_open(menu == Some(1));
 }
 
+/// Данные диалога 47 «Добавить сайт» из модели в свойства Slint (capture и
+/// опрос): ошибки полей, конфликт по правилам экрана 05 и строки
+/// предпросмотра.
+pub fn apply_add_site_dialog(
+    ui: &AppShell,
+    dialog: &model::AddSiteDialog,
+    rows: &[model::ServiceRow],
+) {
+    ui.set_as_open(dialog.open);
+    ui.set_as_name(dialog.name.clone().into());
+    ui.set_as_domain(dialog.domain.clone().into());
+    ui.set_as_path_label(
+        model::WHY_CONNECTIONS
+            .get(dialog.path)
+            .copied()
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_as_pin(dialog.pin);
+    ui.set_as_preview(dialog.preview);
+    let (now, after) = model::add_site_preview_lines(dialog);
+    ui.set_as_preview_now(now.into());
+    ui.set_as_preview_after(after.into());
+    ui.set_as_submitting(dialog.submitting);
+    ui.set_as_banner(dialog.banner.clone().into());
+    ui.set_as_name_error(
+        model::add_site_name_error(dialog)
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_as_domain_error(
+        model::add_site_domain_error(dialog)
+            .unwrap_or_default()
+            .into(),
+    );
+    let conflict = model::add_site_conflict(
+        rows,
+        &model::add_site_normalize(&dialog.domain),
+        dialog.path,
+    )
+    .map(|(title, method)| model::add_site_conflict_text(&title, &method));
+    ui.set_as_conflict(conflict.unwrap_or_default().into());
+    ui.set_as_can_check(model::add_site_can_check(dialog, rows));
+}
+
 /// «Сохранить»/«Сохранить и применить»: тост «Сохранено (локально)» и
 /// возврат на 03. В registry нет `profiles.save` (есть `profiles.list`/
 /// `apply`) — сохранение профиля ждёт контракта ядра (ТЗ R25).
@@ -2743,6 +2788,87 @@ fn main() {
         shared.screen05_show_on_scheme = !shared.screen05_show_on_scheme;
     });
 
+    // Диалог 47 «Добавить сайт» (ТЗ R47): вход — «+ Добавить сайт» экрана
+    // 05; «Проверить правило» — предпросмотр, «Применить» — одна команда;
+    // «Отмена»/Esc/фон закрывают без изменений.
+    let shared_as = Arc::clone(&shared);
+    ui.on_s05_add_site(move || {
+        let mut shared = shared_as.lock().unwrap();
+        model::add_site_open(&mut shared.add_site);
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_name_edited(move |text| {
+        shared_as.lock().unwrap().add_site.name = text.to_string();
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_domain_edited(move |text| {
+        shared_as.lock().unwrap().add_site.domain = text.to_string();
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_path_menu(move || {
+        shared_as.lock().unwrap().as_path_menu = true;
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_path_pick(move |index| {
+        let mut shared = shared_as.lock().unwrap();
+        shared.as_path_menu = false;
+        shared.add_site.path = (index.max(0) as usize).min(model::WHY_CONNECTIONS.len() - 1);
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_path_menu_close(move || {
+        shared_as.lock().unwrap().as_path_menu = false;
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_toggle_pin(move || {
+        let mut shared = shared_as.lock().unwrap();
+        shared.add_site.pin = !shared.add_site.pin;
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_check(move || {
+        let mut shared = shared_as.lock().unwrap();
+        if model::add_site_can_check(&shared.add_site, &shared.screen05_rows) {
+            shared.add_site.preview = true;
+        }
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_preview_back(move || {
+        model::add_site_preview_back(&mut shared_as.lock().unwrap().add_site);
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_apply(move || {
+        let mut shared = shared_as.lock().unwrap();
+        let profile_id = shared
+            .snapshot
+            .as_ref()
+            .and_then(|value| value["profile"]["id"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let patch = model::add_site_patch(&shared.add_site, &profile_id);
+        model::add_site_submit(&mut shared, patch);
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_cancel(move || {
+        model::add_site_cancel(&mut shared_as.lock().unwrap().add_site);
+    });
+    let shared_as = Arc::clone(&shared);
+    ui.on_as_go_rule(move || {
+        let mut shared = shared_as.lock().unwrap();
+        // Конфликт: закрыть модалку и выделить существующую строку,
+        // дубль правила не создаётся.
+        let domain = model::add_site_normalize(&shared.add_site.domain);
+        let conflict =
+            model::add_site_conflict(&shared.screen05_rows, &domain, shared.add_site.path);
+        model::add_site_cancel(&mut shared.add_site);
+        if let Some((title, _)) = conflict
+            && let Some(index) = shared
+                .screen05_rows
+                .iter()
+                .position(|row| row.title == title)
+        {
+            shared.screen05_selected = index;
+        }
+    });
+
     // Экран 06 (ТЗ R14): «Автоматически» — локальный переключатель;
     // остальные кнопки — тост «Скоро» через общий `soon`.
     let shared_s06 = Arc::clone(&shared);
@@ -3750,6 +3876,8 @@ fn main() {
                     apply_wizard(&ui, &shared.wizard_draft, shared.wizard_menu);
                 }
                 apply_exception_dialog(&ui, &shared.exc_dialog, shared.exc_menu);
+                apply_add_site_dialog(&ui, &shared.add_site, &shared.screen05_rows);
+                ui.set_as_path_menu_open(shared.as_path_menu);
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
                 let data01 = if show01 {

@@ -82,6 +82,11 @@ pub enum QueuedIntent {
     WhyRule {
         patch: Value,
     },
+    /// `settings.patch` диалога 47 (ТЗ R47): правило сайта в
+    /// `routing_profiles`; operation_id и ревизия навешиваются шлюзом.
+    AddSiteRule {
+        patch: Value,
+    },
     /// `profiles.apply` копии профиля диалога 43 (ТЗ R43): новая копия
     /// встроенного шаблона; operation_id и ревизия навешиваются шлюзом.
     ProfileCopy {
@@ -213,6 +218,11 @@ pub struct Shared {
     pub screen05_selected: usize,
     pub screen05_menu: Option<usize>,
     pub screen05_show_on_scheme: bool,
+    /// Диалог 47 «Добавить сайт» (ТЗ R47): форма поверх экрана 05;
+    /// «Применить» шлёт одну команду `AddSiteRule`; `as_path_menu` —
+    /// открытое меню выбора пути.
+    pub add_site: model::AddSiteDialog,
+    pub as_path_menu: bool,
     /// Экран 06 (ТЗ R14): локальный переключатель «Автоматически».
     pub screen06_auto: bool,
     /// Экран 07 (ТЗ R15): локально выбранный компонент (None — дефолт).
@@ -529,6 +539,10 @@ async fn client_peek(
                             // Шторка 29 (ТЗ R38): закрытие/баннер/тост ставит
                             // why_ack; общий тост не нужен.
                             model::why_ack(&mut shared.lock().unwrap(), &result);
+                        } else if kind == "AddSiteRule" {
+                            // Диалог 47 (ТЗ R47): закрытие/баннер/тост ставит
+                            // add_site_ack; общий тост не нужен.
+                            model::add_site_ack(&mut shared.lock().unwrap(), &result);
                         } else if kind == "ProfileCopy" {
                             // Диалог 43 (ТЗ R43): закрытие/баннер/тост ставит
                             // rule_preview_ack; общий тост не нужен.
@@ -800,6 +814,7 @@ async fn drain_intents(
             QueuedIntent::SettingsPatch { .. } => "SettingsPatch",
             QueuedIntent::SettingsPatch15 { .. } => "SettingsPatch15",
             QueuedIntent::WhyRule { .. } => "WhyRule",
+            QueuedIntent::AddSiteRule { .. } => "AddSiteRule",
             QueuedIntent::ProfileCopy { .. } => "ProfileCopy",
             QueuedIntent::UpdaterCheck => "UpdaterCheck",
             QueuedIntent::RespondAction { .. } => "RespondAction",
@@ -838,7 +853,8 @@ async fn drain_intents(
             // params; ревизия снимка — для сверки шлюзом до вызова ядра.
             QueuedIntent::SettingsPatch { patch }
             | QueuedIntent::SettingsPatch15 { patch }
-            | QueuedIntent::WhyRule { patch } => {
+            | QueuedIntent::WhyRule { patch }
+            | QueuedIntent::AddSiteRule { patch } => {
                 call_wire("settings.patch", patch, expected_rev, id.clone())
             }
             // Диалог 43 (ТЗ R43): копия профиля через allow-list; метод

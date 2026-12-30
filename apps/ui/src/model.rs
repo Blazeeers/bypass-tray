@@ -1812,6 +1812,215 @@ pub fn update_close_error(shared: &mut crate::pipe::Shared) {
     shared.update.collapsed = false;
 }
 
+// ---- Диалог 47 «Добавить сайт» (ТЗ R47) ----
+// Модалка поверх затемнённого экрана 05 «Сервисы»: поля «Название»/«Домен»/
+// «Путь», тумблер «Закрепить на схеме». Валидация до записи (A4/A6): домен
+// нормализуется (нижний регистр, схема/путь/порт/www срезаны), формат —
+// метка+точка; конфликт — домен уже в правилах экрана 05 с другим способом
+// (прецедент R34): primary становится «Перейти к правилу», дубль не
+// создаётся. «Проверить правило» открывает вложенный предпросмотр
+// («Сейчас»/«После» + «Применить»); «Применить» шлёт одну команду
+// `settings.patch` с правилом (форма R38).
+
+/// Тост добавления правила и баннер устаревшей ревизии (ТЗ R47).
+pub const ADD_SITE_DONE_TOAST: &str = "Правило добавлено";
+pub const ADD_SITE_STALE_BANNER: &str = "Профиль изменён в другом окне";
+/// Максимальная длина названия (ТЗ R47).
+pub const ADD_SITE_NAME_MAX: usize = 60;
+pub const ADD_SITE_NAME_ERROR: &str = "Укажите название";
+pub const ADD_SITE_DOMAIN_ERROR: &str = "Проверьте домен: например, example.org";
+
+/// Состояние диалога 47: форма (название/домен/путь/закрепить), вложенный
+/// предпросмотр, отправка (Busy) и баннер итога.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AddSiteDialog {
+    pub open: bool,
+    pub name: String,
+    pub domain: String,
+    /// Индекс способа в [`WHY_CONNECTIONS`].
+    pub path: usize,
+    pub pin: bool,
+    /// Вложенный предпросмотр после «Проверить правило».
+    pub preview: bool,
+    pub submitting: bool,
+    pub banner: String,
+}
+
+/// Нормализация домена: [`normalize_domain`] (trim, регистр, схема, путь,
+/// точки по краям) плюс порт (`:443`) и ведущее `www.`.
+pub fn add_site_normalize(raw: &str) -> String {
+    let base = normalize_domain(raw);
+    let host = base.split(':').next().unwrap_or_default();
+    host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
+/// Ошибка названия: пустое после trim или длиннее [`ADD_SITE_NAME_MAX`].
+pub fn add_site_name_error(dialog: &AddSiteDialog) -> Option<String> {
+    let name = dialog.name.trim();
+    if name.is_empty() || name.chars().count() > ADD_SITE_NAME_MAX {
+        Some(ADD_SITE_NAME_ERROR.to_string())
+    } else {
+        None
+    }
+}
+
+/// Ошибка домена: формат метки+точка ([`domain_valid`]); кириллица и
+/// пробелы не проходят, punycode (`xn--`) — проходит.
+pub fn add_site_domain_error(dialog: &AddSiteDialog) -> Option<String> {
+    if domain_valid(&add_site_normalize(&dialog.domain)) {
+        None
+    } else {
+        Some(ADD_SITE_DOMAIN_ERROR.to_string())
+    }
+}
+
+/// Конфликт: домен (или поддомен, [`domain_match`]) уже в правилах экрана
+/// 05 с способом, отличным от выбранного; возвращает название и способ
+/// существующего правила. Тот же способ — не конфликт (эталон 47.png:
+/// «Проверить правило»).
+pub fn add_site_conflict(
+    rows: &[ServiceRow],
+    domain: &str,
+    path: usize,
+) -> Option<(String, String)> {
+    let method = WHY_CONNECTIONS.get(path).copied().unwrap_or_default();
+    rows.iter().enumerate().find_map(|(index, row)| {
+        let address = screen_05_address(rows, index);
+        (!address.is_empty() && domain_match(&address, domain) && row.action() != method)
+            .then(|| (row.title.clone(), row.action().to_string()))
+    })
+}
+
+/// Текст предупреждения конфликта: имя и способ существующего правила.
+pub fn add_site_conflict_text(title: &str, method: &str) -> String {
+    format!("Для этого сайта уже есть правило «{title}» со способом «{method}».")
+}
+
+/// Форма валидна: название и домен проходят проверку.
+pub fn add_site_valid(dialog: &AddSiteDialog) -> bool {
+    add_site_name_error(dialog).is_none() && add_site_domain_error(dialog).is_none()
+}
+
+/// «Проверить правило» доступно: форма валидна и конфликта нет.
+pub fn add_site_can_check(dialog: &AddSiteDialog, rows: &[ServiceRow]) -> bool {
+    add_site_valid(dialog)
+        && add_site_conflict(rows, &add_site_normalize(&dialog.domain), dialog.path).is_none()
+}
+
+/// «+ Добавить сайт» на экране 05: открыть модалку значениями эталона
+/// (47.png): название «Рабочий портал», домен portal.example.org, путь
+/// «Только VPN», закрепление ВКЛ.
+pub fn add_site_open(dialog: &mut AddSiteDialog) {
+    let fixture = crate::fixtures::screen_47();
+    *dialog = AddSiteDialog {
+        open: true,
+        name: fixture["name"].as_str().unwrap_or_default().to_string(),
+        domain: fixture["domain"].as_str().unwrap_or_default().to_string(),
+        path: fixture["path"].as_u64().unwrap_or(3) as usize,
+        pin: fixture["pin"].as_bool().unwrap_or(true),
+        ..Default::default()
+    };
+}
+
+/// Строки вложенного предпросмотра: «Сейчас» — домен без правила (путь
+/// выбирает ядро), «После» — название и выбранный способ.
+pub fn add_site_preview_lines(dialog: &AddSiteDialog) -> (String, String) {
+    let domain = add_site_normalize(&dialog.domain);
+    let path = WHY_CONNECTIONS
+        .get(dialog.path)
+        .copied()
+        .unwrap_or_default();
+    (
+        format!("{domain} → автоматически"),
+        format!("{} → {path}", dialog.name.trim()),
+    )
+}
+
+/// Тело `settings.patch`: правило сайта в `routing_profiles` активного
+/// профиля (форма как в R38: name/domains/method).
+pub fn add_site_patch(dialog: &AddSiteDialog, profile_id: &str) -> Value {
+    json!({
+        "routing_profiles": {
+            profile_id: {
+                "rules": [{
+                    "name": dialog.name.trim(),
+                    "domains": [add_site_normalize(&dialog.domain)],
+                    "method": WHY_METHOD_KEYS[dialog.path.min(WHY_METHOD_KEYS.len() - 1)],
+                }]
+            }
+        }
+    })
+}
+
+/// «Применить» в предпросмотре: одна команда `AddSiteRule`; пока отправка
+/// в полёте — блокировка (повторный клик не шлёт второй запрос).
+pub fn add_site_submit(shared: &mut crate::pipe::Shared, patch: Value) {
+    if !shared.add_site.open || shared.add_site.submitting || !shared.add_site.preview {
+        return;
+    }
+    shared.add_site.submitting = true;
+    shared
+        .queue
+        .push_back(crate::pipe::QueuedIntent::AddSiteRule { patch });
+}
+
+/// «Отмена»/Esc/фон: закрыть модалку без изменений (форма сбрасывается).
+pub fn add_site_cancel(dialog: &mut AddSiteDialog) {
+    *dialog = AddSiteDialog::default();
+}
+
+/// Esc в предпросмотре: назад к форме без отправки.
+pub fn add_site_preview_back(dialog: &mut AddSiteDialog) {
+    dialog.preview = false;
+}
+
+/// Итог `AddSiteRule`: `Applied` — закрыть модалку, выделить строку с
+/// названием в списке экрана 05, тост; `StaleRevision` — баннер и
+/// перечитывание без слепого повтора; `Busy` — кнопки остаются
+/// заблокированными; `Failed`/`Denied`/`OutcomeUnknown` — баннер с итогом.
+pub fn add_site_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
+    if !shared.add_site.open {
+        return;
+    }
+    match outcome {
+        Outcome::Applied { .. } => {
+            let name = shared.add_site.name.trim().to_string();
+            shared.add_site = AddSiteDialog::default();
+            if let Some(index) = shared
+                .screen05_rows
+                .iter()
+                .position(|row| row.title == name)
+            {
+                shared.screen05_selected = index;
+            }
+            shared.toast = ADD_SITE_DONE_TOAST.to_string();
+        }
+        Outcome::StaleRevision { .. } => {
+            shared.add_site.submitting = false;
+            shared.add_site.banner = ADD_SITE_STALE_BANNER.to_string();
+            shared
+                .queue
+                .push_back(crate::pipe::QueuedIntent::Query("settings.get".to_string()));
+            shared
+                .queue
+                .push_back(crate::pipe::QueuedIntent::Query("state.get".to_string()));
+        }
+        Outcome::Busy => {}
+        Outcome::Failed { message, .. } => {
+            shared.add_site.submitting = false;
+            shared.add_site.banner = format!("Ошибка: {message}");
+        }
+        Outcome::Denied { reason } => {
+            shared.add_site.submitting = false;
+            shared.add_site.banner = format!("Отклонено: {reason}");
+        }
+        Outcome::OutcomeUnknown { reconciled } => {
+            shared.add_site.submitting = false;
+            shared.add_site.banner = format!("Исход неизвестен, сеанс: {reconciled}");
+        }
+    }
+}
+
 /// Модалка «Подробнее» шаблона экрана 03: заголовок, описание и текст
 /// «Что изменится» из каталога; индекс вне каталога — пустые строки.
 pub fn template_modal_03(index: usize) -> (String, String, String) {
@@ -10044,5 +10253,181 @@ mod tests {
         assert!(shared.update.active && shared.update.open);
         update_close_error(&mut shared);
         assert!(!shared.update.open && !shared.update.active);
+    }
+
+    /// Нормализация домена 47: схема/путь/порт/www и пробелы срезаны,
+    /// регистр нижний; пустой ввод — пустая строка (ТЗ R47).
+    #[test]
+    fn add_site_normalize_strips_scheme_port_www() {
+        assert_eq!(
+            add_site_normalize("https://WWW.Portal.Example.org/path:443"),
+            "portal.example.org"
+        );
+        assert_eq!(add_site_normalize("  Example.ORG "), "example.org");
+        assert_eq!(
+            add_site_normalize("www.shop.example.org"),
+            "shop.example.org"
+        );
+        assert_eq!(add_site_normalize(""), "");
+    }
+
+    /// Название: пустое после trim и длиннее [`ADD_SITE_NAME_MAX`] —
+    /// ошибка; ровно лимит — без ошибки (ТЗ R47).
+    #[test]
+    fn add_site_name_error_empty_and_long() {
+        let dialog = AddSiteDialog {
+            name: "   ".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            add_site_name_error(&dialog),
+            Some(ADD_SITE_NAME_ERROR.to_string())
+        );
+        let dialog = AddSiteDialog {
+            name: "п".repeat(ADD_SITE_NAME_MAX + 1),
+            ..Default::default()
+        };
+        assert!(add_site_name_error(&dialog).is_some());
+        let dialog = AddSiteDialog {
+            name: "п".repeat(ADD_SITE_NAME_MAX),
+            ..Default::default()
+        };
+        assert!(add_site_name_error(&dialog).is_none());
+    }
+
+    /// Домен: кириллица и отсутствие точки — ошибка; punycode и метка+точка
+    /// — проходят (ТЗ R47).
+    #[test]
+    fn add_site_domain_error_cyrillic_and_no_dot() {
+        let dialog = AddSiteDialog {
+            domain: "ПОРТАЛ.ОРГ".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            add_site_domain_error(&dialog),
+            Some(ADD_SITE_DOMAIN_ERROR.to_string())
+        );
+        let dialog = AddSiteDialog {
+            domain: "example".to_string(),
+            ..Default::default()
+        };
+        assert!(add_site_domain_error(&dialog).is_some());
+        let dialog = AddSiteDialog {
+            domain: "portal.xn--p1ai".to_string(),
+            ..Default::default()
+        };
+        assert!(add_site_domain_error(&dialog).is_none());
+    }
+
+    /// Конфликт: домен уже в правилах экрана 05 с другим способом —
+    /// название и способ существующего; тот же способ — не конфликт
+    /// (эталон 47.png); поддомен тоже считается (ТЗ R47).
+    #[test]
+    fn add_site_conflict_other_method_only() {
+        let rows = screen_05_rows();
+        assert!(add_site_conflict(&rows, "portal.example.org", 3).is_none());
+        assert_eq!(
+            add_site_conflict(&rows, "portal.example.org", 1),
+            Some(("Рабочий портал".to_string(), "Только VPN".to_string()))
+        );
+        assert!(add_site_conflict(&rows, "shop.portal.example.org", 1).is_some());
+        assert!(add_site_conflict(&rows, "youtube.com", 1).is_none());
+    }
+
+    /// Открытие: значения эталона 47.png и «Проверить правило» доступно
+    /// (тот же способ — конфликта нет) (ТЗ R47).
+    #[test]
+    fn add_site_open_prefills_reference() {
+        let mut dialog = AddSiteDialog::default();
+        add_site_open(&mut dialog);
+        assert!(dialog.open);
+        assert_eq!(dialog.name, "Рабочий портал");
+        assert_eq!(dialog.domain, "portal.example.org");
+        assert_eq!(dialog.path, 3);
+        assert!(dialog.pin);
+        assert!(!dialog.preview);
+        assert!(add_site_can_check(&dialog, &screen_05_rows()));
+    }
+
+    /// «Применить»: один `AddSiteRule` в очереди; повторный клик в полёте
+    /// не дублирует (ТЗ R47).
+    #[test]
+    fn add_site_submit_single_intent_no_duplicate() {
+        let mut shared = crate::pipe::Shared::new();
+        add_site_open(&mut shared.add_site);
+        shared.add_site.preview = true;
+        let patch = add_site_patch(&shared.add_site, "povsednevny");
+        add_site_submit(&mut shared, patch.clone());
+        add_site_submit(&mut shared, patch);
+        assert!(shared.add_site.submitting);
+        assert_eq!(shared.queue.len(), 1);
+        assert!(matches!(
+            shared.queue.front(),
+            Some(crate::pipe::QueuedIntent::AddSiteRule { .. })
+        ));
+    }
+
+    /// Applied: модалка закрыта, тост «Правило добавлено», строка
+    /// «Рабочий портал» выделена в списке экрана 05 (ТЗ R47).
+    #[test]
+    fn add_site_ack_applied_closes_and_selects() {
+        let mut shared = crate::pipe::Shared::new();
+        add_site_open(&mut shared.add_site);
+        shared.add_site.preview = true;
+        add_site_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.add_site.open);
+        assert_eq!(shared.toast, ADD_SITE_DONE_TOAST);
+        assert_eq!(shared.screen05_selected, SCREEN05_DEFAULT_SELECTED);
+    }
+
+    /// StaleRevision: баннер, без слепого повтора, перечитывание настроек
+    /// и состояния (ТЗ R47).
+    #[test]
+    fn add_site_ack_stale_banner_no_retry() {
+        let mut shared = crate::pipe::Shared::new();
+        add_site_open(&mut shared.add_site);
+        shared.add_site.preview = true;
+        shared.add_site.submitting = true;
+        add_site_ack(&mut shared, &Outcome::StaleRevision { config_rev: None });
+        assert!(!shared.add_site.submitting);
+        assert_eq!(shared.add_site.banner, ADD_SITE_STALE_BANNER);
+        assert!(shared.queue.iter().any(
+            |intent| matches!(intent, crate::pipe::QueuedIntent::Query(m) if m == "settings.get")
+        ));
+        assert!(shared.queue.iter().any(
+            |intent| matches!(intent, crate::pipe::QueuedIntent::Query(m) if m == "state.get")
+        ));
+        assert!(
+            !shared
+                .queue
+                .iter()
+                .any(|intent| matches!(intent, crate::pipe::QueuedIntent::AddSiteRule { .. }))
+        );
+    }
+
+    /// «Отмена» не шлёт команду и сбрасывает форму; Esc в предпросмотре —
+    /// назад к форме (ТЗ R47).
+    #[test]
+    fn add_site_cancel_sends_nothing() {
+        let mut shared = crate::pipe::Shared::new();
+        add_site_open(&mut shared.add_site);
+        shared.add_site.preview = true;
+        add_site_preview_back(&mut shared.add_site);
+        assert!(shared.add_site.open && !shared.add_site.preview);
+        add_site_cancel(&mut shared.add_site);
+        assert!(!shared.add_site.open);
+        assert_eq!(shared.add_site, AddSiteDialog::default());
+        assert!(shared.queue.is_empty());
+    }
+
+    /// Строки предпросмотра: «Сейчас» — домен автоматически, «После» —
+    /// название и способ (ТЗ R47).
+    #[test]
+    fn add_site_preview_lines_text() {
+        let mut dialog = AddSiteDialog::default();
+        add_site_open(&mut dialog);
+        let (now, after) = add_site_preview_lines(&dialog);
+        assert_eq!(now, "portal.example.org → автоматически");
+        assert_eq!(after, "Рабочий портал → Только VPN");
     }
 }

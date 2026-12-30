@@ -4988,6 +4988,7 @@ component Screen05 inherits Rectangle {
     callback action-picked(int);
     callback toggle-scheme();
     callback soon();
+    callback add-site();
     VerticalLayout {
         padding-top: 28px;
         padding-left: 40px;
@@ -5029,7 +5030,7 @@ component Screen05 inherits Rectangle {
                     dark: root.dark;
                     primary: true;
                     btn-height: 36px;
-                    clicked => { root.soon(); }
+                    clicked => { root.add-site(); }
                 }
             }
         }
@@ -9048,6 +9049,274 @@ component ExceptionDialog inherits FocusScope {
     }
 }
 
+// Диалог 47 «Добавить сайт» (ТЗ R47, эталон 47.png): поверх затемнённого
+// экрана 05 «Сервисы» (~55%). Валидация до записи: ошибки под полями;
+// конфликт — primary «Перейти к правилу» (дубль не создаётся). «Проверить
+// правило» открывает вложенный предпросмотр («Сейчас»/«После применения» +
+// «Применить»). Клик по фону — отмена; Esc в предпросмотре — назад к форме.
+component AddSiteDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> name: "";
+    in property <string> domain: "";
+    in property <string> path-label;
+    in property <bool> pin: false;
+    in property <bool> preview: false;
+    in property <string> preview-now;
+    in property <string> preview-after;
+    in property <bool> submitting: false;
+    in property <string> banner: "";
+    in property <string> name-error: "";
+    in property <string> domain-error: "";
+    in property <string> conflict: "";
+    in property <bool> can-check: false;
+    callback cancel();
+    callback name-edited(string);
+    callback domain-edited(string);
+    callback path-menu();
+    callback toggle-pin();
+    callback check();
+    callback preview-back();
+    callback apply();
+    callback go-rule();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            if (root.preview) {
+                root.preview-back();
+            } else {
+                root.cancel();
+            }
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону — отмена.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+        TouchArea {
+            clicked => { root.cancel(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 47.png (~545 DIP); в ТЗ R47 указано
+                // ~420 — расхождение в пользу эталона (как в R29–R46).
+                width: 545px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Добавить сайт";
+                VerticalLayout {
+                    spacing: 12px;
+                    // Заголовок 19 Semibold.
+                    Text {
+                        text: "Добавить сайт";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 19px;
+                        font-weight: 600;
+                    }
+                    if !root.preview : VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Название";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                        }
+                        Rectangle {
+                            height: Palette.field-height;
+                            border-radius: Palette.radius-control;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            border-width: Palette.border-width;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                alignment: LayoutAlignment.start;
+                                name-input := LineEdit {
+                                    text: root.name;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    edited => { root.name-edited(name-input.text); }
+                                }
+                            }
+                        }
+                        if root.name-error != "" : Text {
+                            text: root.name-error;
+                            color: dark ? Palette.dark-error : Palette.light-error;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Домен";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                        }
+                        Rectangle {
+                            height: Palette.field-height;
+                            border-radius: Palette.radius-control;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            border-width: Palette.border-width;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                alignment: LayoutAlignment.start;
+                                domain-input := LineEdit {
+                                    text: root.domain;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    edited => { root.domain-edited(domain-input.text); }
+                                }
+                            }
+                        }
+                        if root.domain-error != "" : Text {
+                            text: root.domain-error;
+                            color: dark ? Palette.dark-error : Palette.light-error;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Путь";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                        }
+                        ExcSelect {
+                            dark: root.dark;
+                            value: root.path-label;
+                            clicked => { root.path-menu(); }
+                        }
+                        if root.conflict != "" : Text {
+                            text: root.conflict;
+                            color: dark ? Palette.dark-warning : Palette.light-warning;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if root.preview : VerticalLayout {
+                        spacing: 0;
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "Сейчас";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.preview-now;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "После применения";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.preview-after;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    if root.banner != "" : StateBanner {
+                        text: root.banner;
+                        dark: root.dark;
+                        tone: 2;
+                    }
+                    if !root.preview : Divider { dark: root.dark; }
+                    if !root.preview : HorizontalLayout {
+                        alignment: LayoutAlignment.space-between;
+                        Text {
+                            text: "Закрепить на схеме";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Toggle {
+                            dark: root.dark;
+                            on: root.pin;
+                            toggled => { root.toggle-pin(); }
+                        }
+                    }
+                    if !root.preview : Divider { dark: root.dark; }
+                    // Низ: справа outlined «Отмена»/«Назад» и primary.
+                    HorizontalLayout {
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: root.preview ? "Назад" : "Отмена";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => {
+                                if (root.preview) {
+                                    root.preview-back();
+                                } else {
+                                    root.cancel();
+                                }
+                            }
+                        }
+                        if root.preview : ActionButton {
+                            text: root.submitting ? "Применяем…" : "Применить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.submitting;
+                            clicked => { root.apply(); }
+                        }
+                        if !root.preview : ActionButton {
+                            text: root.conflict != "" ? "Перейти к правилу" : "Проверить правило";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.conflict == "" && !root.can-check;
+                            clicked => {
+                                if (root.conflict != "") {
+                                    root.go-rule();
+                                } else {
+                                    root.check();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Переключатель вида экрана «Главная → Схема» (ТЗ R35): четыре сегмента;
 // выбранный — accent-рамка и accent-текст.
 component ViewSwitch inherits Rectangle {
@@ -10393,6 +10662,22 @@ export component AppShell inherits Window {
     in property <bool> s05-menu-open: false;
     in property <string> s05-menu-title: "";
     in property <[string]> s05-menu-actions: [];
+    // Диалог 47 «Добавить сайт» (ТЗ R47): форма и предпросмотр в свойствах.
+    in property <bool> as-open: false;
+    in property <string> as-name: "";
+    in property <string> as-domain: "";
+    in property <string> as-path-label: "";
+    in property <bool> as-pin: false;
+    in property <bool> as-preview: false;
+    in property <string> as-preview-now: "";
+    in property <string> as-preview-after: "";
+    in property <bool> as-submitting: false;
+    in property <string> as-banner: "";
+    in property <string> as-name-error: "";
+    in property <string> as-domain-error: "";
+    in property <string> as-conflict: "";
+    in property <bool> as-can-check: false;
+    in property <bool> as-path-menu-open: false;
     // Экран 06 «Серверы VPN».
     in property <bool> show-06: false;
     in property <[string]> s06-names: [];
@@ -10641,6 +10926,18 @@ export component AppShell inherits Window {
     callback s05-menu-chosen(int);
     callback s05-menu-close();
     callback s05-toggle-scheme();
+    callback s05-add-site();
+    callback as-cancel();
+    callback as-name-edited(string);
+    callback as-domain-edited(string);
+    callback as-path-menu();
+    callback as-path-pick(int);
+    callback as-path-menu-close();
+    callback as-toggle-pin();
+    callback as-check();
+    callback as-preview-back();
+    callback as-apply();
+    callback as-go-rule();
     callback s06-auto-toggled();
     callback s07-row-picked(int);
     callback s07-install();
@@ -11074,6 +11371,7 @@ export component AppShell inherits Window {
                     action-picked(idx) => { root.s05-action-picked(idx); }
                     toggle-scheme => { root.s05-toggle-scheme(); }
                     soon => { root.soon(); }
+                    add-site => { root.s05-add-site(); }
                 }
                 if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && root.show-06 : Screen06 {
                     dark: root.dark;
@@ -11718,6 +12016,22 @@ export component AppShell inherits Window {
         action(idx) => { root.exc-conn-pick(idx); }
         close-requested => { root.exc-menu-close(); }
     }
+    // Меню «Путь» диалога 47 (ТЗ R47).
+    Modal {
+        title: "Путь";
+        button-texts: ["Автоматически", "Напрямую", "Без VPN", "Только VPN", "Мост Telegram"];
+        open: root.as-path-menu-open;
+        dark: root.dark;
+        Text {
+            text: "Как подключать сайт.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.as-path-pick(idx); }
+        close-requested => { root.as-path-menu-close(); }
+    }
     // Экран 30 (ТЗ R39): поверх всех слоёв — диалог «Переход на игровой профиль».
     ProfileSwitchDialog {
         dark: root.dark;
@@ -11826,5 +12140,33 @@ export component AppShell inherits Window {
         collapse => { root.ud-collapse(); }
         retry => { root.ud-retry(); }
         close-error => { root.ud-close(); }
+    }
+    // Экран 47 (ТЗ R47): поверх всех слоёв — «Добавить сайт» поверх экрана
+    // 05; клик по фону и Esc — отмена без изменений.
+    AddSiteDialog {
+        dark: root.dark;
+        open: root.as-open;
+        name: root.as-name;
+        domain: root.as-domain;
+        path-label: root.as-path-label;
+        pin: root.as-pin;
+        preview: root.as-preview;
+        preview-now: root.as-preview-now;
+        preview-after: root.as-preview-after;
+        submitting: root.as-submitting;
+        banner: root.as-banner;
+        name-error: root.as-name-error;
+        domain-error: root.as-domain-error;
+        conflict: root.as-conflict;
+        can-check: root.as-can-check;
+        cancel => { root.as-cancel(); }
+        name-edited(text) => { root.as-name-edited(text); }
+        domain-edited(text) => { root.as-domain-edited(text); }
+        path-menu => { root.as-path-menu(); }
+        toggle-pin => { root.as-toggle-pin(); }
+        check => { root.as-check(); }
+        preview-back => { root.as-preview-back(); }
+        apply => { root.as-apply(); }
+        go-rule => { root.as-go-rule(); }
     }
 }
