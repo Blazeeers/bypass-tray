@@ -8190,6 +8190,9 @@ component VpnPromptDialog inherits FocusScope {
 component ExcSelect inherits Rectangle {
     in property <bool> dark;
     in property <string> value;
+    // Приглушённое значение (экран 44: «Применить профиль» — только для
+    // явно разрешённых, A5).
+    in property <bool> dimmed: false;
     callback clicked();
     height: Palette.field-height;
     border-radius: Palette.radius-control;
@@ -8203,7 +8206,9 @@ component ExcSelect inherits Rectangle {
         alignment: LayoutAlignment.start;
         Text {
             text: root.value;
-            color: dark ? Palette.dark-text : Palette.light-text;
+            color: root.dimmed
+                ? (dark ? Palette.dark-text-secondary : Palette.light-text-secondary)
+                : (dark ? Palette.dark-text : Palette.light-text);
             font-family: "Segoe UI";
             font-size: 15px;
             vertical-alignment: center;
@@ -8218,6 +8223,205 @@ component ExcSelect inherits Rectangle {
     }
     TouchArea {
         clicked => { root.clicked(); }
+    }
+}
+
+// Диалог 44 «Создать сценарий» (ТЗ R44, эталон 44.png): поверх затемнённого
+// экрана 28 (~55%). Клик по фону и Esc — отмена без изменений (A2); новые
+// сценарии всегда выключены (A5); «Обзор ...» — локальный мини-список.
+component CreateScenarioDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> event;
+    in property <string> value;
+    in property <string> value-label;
+    in property <bool> program: false;
+    in property <string> profile;
+    in property <string> action;
+    in property <bool> return-on;
+    in property <string> error;
+    in property <bool> picker-open;
+    in property <[string]> programs: [];
+    callback cancel();
+    callback save();
+    callback event-cycle();
+    callback profile-cycle();
+    callback action-cycle();
+    callback toggle-return();
+    callback value-edited(string);
+    callback browse();
+    callback pick(int);
+    callback picker-close();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc закрывает пикер, иначе модалку без изменений (A2).
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            if (root.picker-open) {
+                root.picker-close();
+            } else {
+                root.cancel();
+            }
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону — отмена.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+        TouchArea {
+            clicked => { root.cancel(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 44.png (~545 DIP); в ТЗ R44 указано
+                // ~420 — расхождение в пользу эталона (как в R29–R43).
+                width: 545px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Создать сценарий";
+                VerticalLayout {
+                    spacing: 12px;
+                    // Заголовок 19 Semibold.
+                    Text {
+                        text: "Создать сценарий";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 19px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Событие";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    ExcSelect {
+                        dark: root.dark;
+                        value: root.event;
+                        clicked => { root.event-cycle(); }
+                    }
+                    Text {
+                        text: root.value-label;
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    // Поле значения: у событий с программой — LineEdit и
+                    // outlined «Обзор ...» в той же рамке, иначе простое поле.
+                    Rectangle {
+                        height: Palette.field-height;
+                        border-radius: Palette.radius-control;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-border : Palette.light-border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 6px;
+                            spacing: 8px;
+                            alignment: LayoutAlignment.start;
+                            value-input := LineEdit {
+                                text: root.value;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                edited => { root.value-edited(value-input.text); }
+                            }
+                            if root.program : ActionButton {
+                                text: "Обзор ...";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 32px;
+                                clicked => { root.browse(); }
+                            }
+                        }
+                    }
+                    if root.error != "": Text {
+                        text: root.error;
+                        color: dark ? Palette.dark-error : Palette.light-error;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Профиль";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    ExcSelect {
+                        dark: root.dark;
+                        value: root.profile;
+                        clicked => { root.profile-cycle(); }
+                    }
+                    Text {
+                        text: "Действие";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    ExcSelect {
+                        dark: root.dark;
+                        value: root.action;
+                        dimmed: root.action == "Применить профиль";
+                        clicked => { root.action-cycle(); }
+                    }
+                    Row {
+                        dark: root.dark;
+                        title: "Вернуть предыдущий профиль";
+                        Toggle {
+                            dark: root.dark;
+                            on: root.return-on;
+                            toggled => { root.toggle-return(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    // Низ: справа outlined «Отмена» и primary «Сохранить».
+                    HorizontalLayout {
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Отмена";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.cancel(); }
+                        }
+                        ActionButton {
+                            text: "Сохранить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.error != "";
+                            clicked => { root.save(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Мини-список «Обзор ...»: программы-заглушки (локально).
+    Modal {
+        title: "Обзор программ";
+        button-texts: root.programs;
+        open: root.picker-open;
+        dark: root.dark;
+        Text {
+            text: "Установленные программы-заглушки.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.pick(idx); }
+        close-requested => { root.picker-close(); }
     }
 }
 
@@ -9625,6 +9829,19 @@ export component AppShell inherits Window {
     in property <string> s28-profile: "";
     in property <bool> s28-return: false;
     in property <string> s28-banner: "";
+    // Диалог 44 «Создать сценарий» (ТЗ R44): форма поверх экрана 28;
+    // «Обзор ...» — мини-список программ-заглушек.
+    in property <bool> cs-open: false;
+    in property <string> cs-event: "";
+    in property <string> cs-value: "";
+    in property <string> cs-value-label: "";
+    in property <bool> cs-program: false;
+    in property <string> cs-profile: "";
+    in property <string> cs-action: "";
+    in property <bool> cs-return: false;
+    in property <string> cs-error: "";
+    in property <bool> cs-picker-open: false;
+    in property <[string]> cs-programs: [];
     // Экран 33 «Добро пожаловать» (ТЗ R29): модалка первого запуска.
     in property <bool> welcome-visible: false;
     in property <bool> welcome-autostart: false;
@@ -9880,6 +10097,16 @@ export component AppShell inherits Window {
     callback s28-profile-cycle();
     callback s28-toggle-return();
     callback s28-save();
+    callback cs-cancel();
+    callback cs-save();
+    callback cs-event-cycle();
+    callback cs-profile-cycle();
+    callback cs-action-cycle();
+    callback cs-toggle-return();
+    callback cs-value-edited(string);
+    callback cs-browse();
+    callback cs-pick(int);
+    callback cs-picker-close();
     callback welcome-close-later();
     callback welcome-go-home();
     callback welcome-open-picker();
@@ -11021,5 +11248,31 @@ export component AppShell inherits Window {
         banner: root.rule-preview-banner;
         back => { root.rule-preview-back(); }
         create => { root.rule-preview-create(); }
+    }
+    // Экран 44 (ТЗ R44): поверх всех слоёв — «Создать сценарий» поверх
+    // экрана 28; клик по фону и Esc — отмена без изменений.
+    CreateScenarioDialog {
+        dark: root.dark;
+        open: root.cs-open;
+        event: root.cs-event;
+        value: root.cs-value;
+        value-label: root.cs-value-label;
+        program: root.cs-program;
+        profile: root.cs-profile;
+        action: root.cs-action;
+        return-on: root.cs-return;
+        error: root.cs-error;
+        picker-open: root.cs-picker-open;
+        programs: root.cs-programs;
+        cancel => { root.cs-cancel(); }
+        save => { root.cs-save(); }
+        event-cycle => { root.cs-event-cycle(); }
+        profile-cycle => { root.cs-profile-cycle(); }
+        action-cycle => { root.cs-action-cycle(); }
+        toggle-return => { root.cs-toggle-return(); }
+        value-edited(text) => { root.cs-value-edited(text); }
+        browse => { root.cs-browse(); }
+        pick(idx) => { root.cs-pick(idx); }
+        picker-close => { root.cs-picker-close(); }
     }
 }

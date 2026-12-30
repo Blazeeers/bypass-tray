@@ -4202,7 +4202,8 @@ pub fn screen_28_catalogs(fixture: &Value) -> (Vec<String>, Vec<String>, Vec<Str
 }
 
 /// Строка списка из сохранённого сценария: заголовок — из каталога
-/// фикстуры по id (неизвестный id — сам id), подпись пересчитана.
+/// фикстуры по id (сценарий, созданный на экране 44, — «Новый сценарий»),
+/// подпись пересчитана.
 fn screen_28_item(fixture: &Value, scenario: &crate::scenarios::StoredScenario) -> ScenarioItem {
     let title = fixture["scenarios"]
         .as_array()
@@ -4212,7 +4213,7 @@ fn screen_28_item(fixture: &Value, scenario: &crate::scenarios::StoredScenario) 
                     .then(|| item["title"].as_str().unwrap_or_default().to_string())
             })
         })
-        .unwrap_or_else(|| scenario.id.clone());
+        .unwrap_or_else(|| "Новый сценарий".to_string());
     ScenarioItem {
         id: scenario.id.clone(),
         title,
@@ -4295,7 +4296,21 @@ fn screen_28_sync_selected(data: &mut Screen28Data) {
 /// Начальное состояние: сохранённые сценарии либо дефолт фикстуры;
 /// повреждённый файл — дефолт и баннер восстановления.
 pub fn screen_28_init(fixture: &Value, path: &std::path::Path) -> Screen28Data {
-    let (triggers, actions, profiles) = screen_28_catalogs(fixture);
+    let (fixture_triggers, fixture_actions, profiles) = screen_28_catalogs(fixture);
+    // Каталог формы 44 добавляется к известным: сценарии, сохранённые из
+    // формы, не должны отбрасываться при чтении файла.
+    let mut triggers = fixture_triggers;
+    for event in NEW_SCENARIO_EVENTS {
+        if !triggers.iter().any(|trigger| trigger == event) {
+            triggers.push(event.to_string());
+        }
+    }
+    let mut actions = fixture_actions;
+    for action in NEW_SCENARIO_ACTIONS {
+        if !actions.iter().any(|known| known == action) {
+            actions.push(action.to_string());
+        }
+    }
     let triggers: Vec<&str> = triggers.iter().map(String::as_str).collect();
     let actions: Vec<&str> = actions.iter().map(String::as_str).collect();
     let profiles: Vec<&str> = profiles.iter().map(String::as_str).collect();
@@ -4430,6 +4445,201 @@ pub fn screen_28_save(data: &mut Screen28Data, path: &std::path::Path) -> std::i
     data.toast = "Сохранено".to_string();
     data.toast_at = Some(std::time::Instant::now());
     data.dirty = false;
+    Ok(())
+}
+
+// ---- Экран 44 «Создать сценарий» (ТЗ R44) ----
+// Модалка поверх экрана 28: событие → действие «предложить»; новые
+// сценарии всегда выключены (A5); хранение локальное (scenarios.json R28);
+// сетевых команд нет.
+
+/// Каталог формы 44: события и действия (профили — каталог фикстуры 28).
+pub const NEW_SCENARIO_EVENTS: [&str; 5] = [
+    "Запуск программы",
+    "Закрытие программы",
+    "Подключение к сети",
+    "Расписание",
+    "Горячая клавиша",
+];
+pub const NEW_SCENARIO_ACTIONS: [&str; 2] = ["Предложить переключение", "Применить профиль"];
+/// Программы-заглушки для «Обзор ...» (локальный мини-список).
+pub const NEW_SCENARIO_PROGRAMS: [&str; 4] = ["OBS Studio", "Steam", "Discord", "Браузер"];
+
+/// Форма «Создать сценарий»: событие, значение поля события, профиль,
+/// действие, тумблер «вернуть предыдущий», ошибка валидации и пикер.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewScenarioForm {
+    pub open: bool,
+    pub event_kind: String,
+    pub program: String,
+    pub network: String,
+    pub time: String,
+    pub hotkey: String,
+    pub profile: String,
+    pub action: String,
+    pub return_prev: bool,
+    pub error: String,
+    pub picker_open: bool,
+}
+
+/// Открыть диалог с эталонными значениями (44.png): событие «Запуск
+/// программы», программа «OBS Studio», профиль «Стриминг», действие
+/// «Предложить переключение», тумблер включён.
+pub fn new_scenario_form_open() -> NewScenarioForm {
+    NewScenarioForm {
+        open: true,
+        event_kind: NEW_SCENARIO_EVENTS[0].to_string(),
+        program: "OBS Studio".to_string(),
+        profile: "Стриминг".to_string(),
+        action: NEW_SCENARIO_ACTIONS[0].to_string(),
+        return_prev: true,
+        ..Default::default()
+    }
+}
+
+/// Закрыть без изменений (отмена/Esc/клик по фону).
+pub fn new_scenario_form_close(form: &mut NewScenarioForm) {
+    *form = NewScenarioForm::default();
+}
+
+/// Подпись поля значения: у событий с программой — «Программа», у
+/// остальных — «Сеть»/«Время»/«Клавиши».
+pub fn new_scenario_value_label(event: &str) -> &'static str {
+    match event {
+        "Запуск программы" | "Закрытие программы" => "Программа",
+        "Подключение к сети" => "Сеть",
+        "Расписание" => "Время",
+        _ => "Клавиши",
+    }
+}
+
+/// Текущее значение поля события (программа/сеть/время/клавиши).
+pub fn new_scenario_value(form: &NewScenarioForm) -> String {
+    match form.event_kind.as_str() {
+        "Запуск программы" | "Закрытие программы" => {
+            form.program.clone()
+        }
+        "Подключение к сети" => form.network.clone(),
+        "Расписание" => form.time.clone(),
+        _ => form.hotkey.clone(),
+    }
+}
+
+/// Записать значение поля события (LineEdit «edited»).
+pub fn new_scenario_set_value(form: &mut NewScenarioForm, value: &str) {
+    match form.event_kind.as_str() {
+        "Запуск программы" | "Закрытие программы" => {
+            form.program = value.to_string()
+        }
+        "Подключение к сети" => form.network = value.to_string(),
+        "Расписание" => form.time = value.to_string(),
+        _ => form.hotkey = value.to_string(),
+    }
+    form.error = new_scenario_validate(form);
+}
+
+/// Циклическая смена поля-выбора формы (как [`screen_28_cycle`]).
+fn new_scenario_cycle(
+    form: &mut NewScenarioForm,
+    options: &[&str],
+    current: &str,
+    set: impl Fn(&mut NewScenarioForm, String),
+) {
+    if options.is_empty() {
+        return;
+    }
+    let index = options
+        .iter()
+        .position(|option| *option == current)
+        .unwrap_or(0);
+    set(form, options[(index + 1) % options.len()].to_string());
+    form.error = new_scenario_validate(form);
+}
+
+/// Поле «Событие»: следующее событие каталога.
+pub fn new_scenario_cycle_event(form: &mut NewScenarioForm) {
+    let current = form.event_kind.clone();
+    new_scenario_cycle(form, &NEW_SCENARIO_EVENTS, &current, |form, value| {
+        form.event_kind = value
+    });
+}
+
+/// Поле «Профиль»: следующий профиль каталога фикстуры 28.
+pub fn new_scenario_cycle_profile(form: &mut NewScenarioForm) {
+    let profiles = screen_28_catalogs(&crate::fixtures::screen_28()).2;
+    let profiles: Vec<&str> = profiles.iter().map(String::as_str).collect();
+    let current = form.profile.clone();
+    new_scenario_cycle(form, &profiles, &current, |form, value| {
+        form.profile = value
+    });
+}
+
+/// Поле «Действие»: следующее действие каталога.
+pub fn new_scenario_cycle_action(form: &mut NewScenarioForm) {
+    let current = form.action.clone();
+    new_scenario_cycle(form, &NEW_SCENARIO_ACTIONS, &current, |form, value| {
+        form.action = value
+    });
+}
+
+/// Валидация: пустое значение поля события — ошибка под полем (кнопка
+/// «Сохранить» блокируется); иначе пусто.
+pub fn new_scenario_validate(form: &NewScenarioForm) -> String {
+    if new_scenario_value(form).trim().is_empty() {
+        let label = match form.event_kind.as_str() {
+            "Подключение к сети" => "сеть",
+            "Расписание" => "время",
+            "Горячая клавиша" => "клавиши",
+            _ => "программу",
+        };
+        return format!("Укажите {label}");
+    }
+    String::new()
+}
+
+/// «Сохранить»: сценарий выключен (A5), подпись из полей, id — uuid v4,
+/// priority по порядку; строка добавляется в список и выбирается, файл
+/// пишется атомарно, тост 3 с. Ошибка валидации — без изменений.
+pub fn new_scenario_save(
+    form: &NewScenarioForm,
+    data: &mut Screen28Data,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    let error = new_scenario_validate(form);
+    if !error.is_empty() {
+        return Ok(());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let scenario = crate::scenarios::new_from_form(
+        &id,
+        (data.items.len() + 1) as u64,
+        &form.event_kind,
+        &form.action,
+        &form.profile,
+        form.return_prev,
+    );
+    let caption = crate::scenarios::build_caption(
+        &form.event_kind,
+        &new_scenario_value(form),
+        &form.action,
+        &form.profile,
+    );
+    data.items.push(ScenarioItem {
+        id: scenario.id,
+        title: "Новый сценарий".to_string(),
+        caption,
+        enabled: scenario.enabled,
+        trigger: scenario.trigger,
+        action: scenario.action,
+        profile: scenario.profile,
+        return_prev: scenario.return_prev,
+        selected: false,
+    });
+    data.selected = data.items.len() - 1;
+    screen_28_sync_selected(data);
+    crate::scenarios::save_atomic(path, &screen_28_store(data))?;
+    data.toast = "Сценарий создан. Включите его в списке.".to_string();
+    data.toast_at = Some(std::time::Instant::now());
     Ok(())
 }
 
@@ -7893,6 +8103,126 @@ mod tests {
         assert_eq!(shared.screen28.toast, "Сохранено");
         assert!(shared.queue.is_empty(), "экран 28 не шлёт намерений");
         assert!(shared.pending.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Форма 44 при открытии — эталонные значения 44.png: событие «Запуск
+    /// программы», «OBS Studio», «Стриминг», «Предложить переключение»,
+    /// тумблер включён, ошибки нет.
+    #[test]
+    fn new_scenario_form_open_defaults() {
+        let form = new_scenario_form_open();
+        assert!(form.open);
+        assert_eq!(form.event_kind, "Запуск программы");
+        assert_eq!(form.program, "OBS Studio");
+        assert_eq!(form.profile, "Стриминг");
+        assert_eq!(form.action, "Предложить переключение");
+        assert!(form.return_prev);
+        assert!(form.error.is_empty());
+        assert!(!form.picker_open);
+    }
+
+    /// Смена события переключает поле значения: «Подключение к сети» —
+    /// строка «Сеть», значение пишется в `network`; программа сохраняется.
+    #[test]
+    fn new_scenario_event_switches_value_field() {
+        let mut form = new_scenario_form_open();
+        new_scenario_cycle_event(&mut form);
+        new_scenario_cycle_event(&mut form);
+        assert_eq!(form.event_kind, "Подключение к сети");
+        assert_eq!(new_scenario_value_label(&form.event_kind), "Сеть");
+        new_scenario_set_value(&mut form, "Рабочая сеть");
+        assert_eq!(form.network, "Рабочая сеть");
+        assert_eq!(form.program, "OBS Studio");
+        assert!(form.error.is_empty());
+    }
+
+    /// Валидация: пустое значение поля события — ошибка, заполненное — нет.
+    #[test]
+    fn new_scenario_validate() {
+        let mut form = new_scenario_form_open();
+        assert!(form.error.is_empty());
+        new_scenario_set_value(&mut form, "");
+        assert_eq!(form.error, "Укажите программу");
+        new_scenario_set_value(&mut form, "Steam");
+        assert!(form.error.is_empty());
+        new_scenario_cycle_event(&mut form);
+        new_scenario_cycle_event(&mut form);
+        assert_eq!(form.error, "Укажите сеть");
+    }
+
+    /// Циклические поля-выборы замыкаются на каталогах.
+    #[test]
+    fn new_scenario_cycles_wrap() {
+        let mut form = new_scenario_form_open();
+        for _ in 0..5 {
+            new_scenario_cycle_event(&mut form);
+        }
+        assert_eq!(form.event_kind, NEW_SCENARIO_EVENTS[0]);
+        new_scenario_cycle_action(&mut form);
+        assert_eq!(form.action, "Применить профиль");
+        new_scenario_cycle_action(&mut form);
+        assert_eq!(form.action, "Предложить переключение");
+        new_scenario_cycle_profile(&mut form);
+        assert_eq!(form.profile, "Игровой");
+        new_scenario_set_value(&mut form, "OBS Studio");
+    }
+
+    /// «Сохранить» добавляет выключенный сценарий, выбирает его, пишет
+    /// файл и ставит тост; подпись — из полей формы.
+    #[test]
+    fn new_scenario_save_appends_disabled() {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-model-44-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("scenarios.json");
+        let mut data = screen_28_fixture();
+        let form = new_scenario_form_open();
+        new_scenario_save(&form, &mut data, &path).unwrap();
+        assert_eq!(data.items.len(), 4);
+        let last = data.items.last().unwrap();
+        assert!(!last.enabled);
+        assert_eq!(last.title, "Новый сценарий");
+        assert_eq!(last.caption, "OBS Studio → предложить Стриминг");
+        assert_eq!(data.selected, 3);
+        assert!(last.selected);
+        assert_eq!(data.toast, "Сценарий создан. Включите его в списке.");
+        assert!(data.toast_at.is_some());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("Запуск программы"));
+        assert!(text.contains("\"enabled\":false"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Чтение файла после сохранения формы 44 не отбрасывает новый
+    /// сценарий (каталог формы в известном списке), заголовок — «Новый
+    /// сценарий».
+    #[test]
+    fn screen_28_init_keeps_r44_scenario() {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-model-44r-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("scenarios.json");
+        let mut data = screen_28_fixture();
+        let form = new_scenario_form_open();
+        new_scenario_save(&form, &mut data, &path).unwrap();
+        let fixture = fixtures::screen_28();
+        let reloaded = screen_28_init(&fixture, &path);
+        assert_eq!(reloaded.items.len(), 4);
+        assert_eq!(reloaded.items[3].title, "Новый сценарий");
+        assert!(!reloaded.items[3].enabled);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

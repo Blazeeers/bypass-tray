@@ -671,6 +671,28 @@ pub fn apply_screen_28(ui: &AppShell, data: &model::Screen28Data) {
     ui.set_s28_banner(data.banner.clone().into());
 }
 
+/// Данные диалога 44 из модели в свойства Slint (capture и опрос).
+pub fn apply_create_scenario(ui: &AppShell, form: &model::NewScenarioForm) {
+    ui.set_cs_open(form.open);
+    ui.set_cs_event(form.event_kind.clone().into());
+    ui.set_cs_value(model::new_scenario_value(form).into());
+    ui.set_cs_value_label(model::new_scenario_value_label(&form.event_kind).into());
+    ui.set_cs_program(matches!(
+        form.event_kind.as_str(),
+        "Запуск программы" | "Закрытие программы"
+    ));
+    ui.set_cs_profile(form.profile.clone().into());
+    ui.set_cs_action(form.action.clone().into());
+    ui.set_cs_return(form.return_prev);
+    ui.set_cs_error(form.error.clone().into());
+    ui.set_cs_picker_open(form.picker_open);
+    let programs: Vec<slint::SharedString> = model::NEW_SCENARIO_PROGRAMS
+        .iter()
+        .map(|program| (*program).into())
+        .collect();
+    ui.set_cs_programs(programs.as_slice().into());
+}
+
 /// Тексты экрана 33 (ТЗ R29) из фикстуры в свойства Slint (capture и старт).
 pub fn apply_welcome_texts(ui: &AppShell) {
     let fixture = fixtures::screen_33();
@@ -2251,7 +2273,7 @@ fn main() {
     // в `%LOCALAPPDATA%\BypassTray\scenarios.json`; сетевых команд нет.
     let shared_s28 = Arc::clone(&shared);
     ui.on_s28_create(move || {
-        shared_s28.lock().unwrap().toast = "Скоро".to_string();
+        shared_s28.lock().unwrap().new_scenario = model::new_scenario_form_open();
     });
     let shared_s28 = Arc::clone(&shared);
     ui.on_s28_select(move |index| {
@@ -2297,6 +2319,63 @@ fn main() {
             Ok(()) => shared.toast = shared.screen28.toast.clone(),
             Err(error) => shared.toast = format!("Не удалось сохранить: {error}"),
         }
+    });
+    // Диалог 44 «Создать сценарий» (ТЗ R44): поверх экрана 28; сохранение
+    // локальное (scenarios.json), сетевых команд нет.
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_cancel(move || {
+        model::new_scenario_form_close(&mut shared_cs.lock().unwrap().new_scenario);
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_save(move || {
+        let path = scenarios::default_path();
+        let mut shared = shared_cs.lock().unwrap();
+        let form = shared.new_scenario.clone();
+        match model::new_scenario_save(&form, &mut shared.screen28, &path) {
+            Ok(()) => {
+                shared.toast = shared.screen28.toast.clone();
+                model::new_scenario_form_close(&mut shared.new_scenario);
+            }
+            Err(error) => shared.toast = format!("Не удалось сохранить: {error}"),
+        }
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_event_cycle(move || {
+        model::new_scenario_cycle_event(&mut shared_cs.lock().unwrap().new_scenario);
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_profile_cycle(move || {
+        model::new_scenario_cycle_profile(&mut shared_cs.lock().unwrap().new_scenario);
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_action_cycle(move || {
+        model::new_scenario_cycle_action(&mut shared_cs.lock().unwrap().new_scenario);
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_toggle_return(move || {
+        let form = &mut shared_cs.lock().unwrap().new_scenario;
+        form.return_prev = !form.return_prev;
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_value_edited(move |text| {
+        model::new_scenario_set_value(&mut shared_cs.lock().unwrap().new_scenario, &text);
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_browse(move || {
+        shared_cs.lock().unwrap().new_scenario.picker_open = true;
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_pick(move |index| {
+        let mut shared = shared_cs.lock().unwrap();
+        if let Some(program) = model::NEW_SCENARIO_PROGRAMS.get(index.max(0) as usize) {
+            shared.new_scenario.program = program.to_string();
+            shared.new_scenario.error = model::new_scenario_validate(&shared.new_scenario);
+        }
+        shared.new_scenario.picker_open = false;
+    });
+    let shared_cs = Arc::clone(&shared);
+    ui.on_cs_picker_close(move || {
+        shared_cs.lock().unwrap().new_scenario.picker_open = false;
     });
     // Экран 33 (ТЗ R29): «Открыть главную» — отметка атомарно, модалка
     // закрыта, переход Главная→Схема; «Настроить позже» — отметка, остаться
@@ -3161,6 +3240,8 @@ fn main() {
                 ui.set_why_animate(shared.settings.motion_idx != 2);
                 // Диалог 43 (ТЗ R43): предпросмотр правила перед копией.
                 apply_rule_preview(&ui, &shared.rule_preview);
+                // Диалог 44 (ТЗ R44): «Создать сценарий» поверх экрана 28.
+                apply_create_scenario(&ui, &shared.new_scenario);
                 // Диалог 30 (ТЗ R39): подтверждение перехода на профиль
                 // поверх экрана 03; ack ставит закрытие/баннер/тост.
                 apply_profile_switch(&ui, &shared.profile_switch);

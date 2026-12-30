@@ -17,6 +17,8 @@ serde = { workspace = true }
 # повторяет эталон; serde_json по умолчанию сортирует ключи).
 serde_json = { workspace = true, features = ["preserve_order"] }
 tokio = { workspace = true }
+# Экран 44 «Создать сценарий» (ТЗ R44): id нового сценария — uuid v4.
+uuid = { workspace = true }
 slint = { version = "1.19.1", default-features = false, features = [
     "compat-1-2",
     "std",

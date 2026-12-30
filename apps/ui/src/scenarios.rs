@@ -168,6 +168,47 @@ pub fn new_scenario(id: &str, priority: u64) -> StoredScenario {
     }
 }
 
+/// Новый сценарий из формы экрана 44 (ТЗ R44): по умолчанию выключен
+/// (A5: новые всегда выключены), триггер/действие — строки каталога формы.
+pub fn new_from_form(
+    id: &str,
+    priority: u64,
+    trigger: &str,
+    action: &str,
+    profile: &str,
+    return_prev: bool,
+) -> StoredScenario {
+    StoredScenario {
+        id: id.to_string(),
+        enabled: false,
+        trigger: trigger.to_string(),
+        action: action.to_string(),
+        profile: profile.to_string(),
+        return_prev,
+        priority,
+    }
+}
+
+/// Подпись строки для формы экрана 44: «{событие} → {действие} {профиль}»;
+/// у событий с программой подлежащее — имя программы, у остальных — как в
+/// [`caption`] («При подключении», «По расписанию», «По горячей клавише»).
+pub fn build_caption(event: &str, value: &str, action: &str, profile: &str) -> String {
+    let subject = match event {
+        "Запуск программы" | "Закрытие программы" => {
+            value.to_string()
+        }
+        "Подключение к сети" => "При подключении".to_string(),
+        "Расписание" => "По расписанию".to_string(),
+        "Горячая клавиша" => "По горячей клавише".to_string(),
+        other => other.to_string(),
+    };
+    let verb = match action {
+        "Применить профиль" => "применить",
+        _ => "предложить",
+    };
+    format!("{subject} → {verb} {profile}")
+}
+
 /// Подпись строки списка: «{триггер} → {действие} {профиль}»; триггеры
 /// сокращаются («Запущена OBS Studio» → «OBS запущен»), действие — глаголом.
 pub fn caption(trigger: &str, action: &str, profile: &str) -> String {
@@ -340,5 +381,133 @@ mod tests {
         let scenario = new_scenario("custom", 4);
         assert!(!scenario.enabled);
         assert_eq!(scenario.priority, 4);
+    }
+
+    /// Сценарий из формы 44 (A5): выключен, поля как в форме.
+    #[test]
+    fn new_from_form_disabled() {
+        let scenario = new_from_form(
+            "id-1",
+            4,
+            "Запуск программы",
+            "Предложить переключение",
+            "Стриминг",
+            true,
+        );
+        assert!(!scenario.enabled);
+        assert_eq!(scenario.priority, 4);
+        assert_eq!(scenario.trigger, "Запуск программы");
+        assert_eq!(scenario.action, "Предложить переключение");
+        assert_eq!(scenario.profile, "Стриминг");
+        assert!(scenario.return_prev);
+    }
+
+    /// Подпись 44: событие с программой — имя программы, глагол действия.
+    #[test]
+    fn build_caption_program_event() {
+        assert_eq!(
+            build_caption(
+                "Запуск программы",
+                "OBS Studio",
+                "Предложить переключение",
+                "Стриминг"
+            ),
+            "OBS Studio → предложить Стриминг"
+        );
+        assert_eq!(
+            build_caption(
+                "Закрытие программы",
+                "Steam",
+                "Применить профиль",
+                "Игровой"
+            ),
+            "Steam → применить Игровой"
+        );
+    }
+
+    /// Подпись 44: сеть/расписание/клавиша — подлежащее как в `caption`.
+    #[test]
+    fn build_caption_other_events() {
+        assert_eq!(
+            build_caption(
+                "Подключение к сети",
+                "Рабочая сеть",
+                "Предложить переключение",
+                "Рабочий"
+            ),
+            "При подключении → предложить Рабочий"
+        );
+        assert_eq!(
+            build_caption(
+                "Расписание",
+                "09:00",
+                "Предложить переключение",
+                "Повседневный"
+            ),
+            "По расписанию → предложить Повседневный"
+        );
+        assert_eq!(
+            build_caption(
+                "Горячая клавиша",
+                "Ctrl+Alt+G",
+                "Предложить переключение",
+                "Игровой"
+            ),
+            "По горячей клавише → предложить Игровой"
+        );
+    }
+
+    /// Roundtrip 44: сценарий из формы переживает запись/чтение файла
+    /// (каталог формы добавлен к известным триггерам/действиям).
+    #[test]
+    fn new_from_form_roundtrip() {
+        let dir = dir();
+        let path = dir.join("scenarios.json");
+        let scenario = new_from_form(
+            "uuid-1",
+            4,
+            "Запуск программы",
+            "Предложить переключение",
+            "Стриминг",
+            true,
+        );
+        let store = ScenarioStore {
+            schema: SCHEMA,
+            scenarios: vec![scenario.clone()],
+        };
+        save_atomic(&path, &store).unwrap();
+        let mut triggers: Vec<String> = TRIGGERS.iter().map(|t| t.to_string()).collect();
+        triggers.push("Запуск программы".to_string());
+        let mut actions: Vec<String> = ACTIONS.iter().map(|a| a.to_string()).collect();
+        actions.push("Предложить переключение".to_string());
+        let triggers: Vec<&str> = triggers.iter().map(String::as_str).collect();
+        let actions: Vec<&str> = actions.iter().map(String::as_str).collect();
+        let (got, restored) = load(&path, &triggers, &actions, &PROFILES, &store);
+        assert!(!restored);
+        assert_eq!(got.scenarios, vec![scenario]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// id нового сценария уникален (uuid v4).
+    #[test]
+    fn new_from_form_unique_id() {
+        let first = new_from_form(
+            &uuid::Uuid::new_v4().to_string(),
+            1,
+            "Расписание",
+            "Предложить переключение",
+            "Стриминг",
+            false,
+        );
+        let second = new_from_form(
+            &uuid::Uuid::new_v4().to_string(),
+            2,
+            "Расписание",
+            "Предложить переключение",
+            "Стриминг",
+            false,
+        );
+        assert_ne!(first.id, second.id);
+        assert_eq!(first.id.len(), 36);
     }
 }
