@@ -127,6 +127,8 @@ pub struct Shared {
     pub screen05_selected: usize,
     pub screen05_menu: Option<usize>,
     pub screen05_show_on_scheme: bool,
+    /// Экран 06 (ТЗ R14): локальный переключатель «Автоматически».
+    pub screen06_auto: bool,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -141,6 +143,7 @@ impl Shared {
             screen05_rows: model::screen_05_rows(),
             screen05_selected: model::SCREEN05_DEFAULT_SELECTED,
             screen05_show_on_scheme: true,
+            screen06_auto: true,
             ..Default::default()
         }
     }

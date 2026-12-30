@@ -18,6 +18,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R11 | ff79a72 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 03 (dark+light), 01/02/40/14/18 | fmt: 0; clippy: 0; test: 176 passed (53 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=28572 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 03` и 01/02/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R12 | ff79a72 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 04 (dark+light), 01/02/03/40/14/18 | fmt: 0; clippy: 0; test: 182 passed (59 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=6620 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 04` и 01/02/03/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R13 | ff79a72 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 05 (dark+light), 01/02/03/04/40/14/18 | fmt: 0; clippy: 0; test: 185 passed (62 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=26392 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 05` и 01/02/03/04/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R14 | d1e30c5 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 06 (dark+light), 01/02/03/04/05/40/14/18 | fmt: 0; clippy: 0; test: 188 passed (65 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39280 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 06` (dark+light) и 01/02/03/04/05/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -200,3 +201,21 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   знак чипа — ▼ (U+25BC), как на экране 04 (R12); поле поиска — `LineEdit`
   из `std-widgets` (у `TextInput` в Slint 1.19 нет `placeholder-text`);
   мини-меню действия — модалка (в эталоне — выпадающее меню у чипа).
+
+Примечания к R14:
+
+- Экран 06 «Серверы VPN»: данные — фикстура (`fixtures::screen_06`), REAL-источника
+  нет: в контракте нет метода списка узлов под эталон (`quality.nodes` отдаёт
+  обезличенные «Узел N» с другими пингами — вид эталона при этом ломается, имена
+  оттуда не брали). Узлы и статусы — по эталону 06.png: основной пинг (точка +
+  акцент), резерв (outlined-чип «62 мс»), «Проверить»/«Повторить» — outlined-
+  кнопки; «Проверить узлы», «+ Добавить», «Обновить» — тост «Скоро».
+- «Автоматически» — локальный переключатель в памяти процесса (`Shared::screen06_auto`);
+  подпись строки меняется на «Вручную» при выключении. Счётчик «1 / 3» подаётся
+  в Slint готовой строкой: интерполяции `\(…)` в Slint 1.19 нет.
+- Правый слот основного пинга обёрнут в `Rectangle` (как у `StatusChip`): вложенный
+  `HorizontalLayout` напрямую в строке software-рендерер не центрирует — точка
+  и текст разъезжались по вертикали.
+- Отклонения от ТЗ/эталона 06.png: ширины колонок 2/3 и 1/3 контента (эталон
+  ≈825/435 при 1360 DIP, ТЗ — 630/330), как на экранах 02/04/05/40 (R10/R12/R13);
+  высота кнопок строк и шапки 36 DIP (как на экране 05).

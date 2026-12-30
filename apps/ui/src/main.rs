@@ -208,6 +208,49 @@ pub fn apply_screen_05(ui: &AppShell, data: &model::Screen05Data) {
     ui.set_s05_show_on_scheme(data.show_on_scheme);
 }
 
+/// Данные экрана 06 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
+    let names: Vec<slint::SharedString> = data
+        .nodes
+        .iter()
+        .map(|node| node.name.clone().into())
+        .collect();
+    ui.set_s06_names(slint::ModelRc::from(names.as_slice()));
+    let subtitles: Vec<slint::SharedString> = data
+        .nodes
+        .iter()
+        .map(|node| node.subtitle.clone().into())
+        .collect();
+    ui.set_s06_subtitles(slint::ModelRc::from(subtitles.as_slice()));
+    // Правый слот: первая ping-строка — основной узел (точка + акцент),
+    // остальные ping — чип; проверить/повторить — outlined-кнопки.
+    let mut kinds: Vec<i32> = Vec::new();
+    let mut texts: Vec<slint::SharedString> = Vec::new();
+    let mut first_ping = true;
+    for node in &data.nodes {
+        match node.status {
+            model::NodeStatus::Ping(ms) => {
+                kinds.push(if first_ping { 0 } else { 1 });
+                first_ping = false;
+                texts.push(format!("{ms} мс").into());
+            }
+            model::NodeStatus::Unchecked => {
+                kinds.push(2);
+                texts.push("Проверить".into());
+            }
+            model::NodeStatus::Unavailable => {
+                kinds.push(3);
+                texts.push("Повторить".into());
+            }
+        }
+    }
+    ui.set_s06_right_kind(slint::ModelRc::from(kinds.as_slice()));
+    ui.set_s06_right_text(slint::ModelRc::from(texts.as_slice()));
+    ui.set_s06_auto(data.auto_select);
+    ui.set_s06_counter(format!("{} / {}", data.ready_count, data.total_count).into());
+    ui.set_s06_subscription(data.subscription_label.clone().into());
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -682,6 +725,14 @@ fn main() {
         shared.screen05_show_on_scheme = !shared.screen05_show_on_scheme;
     });
 
+    // Экран 06 (ТЗ R14): «Автоматически» — локальный переключатель;
+    // остальные кнопки — тост «Скоро» через общий `soon`.
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_auto_toggled(move || {
+        let mut shared = shared_s06.lock().unwrap();
+        shared.screen06_auto = !shared.screen06_auto;
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -740,14 +791,15 @@ fn main() {
                     .map(|value| model::screen_40(&value["link"], &value["session"]))
                     .unwrap_or(false);
                 let screen = nav.screen();
-                let (show40, show14, show18, show01, show02, show03, show04, show05, stub) =
+                let (show40, show14, show18, show01, show02, show03, show04, show05, show06, stub) =
                     match nav.stub.clone() {
-                        Some(stub) => {
-                            (false, false, false, false, false, false, false, false, stub)
-                        }
+                        Some(stub) => (
+                            false, false, false, false, false, false, false, false, false, stub,
+                        ),
                         None => match screen {
                             "40" => (
                                 show_40,
+                                false,
                                 false,
                                 false,
                                 false,
@@ -772,6 +824,7 @@ fn main() {
                                         false,
                                         false,
                                         false,
+                                        false,
                                         String::new(),
                                     )
                                 } else if show_40 {
@@ -784,10 +837,12 @@ fn main() {
                                         false,
                                         false,
                                         false,
+                                        false,
                                         String::new(),
                                     )
                                 } else {
                                     (
+                                        false,
                                         false,
                                         false,
                                         false,
@@ -811,6 +866,7 @@ fn main() {
                                 false,
                                 false,
                                 false,
+                                false,
                                 String::new(),
                             ),
                             "03" => (
@@ -820,6 +876,7 @@ fn main() {
                                 false,
                                 false,
                                 true,
+                                false,
                                 false,
                                 false,
                                 String::new(),
@@ -833,9 +890,23 @@ fn main() {
                                 false,
                                 true,
                                 false,
+                                false,
                                 String::new(),
                             ),
                             "05" => (
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                true,
+                                false,
+                                String::new(),
+                            ),
+                            "06" => (
+                                false,
                                 false,
                                 false,
                                 false,
@@ -855,6 +926,7 @@ fn main() {
                                 false,
                                 false,
                                 false,
+                                false,
                                 String::new(),
                             ),
                             "18" => (
@@ -866,9 +938,11 @@ fn main() {
                                 false,
                                 false,
                                 false,
+                                false,
                                 String::new(),
                             ),
                             _ => (
+                                false,
                                 false,
                                 false,
                                 false,
@@ -888,6 +962,7 @@ fn main() {
                 ui.set_show_03(show03);
                 ui.set_show_04(show04);
                 ui.set_show_05(show05);
+                ui.set_show_06(show06);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1020,6 +1095,12 @@ fn main() {
                         shared.screen05_show_on_scheme,
                     );
                     apply_screen_05(&ui, &data05);
+                }
+                // Данные экрана 06: узлы — локальные (FIXTURE), «Автоматически» —
+                // локальный переключатель; реальных методов списка узлов нет.
+                if show06 {
+                    let data06 = model::screen_06_data(shared.screen06_auto);
+                    apply_screen_06(&ui, &data06);
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

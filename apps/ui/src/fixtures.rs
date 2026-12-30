@@ -174,6 +174,25 @@ pub fn screen_04() -> Value {
     })
 }
 
+/// Данные экрана 06 «Серверы VPN» (FIXTURE, ТЗ R14): узлы со статусами
+/// (порядок как в эталоне), панель выбора узла и подписка. В контракте нет
+/// метода списка узлов под эталон (`quality.nodes` отдаёт обезличенные
+/// «Узел N» без статусов) — источник только здесь.
+pub fn screen_06() -> Value {
+    json!({
+        "nodes": [
+            {"name": "Франкфурт", "subtitle": "VLESS · основной", "status": "ping", "ping_ms": 47},
+            {"name": "Хельсинки", "subtitle": "VLESS · резерв", "status": "ping", "ping_ms": 62},
+            {"name": "Варшава", "subtitle": "Trojan · не проверен", "status": "unchecked"},
+            {"name": "Амстердам", "subtitle": "Недоступен · тайм-аут", "status": "unavailable"}
+        ],
+        "auto_select": true,
+        "ready_count": 1,
+        "total_count": 3,
+        "subscription_label": "Обновлена сегодня"
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -415,6 +434,28 @@ mod tests {
         assert_eq!(profiles03(), profiles03());
         assert_eq!(screen_04(), screen_04());
         assert_eq!(screen_05(), screen_05());
+        assert_eq!(screen_06(), screen_06());
+    }
+
+    /// Фикстура экрана 06: четыре узла в порядке эталона, статусы
+    /// ping/ping/unchecked/unavailable, счётчик «1 / 3», подписка.
+    #[test]
+    fn screen_06_fixture_values() {
+        let fixture = screen_06();
+        let nodes = fixture["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 4);
+        let statuses: Vec<&str> = nodes
+            .iter()
+            .map(|node| node["status"].as_str().unwrap())
+            .collect();
+        assert_eq!(statuses, ["ping", "ping", "unchecked", "unavailable"]);
+        assert_eq!(nodes[0]["name"], json!("Франкфурт"));
+        assert_eq!(nodes[0]["ping_ms"], json!(47));
+        assert_eq!(nodes[1]["ping_ms"], json!(62));
+        assert_eq!(fixture["auto_select"], json!(true));
+        assert_eq!(fixture["ready_count"], json!(1));
+        assert_eq!(fixture["total_count"], json!(3));
+        assert_eq!(fixture["subscription_label"], json!("Обновлена сегодня"));
     }
 
     /// Фикстура экрана 05: пять правил в порядке эталона, у каждого

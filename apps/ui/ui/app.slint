@@ -2479,6 +2479,312 @@ component Screen05 inherits Rectangle {
     }
 }
 
+// Экран 06 «Серверы VPN» (ТЗ R14): панель «Мои серверы» с узлами, панель
+// «Выбор узла» и инфоплашка; строки не выбираются, кнопки — тост «Скоро».
+component Screen06 inherits Rectangle {
+    in property <bool> dark;
+    in property <[string]> names;
+    in property <[string]> subtitles;
+    // Правый слот строки: 0 — точка + акцент (основной пинг), 1 — outlined-чип,
+    // 2 — кнопка «Проверить», 3 — кнопка «Повторить».
+    in property <[int]> right-kind;
+    in property <[string]> right-text;
+    in property <bool> auto-select;
+    in property <string> counter;
+    in property <string> subscription;
+    callback auto-toggled();
+    callback soon();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 24px;
+        // Заголовок и кнопки.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Серверы VPN";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Выберите узел или разрешите ядру выбрать его автоматически.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.center;
+                ActionButton {
+                    text: "Проверить узлы";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    clicked => { root.soon(); }
+                }
+                ActionButton {
+                    text: "+ Добавить";
+                    dark: root.dark;
+                    primary: true;
+                    btn-height: 36px;
+                    clicked => { root.soon(); }
+                }
+            }
+        }
+        // Две колонки: левая «Мои серверы», правая — «Выбор узла» и инфоплашка.
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            // Левая колонка: панель «Мои серверы».
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Мои серверы";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    // Строки узлов: название 15 Semibold, подпись 12 вторичным.
+                    VerticalLayout {
+                        spacing: 0;
+                        for n[idx] in root.names : Rectangle {
+                            height: 64px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 16px;
+                                alignment: LayoutAlignment.space-between;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    alignment: LayoutAlignment.center;
+                                    Text {
+                                        text: n;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: root.subtitles[idx];
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 12px;
+                                    }
+                                }
+                                // Основной пинг: точка + акцентный текст (обёртка
+                                // Rectangle — как у StatusChip: вложенный
+                                // HorizontalLayout в строке не центрируется).
+                                if root.right-kind[idx] == 0 : Rectangle {
+                                    width: ping-line.preferred-width;
+                                    height: 24px;
+                                    ping-line := HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: LayoutAlignment.center;
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 8px;
+                                            border-radius: 4px;
+                                            background: dark ? Palette.dark-accent : Palette.light-accent;
+                                        }
+                                        Text {
+                                            text: root.right-text[idx];
+                                            color: dark ? Palette.dark-accent : Palette.light-accent;
+                                            font-family: "Segoe UI";
+                                            font-size: 13px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                // Резервный пинг: outlined-чип.
+                                if root.right-kind[idx] == 1 : Rectangle {
+                                    height: 28px;
+                                    width: chip-label.preferred-width + 24px;
+                                    border-radius: Palette.radius-control;
+                                    border-width: Palette.border-width;
+                                    border-color: dark ? Palette.dark-border : Palette.light-border;
+                                    chip-label := Text {
+                                        text: root.right-text[idx];
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                // Не проверен / недоступен: outlined-кнопка.
+                                if root.right-kind[idx] >= 2 : ActionButton {
+                                    text: root.right-text[idx];
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 36px;
+                                    clicked => { root.soon(); }
+                                }
+                            }
+                            if idx < root.names.length - 1 : Divider { dark: root.dark; }
+                        }
+                    }
+                }
+            }
+            // Правая колонка: панель «Выбор узла» и инфоплашка.
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Выбор узла";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        // Автоматически: переключатель.
+                        HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            VerticalLayout {
+                                spacing: 4px;
+                                alignment: LayoutAlignment.center;
+                                Text {
+                                    // Подпись следует за переключателем (ТЗ R14).
+                                    text: root.auto-select ? "Автоматически" : "Вручную";
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Из разрешённого списка";
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                }
+                            }
+                            Toggle {
+                                dark: root.dark;
+                                on: root.auto-select;
+                                toggled => { root.auto-toggled(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        // Готовых узлов: счётчик акцентом.
+                        HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            VerticalLayout {
+                                spacing: 4px;
+                                alignment: LayoutAlignment.center;
+                                Text {
+                                    text: "Готовых узлов";
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Один из трёх";
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                }
+                            }
+                            Text {
+                                text: root.counter;
+                                color: dark ? Palette.dark-accent : Palette.light-accent;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        // Подписка: кнопка «Обновить».
+                        HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            VerticalLayout {
+                                spacing: 4px;
+                                alignment: LayoutAlignment.center;
+                                Text {
+                                    text: "Подписка";
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: root.subscription;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                }
+                            }
+                            ActionButton {
+                                text: "Обновить";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.soon(); }
+                            }
+                        }
+                    }
+                }
+                // Инфоплашка: вложенный фон, рамка 1, радиус 10.
+                Rectangle {
+                    border-radius: Palette.radius-control;
+                    background: dark ? Palette.dark-inset : Palette.light-inset;
+                    border-width: Palette.border-width;
+                    border-color: dark ? Palette.dark-border : Palette.light-border;
+                    VerticalLayout {
+                        padding: 16px;
+                        Text {
+                            text: "Новый узел может потребовать перезапуска сеанса. Перед этим появится предупреждение.";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда.
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -2574,6 +2880,15 @@ export component AppShell inherits Window {
     in property <bool> s05-menu-open: false;
     in property <string> s05-menu-title: "";
     in property <[string]> s05-menu-actions: [];
+    // Экран 06 «Серверы VPN».
+    in property <bool> show-06: false;
+    in property <[string]> s06-names: [];
+    in property <[string]> s06-subtitles: [];
+    in property <[int]> s06-right-kind: [];
+    in property <[string]> s06-right-text: [];
+    in property <bool> s06-auto: true;
+    in property <string> s06-counter: "";
+    in property <string> s06-subscription: "";
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -2621,6 +2936,7 @@ export component AppShell inherits Window {
     callback s05-menu-chosen(int);
     callback s05-menu-close();
     callback s05-toggle-scheme();
+    callback s06-auto-toggled();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -2826,7 +3142,19 @@ export component AppShell inherits Window {
                     toggle-scheme => { root.s05-toggle-scheme(); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && root.show-06 : Screen06 {
+                    dark: root.dark;
+                    names: root.s06-names;
+                    subtitles: root.s06-subtitles;
+                    right-kind: root.s06-right-kind;
+                    right-text: root.s06-right-text;
+                    auto-select: root.s06-auto;
+                    counter: root.s06-counter;
+                    subscription: root.s06-subscription;
+                    auto-toggled => { root.s06-auto-toggled(); }
+                    soon => { root.soon(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

@@ -790,6 +790,71 @@ pub fn screen_05_data(
     }
 }
 
+/// Статус VPN-узла (ТЗ R14): пинг в мс, не проверен, недоступен.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeStatus {
+    Ping(u64),
+    Unchecked,
+    Unavailable,
+}
+
+/// VPN-узел экрана 06 (ТЗ R14): название, подпись и статус.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VpnNode {
+    pub name: String,
+    pub subtitle: String,
+    pub status: NodeStatus,
+}
+
+/// Данные экрана 06 «Серверы VPN» для Slint: узлы, переключатель
+/// «Автоматически», счётчик готовых узлов и подписка.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen06Data {
+    pub nodes: Vec<VpnNode>,
+    pub auto_select: bool,
+    pub ready_count: usize,
+    pub total_count: usize,
+    pub subscription_label: String,
+}
+
+/// Строки экрана 06 из фикстуры (порядок как в эталоне).
+pub fn screen_06_rows() -> Vec<VpnNode> {
+    crate::fixtures::screen_06()["nodes"]
+        .as_array()
+        .map(|nodes| {
+            nodes
+                .iter()
+                .map(|node| VpnNode {
+                    name: node["name"].as_str().unwrap_or_default().to_string(),
+                    subtitle: node["subtitle"].as_str().unwrap_or_default().to_string(),
+                    status: match node["status"].as_str() {
+                        Some("ping") => NodeStatus::Ping(node["ping_ms"].as_u64().unwrap_or(0)),
+                        Some("unavailable") => NodeStatus::Unavailable,
+                        // "unchecked" и неизвестные виды — не проверен.
+                        _ => NodeStatus::Unchecked,
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Данные экрана 06: узлы из фикстуры, «Автоматически» — локальный
+/// переключатель, счётчик и подписка — из фикстуры.
+pub fn screen_06_data(auto_select: bool) -> Screen06Data {
+    let fixture = crate::fixtures::screen_06();
+    Screen06Data {
+        nodes: screen_06_rows(),
+        auto_select,
+        ready_count: fixture["ready_count"].as_u64().unwrap_or(0) as usize,
+        total_count: fixture["total_count"].as_u64().unwrap_or(0) as usize,
+        subscription_label: fixture["subscription_label"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+    }
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -1400,6 +1465,33 @@ mod tests {
         assert_eq!(rows[2].action(), "Автоматически");
         // Индекс вне строк — без изменения.
         assert!(!screen_05_set_action(&mut rows, 99, 0));
+    }
+
+    /// Экран 06: четыре узла в порядке эталона, статусы пинг/пинг/
+    /// не проверен/недоступен.
+    #[test]
+    fn screen_06_nodes_and_statuses() {
+        let nodes = screen_06_rows();
+        assert_eq!(nodes.len(), 4);
+        assert_eq!(nodes[0].status, NodeStatus::Ping(47));
+        assert_eq!(nodes[1].status, NodeStatus::Ping(62));
+        assert_eq!(nodes[2].status, NodeStatus::Unchecked);
+        assert_eq!(nodes[3].status, NodeStatus::Unavailable);
+        assert_eq!(nodes[0].name, "Франкфурт");
+        assert_eq!(nodes[3].subtitle, "Недоступен · тайм-аут");
+    }
+
+    /// Экран 06: переключение «Автоматически» проходит в данные, счётчик
+    /// «1 / 3» и подписка из фикстуры.
+    #[test]
+    fn screen_06_auto_and_counter() {
+        let data = screen_06_data(true);
+        assert!(data.auto_select);
+        let data = screen_06_data(false);
+        assert!(!data.auto_select);
+        assert_eq!(data.ready_count, 1);
+        assert_eq!(data.total_count, 3);
+        assert_eq!(data.subscription_label, "Обновлена сегодня");
     }
 
     #[test]
