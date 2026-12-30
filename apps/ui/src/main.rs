@@ -374,6 +374,51 @@ pub fn apply_screen_08(ui: &AppShell, data: &model::Screen08Data) {
     ui.set_s08_install_enabled(!targets.is_empty());
 }
 
+/// Данные экрана 09 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_09(
+    ui: &AppShell,
+    data: &model::Screen09Data,
+    hidden: usize,
+    check_all: bool,
+    expanded: bool,
+) {
+    let rows: Vec<crate::CheckRow09> = data
+        .rows
+        .iter()
+        .map(|row| crate::CheckRow09 {
+            name: row.name.clone().into(),
+            detail: row.detail.clone().into(),
+            status: match row.status {
+                model::CheckStatus::Available => 0,
+                model::CheckStatus::NeedsCheck => 1,
+                model::CheckStatus::Checking => 2,
+            },
+        })
+        .collect();
+    ui.set_s09_rows(slint::ModelRc::from(rows.as_slice()));
+    ui.set_s09_available(model::available_label(data.available, data.total).into());
+    ui.set_s09_need_check(model::services_count_label(data.need_check as usize).into());
+    ui.set_s09_last_at(data.last_at.clone().into());
+    ui.set_s09_more(model::more_results_label(hidden).into());
+    ui.set_s09_check_all_text(
+        if check_all {
+            "Проверка всех…"
+        } else {
+            "Проверить всё"
+        }
+        .into(),
+    );
+    ui.set_s09_check_all_blocked(check_all);
+    ui.set_s09_show_hidden_text(
+        if expanded {
+            "Скрыть"
+        } else {
+            "Показать"
+        }
+        .into(),
+    );
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -892,6 +937,53 @@ fn main() {
         shared_s08.lock().unwrap().toast = "Скоро".to_string();
     });
 
+    // Экран 09 (ТЗ R17): проверка строки и «Проверить всё» — локально
+    // (таймер на стороне Slint, исход по его колбэку); «Показать» —
+    // раскрытие скрытых результатов.
+    let shared_s09 = Arc::clone(&shared);
+    ui.on_s09_check(move |index| {
+        let mut shared = shared_s09.lock().unwrap();
+        if shared.screen09_checking.is_some() || shared.screen09_check_all {
+            return;
+        }
+        let index = index.max(0) as usize;
+        if model::screen_09_start_check(&mut shared.screen09_rows, index) {
+            shared.screen09_checking = Some(index);
+        }
+    });
+    let shared_s09 = Arc::clone(&shared);
+    ui.on_s09_check_done(move || {
+        let mut shared = shared_s09.lock().unwrap();
+        if let Some(index) = shared.screen09_checking.take() {
+            model::screen_09_finish_check(&mut shared.screen09_rows, index);
+            shared.toast = "Проверка завершена".to_string();
+        }
+    });
+    let shared_s09 = Arc::clone(&shared);
+    ui.on_s09_check_all(move || {
+        let mut shared = shared_s09.lock().unwrap();
+        if shared.screen09_check_all || shared.screen09_checking.is_some() {
+            return;
+        }
+        if model::screen_09_start_all(&mut shared.screen09_rows) {
+            shared.screen09_check_all = true;
+        }
+    });
+    let shared_s09 = Arc::clone(&shared);
+    ui.on_s09_check_all_done(move || {
+        let mut shared = shared_s09.lock().unwrap();
+        if shared.screen09_check_all {
+            shared.screen09_check_all = false;
+            model::screen_09_finish_all(&mut shared.screen09_rows);
+            shared.toast = "Проверка завершена".to_string();
+        }
+    });
+    let shared_s09 = Arc::clone(&shared);
+    ui.on_s09_show_hidden(move || {
+        let mut shared = shared_s09.lock().unwrap();
+        shared.screen09_show_hidden = !shared.screen09_show_hidden;
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1109,6 +1201,19 @@ fn main() {
                             true,
                             String::new(),
                         ),
+                        "09" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
                         "14" => (
                             false,
                             true,
@@ -1162,6 +1267,9 @@ fn main() {
                 // Экран 08: вкладка «Установка» без заглушки.
                 let show08 = stub.is_empty() && screen == "08";
                 ui.set_show_08(show08);
+                // Экран 09: вкладка «Проверки» без заглушки.
+                let show09 = stub.is_empty() && screen == "09";
+                ui.set_show_09(show09);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1318,6 +1426,20 @@ fn main() {
                     let rows = model::screen_08_rows(shared.data.get("modules.list").as_ref());
                     let data08 = model::screen_08_data(&rows, &shared.screen08_selected);
                     apply_screen_08(&ui, &data08);
+                }
+                // Данные экрана 09: строки — локальные (FIXTURE), проверка —
+                // локальная (таймер Slint), скрытые результаты — за «Показать».
+                if show09 {
+                    let hidden = shared.screen09_rows.iter().filter(|row| row.hidden).count();
+                    let data09 =
+                        model::screen_09_data(&shared.screen09_rows, shared.screen09_show_hidden);
+                    apply_screen_09(
+                        &ui,
+                        &data09,
+                        hidden,
+                        shared.screen09_check_all,
+                        shared.screen09_show_hidden,
+                    );
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

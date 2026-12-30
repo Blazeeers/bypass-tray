@@ -135,6 +135,13 @@ pub struct Shared {
     /// «Обновить список» (тост — по QueryResult `modules.list`).
     pub screen08_selected: Vec<bool>,
     pub screen08_refresh_pending: bool,
+    /// Экран 09 (ТЗ R17): строки со статусами проверок, раскрытие скрытых
+    /// результатов, индекс проверяемой строки (None — нет) и «Проверить всё»
+    /// в полёте.
+    pub screen09_rows: Vec<model::CheckRow09>,
+    pub screen09_show_hidden: bool,
+    pub screen09_checking: Option<usize>,
+    pub screen09_check_all: bool,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -151,6 +158,7 @@ impl Shared {
             screen05_show_on_scheme: true,
             screen06_auto: true,
             screen08_selected: model::screen_08_selected_default(),
+            screen09_rows: model::screen_09_rows(),
             ..Default::default()
         }
     }

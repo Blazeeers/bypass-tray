@@ -245,6 +245,26 @@ pub fn screen_08() -> Value {
     })
 }
 
+/// Данные экрана 09 «Проверки» (FIXTURE, ТЗ R17): сервисы со статусами
+/// проверок (порядок как в эталоне 09.png), время последней проверки и два
+/// скрытых результата для «Показать» (доступны — отсюда «4 из 6»). В
+/// контракте нет метода под эталон (`checks.run` есть в белом списке чтений,
+/// но форма ответа в контракте репозитория не описана) — источник только
+/// здесь; в живом режиме проверка локальная (таймер Slint), по ТЗ.
+pub fn screen_09() -> Value {
+    json!({
+        "rows": [
+            {"name": "YouTube", "detail": "Через обход DPI · нет свежих данных", "status": "needs_check"},
+            {"name": "Discord", "detail": "Через обход DPI", "status": "needs_check"},
+            {"name": "Telegram", "detail": "Мост доступен", "status": "available"},
+            {"name": "Steam", "detail": "Прямое соединение", "status": "available"},
+            {"name": "WWW", "detail": "Через обход DPI", "status": "available", "hidden": true},
+            {"name": "Рабочий портал", "detail": "Только VPN", "status": "available", "hidden": true}
+        ],
+        "last_at": "14:32"
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -489,6 +509,50 @@ mod tests {
         assert_eq!(screen_06(), screen_06());
         assert_eq!(screen_07(), screen_07());
         assert_eq!(screen_08(), screen_08());
+        assert_eq!(screen_09(), screen_09());
+    }
+
+    /// Фикстура экрана 09: шесть сервисов в порядке эталона (видимые и два
+    /// скрытых), статусы needs_check/needs_check/available×4, время 14:32.
+    #[test]
+    fn screen_09_fixture_values() {
+        let fixture = screen_09();
+        let rows = fixture["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 6);
+        let names: Vec<&str> = rows
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "YouTube",
+                "Discord",
+                "Telegram",
+                "Steam",
+                "WWW",
+                "Рабочий портал"
+            ]
+        );
+        let statuses: Vec<&str> = rows
+            .iter()
+            .map(|row| row["status"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                "needs_check",
+                "needs_check",
+                "available",
+                "available",
+                "available",
+                "available"
+            ]
+        );
+        assert!(rows[0]["hidden"].is_null(), "видимые — без флага");
+        assert_eq!(rows[4]["hidden"], json!(true));
+        assert_eq!(rows[5]["hidden"], json!(true));
+        assert_eq!(fixture["last_at"], json!("14:32"));
     }
 
     /// Фикстура экрана 08: пять пакетов в порядке эталона, статусы

@@ -1176,6 +1176,186 @@ pub fn packages_count_label(count: usize) -> String {
     format!("{count} {word}")
 }
 
+/// Статус проверки строки экрана 09 (ТЗ R17): доступно, нужна проверка,
+/// идёт проверка.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStatus {
+    Available,
+    NeedsCheck,
+    Checking,
+}
+
+/// Строка экрана 09 (ТЗ R17): название, подпись, статус, признак скрытого
+/// результата (за кнопкой «Показать»).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRow09 {
+    pub name: String,
+    pub detail: String,
+    pub status: CheckStatus,
+    pub hidden: bool,
+}
+
+/// Данные экрана 09 для Slint (ТЗ R17): видимые строки (со скрытыми при
+/// раскрытии), сводка по всем строкам и время последней проверки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen09Data {
+    pub rows: Vec<CheckRow09>,
+    pub available: u32,
+    pub total: u32,
+    pub need_check: u32,
+    pub last_at: String,
+}
+
+/// Строки экрана 09 из фикстуры (порядок как в эталоне).
+pub fn screen_09_rows() -> Vec<CheckRow09> {
+    crate::fixtures::screen_09()["rows"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|row| CheckRow09 {
+                    name: row["name"].as_str().unwrap_or_default().to_string(),
+                    detail: row["detail"].as_str().unwrap_or_default().to_string(),
+                    status: match row["status"].as_str() {
+                        Some("available") => CheckStatus::Available,
+                        // "needs_check" и неизвестные виды — нужна проверка.
+                        _ => CheckStatus::NeedsCheck,
+                    },
+                    hidden: row["hidden"].as_bool().unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Сводка экрана 09 по всем строкам: доступно, всего, нужна проверка.
+pub fn screen_09_summary(rows: &[CheckRow09]) -> (u32, u32, u32) {
+    let total = rows.len() as u32;
+    let available = rows
+        .iter()
+        .filter(|row| row.status == CheckStatus::Available)
+        .count() as u32;
+    let need_check = rows
+        .iter()
+        .filter(|row| row.status == CheckStatus::NeedsCheck)
+        .count() as u32;
+    (available, total, need_check)
+}
+
+/// Данные экрана 09 для Slint: видимые строки (со скрытыми при раскрытии),
+/// сводка по всем строкам, время из фикстуры.
+pub fn screen_09_data(rows: &[CheckRow09], expanded: bool) -> Screen09Data {
+    let (available, total, need_check) = screen_09_summary(rows);
+    Screen09Data {
+        rows: rows
+            .iter()
+            .filter(|row| expanded || !row.hidden)
+            .cloned()
+            .collect(),
+        available,
+        total,
+        need_check,
+        last_at: crate::fixtures::screen_09()["last_at"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+    }
+}
+
+/// Сводка «Доступно»: «N из M».
+pub fn available_label(available: u32, total: u32) -> String {
+    format!("{available} из {total}")
+}
+
+/// «N сервис(ов)»: русская плюрализация (1/21 — сервис, 2–4 — сервиса,
+/// 5–20 и 0 — сервисов).
+pub fn services_count_label(count: usize) -> String {
+    let tail10 = count % 10;
+    let tail100 = count % 100;
+    let word = if tail10 == 1 && tail100 != 11 {
+        "сервис"
+    } else if (2..=4).contains(&tail10) && !(10..=20).contains(&tail100) {
+        "сервиса"
+    } else {
+        "сервисов"
+    };
+    format!("{count} {word}")
+}
+
+/// «Ещё N результат(ов)» для «Подробности»: 0 — пустая строка (подпись
+/// скрыта), 2 — «два».
+pub fn more_results_label(count: usize) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    let tail10 = count % 10;
+    let tail100 = count % 100;
+    let word = if tail10 == 1 && tail100 != 11 {
+        "результат"
+    } else if (2..=4).contains(&tail10) && !(10..=20).contains(&tail100) {
+        "результата"
+    } else {
+        "результатов"
+    };
+    let number = if count == 2 {
+        "два".to_string()
+    } else {
+        count.to_string()
+    };
+    format!("Ещё {number} {word}")
+}
+
+/// Начать проверку строки: индекс в пределах строк и статус не Checking —
+/// строка переходит в Checking; возвращает признак начала.
+pub fn screen_09_start_check(rows: &mut [CheckRow09], index: usize) -> bool {
+    let Some(row) = rows.get_mut(index) else {
+        return false;
+    };
+    if row.status == CheckStatus::Checking {
+        return false;
+    }
+    row.status = CheckStatus::Checking;
+    true
+}
+
+/// Завершить проверку строки: статус Available; подпись без отметки
+/// «нет свежих данных» (данные теперь свежие).
+pub fn screen_09_finish_check(rows: &mut [CheckRow09], index: usize) {
+    let Some(row) = rows.get_mut(index) else {
+        return;
+    };
+    row.status = CheckStatus::Available;
+    if let Some(stripped) = row.detail.strip_suffix(" · нет свежих данных") {
+        row.detail = stripped.to_string();
+    }
+}
+
+/// Начать проверку всех разрешённых: все NeedsCheck-строки переходят в
+/// Checking; возвращает признак начала (была хотя бы одна строка).
+pub fn screen_09_start_all(rows: &mut [CheckRow09]) -> bool {
+    let mut started = false;
+    for row in rows.iter_mut() {
+        if row.status == CheckStatus::NeedsCheck {
+            row.status = CheckStatus::Checking;
+            started = true;
+        }
+    }
+    started
+}
+
+/// Завершить проверку всех: все Checking-строки переходят в Available
+/// (подпись без отметки «нет свежих данных»).
+pub fn screen_09_finish_all(rows: &mut [CheckRow09]) {
+    for row in rows.iter_mut() {
+        if row.status == CheckStatus::Checking {
+            row.status = CheckStatus::Available;
+            if let Some(stripped) = row.detail.strip_suffix(" · нет свежих данных")
+            {
+                row.detail = stripped.to_string();
+            }
+        }
+    }
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -1937,6 +2117,61 @@ mod tests {
         assert_eq!(data.target_count, 5);
         let data = screen_08_data(&rows, &[]);
         assert_eq!(data.selected, vec![false; 5]);
+    }
+
+    /// Экран 09: сводка фикстуры — «4 из 6», нужно 2, время 14:32;
+    /// «Показать» добавляет два скрытых результата; подписи «Ещё …».
+    #[test]
+    fn screen_09_summary_and_hidden() {
+        let rows = screen_09_rows();
+        assert_eq!(rows.len(), 6);
+        let data = screen_09_data(&rows, false);
+        assert_eq!(data.rows.len(), 4);
+        assert_eq!(data.available, 4);
+        assert_eq!(data.total, 6);
+        assert_eq!(data.need_check, 2);
+        assert_eq!(data.last_at, "14:32");
+        assert_eq!(available_label(data.available, data.total), "4 из 6");
+        assert_eq!(services_count_label(data.need_check as usize), "2 сервиса");
+        let expanded = screen_09_data(&rows, true);
+        assert_eq!(expanded.rows.len(), 6);
+        assert_eq!(more_results_label(2), "Ещё два результата");
+        assert_eq!(more_results_label(0), "");
+        assert_eq!(more_results_label(1), "Ещё 1 результат");
+        assert_eq!(more_results_label(5), "Ещё 5 результатов");
+    }
+
+    /// «N сервис(ов)»: 1/21 — сервис, 2/4 — сервиса, 5/11/0 — сервисов.
+    #[test]
+    fn services_count_label_plural() {
+        assert_eq!(services_count_label(1), "1 сервис");
+        assert_eq!(services_count_label(2), "2 сервиса");
+        assert_eq!(services_count_label(5), "5 сервисов");
+        assert_eq!(services_count_label(11), "11 сервисов");
+        assert_eq!(services_count_label(21), "21 сервис");
+    }
+
+    /// Клик «Проверить»: строка в Checking, затем Available без отметки
+    /// «нет свежих данных»; «Проверить всё» проверяет все нужные строки.
+    #[test]
+    fn screen_09_check_flow() {
+        let mut rows = screen_09_rows();
+        assert!(screen_09_start_check(&mut rows, 0));
+        assert_eq!(rows[0].status, CheckStatus::Checking);
+        assert!(!screen_09_start_check(&mut rows, 0), "повтор — нет");
+        screen_09_finish_check(&mut rows, 0);
+        assert_eq!(rows[0].status, CheckStatus::Available);
+        assert_eq!(rows[0].detail, "Через обход DPI");
+        let (available, _, need_check) = screen_09_summary(&rows);
+        assert_eq!((available, need_check), (5, 1));
+        // «Проверить всё»: оставшиеся нужные — Checking, затем Available.
+        assert!(screen_09_start_all(&mut rows));
+        assert_eq!(rows[1].status, CheckStatus::Checking);
+        assert!(!screen_09_start_all(&mut rows), "все проверены — нет");
+        screen_09_finish_all(&mut rows);
+        assert!(rows.iter().all(|row| row.status == CheckStatus::Available));
+        let (available, total, need_check) = screen_09_summary(&rows);
+        assert_eq!((available, total, need_check), (6, 6, 0));
     }
 
     #[test]

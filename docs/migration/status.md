@@ -21,6 +21,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R14 | d1e30c5 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 06 (dark+light), 01/02/03/04/05/40/14/18 | fmt: 0; clippy: 0; test: 188 passed (65 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39280 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 06` (dark+light) и 01/02/03/04/05/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R15 | 7bf80a2 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/{app,components}.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 07 (dark+light), 01/02/03/04/05/06/40/14/18 | fmt: 0; clippy: 0; test: 191 passed (68 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=18088 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 07` (dark+light) и 01/02/03/04/05/06/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R16 | 7d761a1 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 08 (dark+light), 01/02/03/04/05/06/07/40/14/18 | fmt: 0; clippy: 0; test: 195 passed (72 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=26760 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 08` (dark+light) и 01/02/03/04/05/06/07/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R17 | a731c01 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 09 (dark+light), 01/02/03/04/05/06/40/14/18 | fmt: 0; clippy: 0; test: 199 passed (76 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=34024 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 09` (dark+light) и 01/02/03/04/05/06/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -261,3 +262,27 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   ≈830/430 при 1360 DIP, ТЗ — 630/330), как на экранах 02/04/05/06/07/40
   (R10/R12/R13/R14/R15); кнопка «Проверить и установить» во всю ширину панели
   (ТЗ), в эталоне — по подписи.
+
+Примечания к R17:
+
+- Экран 09 «Проверки»: данные — фикстура (`fixtures::screen_09`, FIXTURE):
+  в контракте нет метода под эталон (`checks.run` есть в белом списке чтений
+  `state::gateway`, но форма ответа и поле `targets` в контракте репозитория
+  не описаны — registry.json живёт в репозитории ядра). По ТЗ проверка
+  локальная: таймер Slint (строка — 1,5 с, «Проверить всё» — 1,8 с), исход —
+  тост «Проверка завершена»; во время проверки подпись строки «Проверяется…»
+  (этап текстом, без спиннера), кнопка заблокирована; после — статус
+  «Доступно» акцентом и подпись без отметки «нет свежих данных».
+- «Показать» раскрывает два скрытых результата (подпись «Ещё два результата»
+  считается плюрализацией); сводка («N из M», «N сервис(ов)») пересчитывается
+  после проверок; «Проверить всё» блокирует кнопку с подписью «Проверка всех…».
+- Отклонения от ТЗ/эталона 09.png: высота карточек 72 DIP по ТЗ (в эталоне
+  ≈105); ширины колонок 2/3 и 1/3 контента (ТЗ — 630/330), как на экранах
+  02/04/05/06/07/08/40; высота кнопок строк и правой панели 36 DIP; живой
+  вызов `checks.run` не подключён (форма ответа неизвестна) — проверка
+  локальная, зафиксировано здесь и в отчёте.
+- Slint 1.19: у элемента `Timer` нет свойства `single-shot` — таймер
+  останавливается вызовом `stop()` внутри `triggered`.
+- Существующее, не правилась в R17: в живом режиме вкладка «Установка»
+  (экран 08) попадает в ветку заглушки (`show08` всегда false — экран «08»
+  отсутствует в match снимка); обнаружено при подключении экрана 09, вне ТЗ.

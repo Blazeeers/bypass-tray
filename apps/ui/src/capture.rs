@@ -40,6 +40,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "06"
             | "07"
             | "08"
+            | "09"
             | "40"
             | "14"
             | "18"
@@ -289,6 +290,16 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_08(&ui, &data);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "09" => {
+            nav.set_section(3);
+            nav.set_tab(0);
+            ui.set_show_09(true);
+            let rows = model::screen_09_rows();
+            let hidden = rows.iter().filter(|row| row.hidden).count();
+            let data = model::screen_09_data(&rows, false);
+            crate::apply_screen_09(&ui, &data, hidden, false, false);
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         "40" => {
             nav.set_section(0);
             let snapshot = fixtures::snapshot_stopped();
@@ -357,7 +368,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
                 });
             });
         }
-        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "40" | "14" | "18" => {
+        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

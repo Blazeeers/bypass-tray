@@ -3269,6 +3269,329 @@ component Screen08 inherits Rectangle {
     }
 }
 
+// Строка экрана 09: название, подпись, статус (0 — доступно, 1 — нужна
+// проверка, 2 — идёт проверка).
+export struct CheckRow09 {
+    name: string,
+    detail: string,
+    status: int,
+}
+
+// Карточка сводки экрана 09: подпись 12 вторичным, значение Semibold 20;
+// высота 72, радиус 12 (ТЗ R17).
+component Stat09 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> caption;
+    in property <string> value;
+    height: 72px;
+    border-radius: 12px;
+    background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        Text {
+            text: root.caption;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 12px;
+        }
+        Text {
+            text: root.value;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 20px;
+            font-weight: 600;
+        }
+    }
+}
+
+// Экран 09 «Проверки» (ТЗ R17): три карточки сводки, панель «Результаты»
+// со строками и кнопками «Проверить», панель «Что проверяется» со скрытыми
+// результатами. Проверка идёт локально по таймеру Slint (1,5 с; «Проверить
+// всё» — 1,8 с), этап — текстом («Проверяется…»), без спиннера.
+component Screen09 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> available;
+    in property <string> need-check;
+    in property <string> last-at;
+    in property <[CheckRow09]> rows;
+    in property <string> more;
+    in property <string> check-all-text;
+    in property <bool> check-all-blocked;
+    in property <string> show-hidden-text;
+    callback check(int);
+    callback check-done();
+    callback check-all();
+    callback check-all-done();
+    callback show-hidden();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        // Заголовок и primary «Проверить всё».
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Проверки";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Проверка доступности не меняет правила профиля.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                ActionButton {
+                    text: root.check-all-text;
+                    dark: root.dark;
+                    primary: true;
+                    blocked: root.check-all-blocked;
+                    clicked => { root.check-all(); all-timer.start(); }
+                }
+            }
+        }
+        // Три карточки сводки: доступно, нужна проверка, последняя проверка.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 10px;
+            Stat09 {
+                dark: root.dark;
+                caption: "Доступно";
+                value: root.available;
+                horizontal-stretch: 1;
+            }
+            Stat09 {
+                dark: root.dark;
+                caption: "Нужна проверка";
+                value: root.need-check;
+                horizontal-stretch: 1;
+            }
+            Stat09 {
+                dark: root.dark;
+                caption: "Последняя проверка";
+                value: root.last-at;
+                horizontal-stretch: 1;
+            }
+        }
+        // Две колонки: «Результаты» и «Что проверяется».
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            // Левая колонка: панель «Результаты».
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Результаты";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    // Строки: название Semibold 15, подпись 12 вторичным
+                    // (во время проверки — «Проверяется…»); справа кнопка
+                    // «Проверить» либо статус акцентом.
+                    VerticalLayout {
+                        spacing: 0;
+                        for r[idx] in root.rows : Rectangle {
+                            height: 64px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 16px;
+                                alignment: LayoutAlignment.space-between;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    alignment: LayoutAlignment.center;
+                                    Text {
+                                        text: r.name;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: r.status == 2 ? "Проверяется…" : r.detail;
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 12px;
+                                    }
+                                }
+                                if r.status == 0 : Text {
+                                    text: "Доступно";
+                                    color: dark ? Palette.dark-accent : Palette.light-accent;
+                                    font-family: "Segoe UI";
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                                if r.status != 0 : ActionButton {
+                                    text: "Проверить";
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 36px;
+                                    blocked: r.status == 2;
+                                    clicked => { root.check(idx); check-timer.start(); }
+                                }
+                            }
+                            if idx < root.rows.length - 1 : Divider { dark: root.dark; }
+                        }
+                    }
+                }
+            }
+            // Правая колонка: панель «Что проверяется».
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Что проверяется";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        // Вложенный блок: фон #131E24, рамка 1, радиус 10,
+                        // текст 14.
+                        Rectangle {
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            VerticalLayout {
+                                padding: 14px;
+                                Text {
+                                    text: "Ответ сервиса проверяется отдельно от работы сетевого модуля.";
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Rectangle { height: 6px; }
+                        // Источник: справа «Вручную» 13 вторичным.
+                        HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            VerticalLayout {
+                                spacing: 4px;
+                                alignment: LayoutAlignment.center;
+                                Text {
+                                    text: "Источник";
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Запрос пользователя";
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                }
+                            }
+                            Text {
+                                text: "Вручную";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        // Подробности: подпись скрытых результатов и кнопка.
+                        HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            VerticalLayout {
+                                spacing: 4px;
+                                alignment: LayoutAlignment.center;
+                                Text {
+                                    text: "Подробности";
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                if root.more != "" : Text {
+                                    text: root.more;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                }
+                            }
+                            ActionButton {
+                                text: root.show-hidden-text;
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.show-hidden(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда.
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+    // Таймеры проверки (ТЗ R17): результат строки через 1,5 с, всех —
+    // через 1,8 с; исход ставит Rust по колбэку. У Timer в Slint 1.19 нет
+    // single-shot — таймер останавливается в самом срабатывании.
+    check-timer := Timer {
+        interval: 1500ms;
+        triggered => {
+            root.check-done();
+            check-timer.stop();
+        }
+    }
+    all-timer := Timer {
+        interval: 1800ms;
+        triggered => {
+            root.check-all-done();
+            all-timer.stop();
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -3398,6 +3721,16 @@ export component AppShell inherits Window {
     in property <bool> s08-target-empty: false;
     in property <string> s08-note: "";
     in property <bool> s08-install-enabled: false;
+    // Экран 09 «Проверки».
+    in property <bool> show-09: false;
+    in property <string> s09-available: "";
+    in property <string> s09-need-check: "";
+    in property <string> s09-last-at: "—";
+    in property <[CheckRow09]> s09-rows: [];
+    in property <string> s09-more: "";
+    in property <string> s09-check-all-text: "Проверить всё";
+    in property <bool> s09-check-all-blocked: false;
+    in property <string> s09-show-hidden-text: "Показать";
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -3451,6 +3784,11 @@ export component AppShell inherits Window {
     callback s08-refresh();
     callback s08-toggle(int);
     callback s08-install();
+    callback s09-check(int);
+    callback s09-check-done();
+    callback s09-check-all();
+    callback s09-check-all-done();
+    callback s09-show-hidden();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -3706,7 +4044,23 @@ export component AppShell inherits Window {
                     toggle(idx) => { root.s08-toggle(idx); }
                     install => { root.s08-install(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && root.show-09 : Screen09 {
+                    dark: root.dark;
+                    available: root.s09-available;
+                    need-check: root.s09-need-check;
+                    last-at: root.s09-last-at;
+                    rows: root.s09-rows;
+                    more: root.s09-more;
+                    check-all-text: root.s09-check-all-text;
+                    check-all-blocked: root.s09-check-all-blocked;
+                    show-hidden-text: root.s09-show-hidden-text;
+                    check(idx) => { root.s09-check(idx); }
+                    check-done => { root.s09-check-done(); }
+                    check-all => { root.s09-check-all(); }
+                    check-all-done => { root.s09-check-all-done(); }
+                    show-hidden => { root.s09-show-hidden(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
