@@ -14,3 +14,11 @@ tokio = { version = "1.44.2", features = ["rt", "rt-multi-thread", "net", "io-ut
 tokio-util = "0.7.13"
 uuid = { version = "1", features = ["v4"] }
 windows-sys = "0.61.2"
+
+# P7 §0: размер клиента без ядра ≤30 МиБ (START.md). Логика не меняется —
+# только профиль сборки release.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
