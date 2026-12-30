@@ -1301,8 +1301,7 @@ pub const BACKUP_STALE_BANNER: &str = "Профиль изменён в друг
 /// Каталог серверов-замен (FIXTURE): `connection.nodes` в UI не читается,
 /// список — из фикстуры 45; при пустом ответе кэша — «Пропустить сервер».
 pub const BACKUP_SERVERS: [&str; 4] = ["Франкфурт", "Хельсинки", "Варшава", "Амстердам"];
-/// Пояснения недоступного восстановления (низ модалки).
-pub const BACKUP_NEED_REPLACEMENT: &str = "Нужно выбрать замену сервера.";
+/// Пояснение недоступного восстановления (низ модалки).
 pub const BACKUP_RESTORE_UNAVAILABLE: &str = "Восстановление недоступно.";
 
 /// Результат `transfer.analyze` (ТЗ R45): сколько профилей добавить/оставить,
@@ -1410,8 +1409,10 @@ pub fn backup_ready(dialog: &BackupCheckDialog) -> bool {
     report.can_restore && (report.missing_server.is_none() || dialog.server_override.is_some())
 }
 
-/// Пояснение недоступного восстановления: без замены сервера — про замену,
-/// иначе — общий текст; при готовности — пусто.
+/// Пояснение недоступного восстановления: при готовности — пусто; при
+/// отсутствующем сервере — пусто (эталон 45.png без пояснения внизу,
+/// недоступность передаёт отсутствие кнопки «Восстановить»); иначе —
+/// общий текст.
 pub fn backup_block_note(dialog: &BackupCheckDialog) -> String {
     if backup_ready(dialog) {
         return String::new();
@@ -1419,8 +1420,8 @@ pub fn backup_block_note(dialog: &BackupCheckDialog) -> String {
     let Some(report) = &dialog.report else {
         return BACKUP_RESTORE_UNAVAILABLE.to_string();
     };
-    if report.missing_server.is_some() && dialog.server_override.is_none() {
-        return BACKUP_NEED_REPLACEMENT.to_string();
+    if report.missing_server.is_some() {
+        return String::new();
     }
     BACKUP_RESTORE_UNAVAILABLE.to_string()
 }
@@ -10296,10 +10297,7 @@ mod tests {
             },
         );
         assert!(!backup_ready(&shared.backup_check));
-        assert_eq!(
-            backup_block_note(&shared.backup_check),
-            BACKUP_NEED_REPLACEMENT
-        );
+        assert!(backup_block_note(&shared.backup_check).is_empty());
         backup_pick_server(&mut shared);
         assert!(shared.backup_check.picker_open);
         backup_server_picked(&mut shared, "Хельсинки");

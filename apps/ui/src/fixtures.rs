@@ -82,7 +82,7 @@ pub fn screen_01() -> Value {
             {"icon": "T", "name": "Мост Telegram", "caption": "TGWS · порт 1443", "status": "Вкл."}
         ],
         "services": [
-            {"icon": "WWW", "name": "WWW", "dot": true, "status": "Доступно · Авто"},
+            {"icon": "W", "name": "WWW", "dot": true, "status": "Доступно · Авто"},
             {"icon": "S", "name": "Steam", "dot": true, "status": "Доступно · Авто"},
             {"icon": "▶", "name": "YouTube", "dot": false, "status": "Не проверено · Авто"},
             {"icon": "D", "name": "Discord", "dot": false, "status": "Не проверено · Авто"},
@@ -109,7 +109,7 @@ pub fn screen_41() -> Value {
             {"icon": "T", "name": "Мост Telegram", "caption": "TGWS · порт 1443", "status": "Вкл.", "toggle": true, "on": true}
         ],
         "services": [
-            {"icon": "WWW", "name": "Другие назначения", "dot": false, "status": "Не проверено · Вручную"},
+            {"icon": "W", "name": "Другие назначения", "dot": false, "status": "Не проверено · Вручную"},
             {"icon": "S", "name": "Steam", "dot": false, "status": "Не проверено · Вручную"},
             {"icon": "▶", "name": "YouTube", "dot": false, "status": "Не проверено · Вручную"},
             {"icon": "D", "name": "Discord", "dot": false, "status": "Не проверено · Вручную"},
@@ -136,7 +136,7 @@ pub fn screen_42() -> Value {
             {"icon": "T", "name": "Мост Telegram", "caption": "TGWS · порт 1443", "status": "Вкл."}
         ],
         "services": [
-            {"icon": "WWW", "name": "Другие назначения", "state": "available", "policy": "auto"},
+            {"icon": "W", "name": "Другие назначения", "state": "available", "policy": "auto"},
             {"icon": "S", "name": "Steam", "state": "available", "policy": "auto"},
             {"icon": "D", "name": "Discord", "state": "unchecked", "policy": "auto"},
             {"icon": "▶", "name": "YouTube", "state": "unchecked", "policy": "auto", "via_reserve": true},
@@ -595,7 +595,7 @@ pub fn screen_25() -> Value {
 pub fn screen_26() -> Value {
     json!({
         "snapshot_time": "14:32:18",
-        "note": "Показаны только потоки, которые видит ядро.",
+        "note": "Выберите строку, чтобы увидеть подробности соединения.",
         "flows": [
             {"domain": "streaming.video.example", "path": "vpn", "rx_bps": 8.0, "tx_bps": 1.0},
             {"domain": "streaming.cdn.example", "path": "vpn", "rx_bps": 4.0, "tx_bps": 0.5},

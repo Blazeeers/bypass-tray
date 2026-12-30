@@ -3,8 +3,8 @@
 // Nav): разметка только из свойств и колбэков.
 // Компоненты дизайн-системы — в components.slint (R6).
 import { Palette } from "palette.slint";
-import { ActionButton, EmptyState, Modal, Panel, SideDrawer, StatusChip, StateBanner } from "components.slint";
-import { LineEdit, ScrollView } from "std-widgets.slint";
+import { ActionButton, EmptyState, FieldEdit, Modal, Panel, SideDrawer, StatusChip, StateBanner } from "components.slint";
+import { ScrollView } from "std-widgets.slint";
 
 // Логотип: две связанные окружности-кольца (акцент).
 component Logo inherits Rectangle {
@@ -1589,7 +1589,7 @@ component Screen18 inherits Rectangle {
                         title: "Интерфейс ядра";
                         subtitle: "IPC v1";
                         Text {
-                            text: root.ipc-compatible ? "Совместимо" : "Несовместимо";
+                            text: root.ipc-compatible ? "Совместим" : "Несовместимо";
                             color: root.ipc-compatible
                                 ? (dark ? Palette.dark-accent : Palette.light-accent)
                                 : (dark ? Palette.dark-error : Palette.light-error);
@@ -2283,6 +2283,9 @@ component Screen01 inherits Rectangle {
                     VerticalLayout {
                         spacing: 4px;
                         alignment: LayoutAlignment.center;
+                        // Блок имени/статуса забирает остаток ширины:
+                        // кнопка «Проверить» и статус не сближаются.
+                        horizontal-stretch: 1;
                         Text {
                             text: s.name;
                             color: dark ? Palette.dark-text : Palette.light-text;
@@ -2319,6 +2322,7 @@ component Screen01 inherits Rectangle {
                         spacing: 12px;
                         alignment: LayoutAlignment.end;
                         width: 190px;
+                        horizontal-stretch: 0;
                         ActionButton {
                             text: "Проверить";
                             dark: root.dark;
@@ -3564,9 +3568,9 @@ component ScreenWizard inherits Rectangle {
                             padding-left: 12px;
                             padding-right: 12px;
                             alignment: LayoutAlignment.start;
-                            name-input := LineEdit {
+                            name-input := FieldEdit {
+                                dark: root.dark;
                                 text: root.name;
-                                font-family: "Segoe UI";
                                 font-size: 14px;
                                 edited => { root.name-edited(name-input.text); }
                             }
@@ -4235,6 +4239,10 @@ component Screen24 inherits Rectangle {
                             if t.selected : VerticalLayout {
                                 spacing: 12px;
                                 padding-bottom: 12px;
+                                // Внутренний зазор: accent-рамка выбранной
+                                // плитки не пересекает превью и кнопки.
+                                padding-left: 8px;
+                                padding-right: 8px;
                                 if t.scheme : Rectangle {
                                     border-radius: Palette.radius-control;
                                     border-width: Palette.border-width;
@@ -5073,9 +5081,9 @@ component Screen05 inherits Rectangle {
                             padding-left: 12px;
                             padding-right: 12px;
                             alignment: LayoutAlignment.start;
-                            search-input := LineEdit {
+                            search-input := FieldEdit {
+                                dark: root.dark;
                                 placeholder-text: "Название, домен или программа";
-                                font-family: "Segoe UI";
                                 font-size: 14px;
                                 edited => { root.search-changed(search-input.text); }
                             }
@@ -5125,13 +5133,16 @@ component Screen05 inherits Rectangle {
                             }
                             if idx < root.visible-titles.length - 1 : Divider { dark: root.dark; }
                         }
-                        // Пустой результат поиска.
-                        if root.visible-titles.length == 0 : Text {
-                            text: "Ничего не найдено";
-                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
-                            font-family: "Segoe UI";
-                            font-size: 14px;
+                        // Пустой результат поиска: отступ на лейауте —
+                        // padding на Text не действует (warning slint).
+                        if root.visible-titles.length == 0 : VerticalLayout {
                             padding: 16px;
+                            Text {
+                                text: "Ничего не найдено";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                            }
                         }
                     }
                 }
@@ -6464,9 +6475,9 @@ component Screen10 inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
-                        search-input := LineEdit {
+                        search-input := FieldEdit {
+                            dark: root.dark;
                             placeholder-text: "Поиск по событию";
-                            font-family: "Segoe UI";
                             font-size: 14px;
                             horizontal-stretch: 1;
                             edited => { root.search-changed(search-input.text); }
@@ -8533,7 +8544,7 @@ component CreateScenarioDialog inherits FocusScope {
                         font-family: "Segoe UI";
                         font-size: 13px;
                     }
-                    // Поле значения: у событий с программой — LineEdit и
+                    // Поле значения: у событий с программой — FieldEdit и
                     // outlined «Обзор ...» в той же рамке, иначе простое поле.
                     Rectangle {
                         height: Palette.field-height;
@@ -8546,9 +8557,9 @@ component CreateScenarioDialog inherits FocusScope {
                             padding-right: 6px;
                             spacing: 8px;
                             alignment: LayoutAlignment.start;
-                            value-input := LineEdit {
+                            value-input := FieldEdit {
+                                dark: root.dark;
                                 text: root.value;
-                                font-family: "Segoe UI";
                                 font-size: 15px;
                                 edited => { root.value-edited(value-input.text); }
                             }
@@ -8986,9 +8997,9 @@ component ExceptionDialog inherits FocusScope {
                             padding-left: 12px;
                             padding-right: 12px;
                             alignment: LayoutAlignment.start;
-                            target-input := LineEdit {
+                            target-input := FieldEdit {
+                                dark: root.dark;
                                 text: root.target;
-                                font-family: "Segoe UI";
                                 font-size: 15px;
                                 edited => { root.target-edited(target-input.text); }
                             }
@@ -9145,9 +9156,9 @@ component AddSiteDialog inherits FocusScope {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 alignment: LayoutAlignment.start;
-                                name-input := LineEdit {
+                                name-input := FieldEdit {
+                                    dark: root.dark;
                                     text: root.name;
-                                    font-family: "Segoe UI";
                                     font-size: 15px;
                                     edited => { root.name-edited(name-input.text); }
                                 }
@@ -9176,9 +9187,9 @@ component AddSiteDialog inherits FocusScope {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 alignment: LayoutAlignment.start;
-                                domain-input := LineEdit {
+                                domain-input := FieldEdit {
+                                    dark: root.dark;
                                     text: root.domain;
-                                    font-family: "Segoe UI";
                                     font-size: 15px;
                                     edited => { root.domain-edited(domain-input.text); }
                                 }
@@ -9449,10 +9460,10 @@ component AddServerDialog inherits FocusScope {
                             padding-left: 12px;
                             padding-right: 12px;
                             alignment: LayoutAlignment.start;
-                            address-input := LineEdit {
+                            address-input := FieldEdit {
+                                dark: root.dark;
                                 text: root.address;
                                 input-type: InputType.password;
-                                font-family: "Segoe UI";
                                 font-size: 15px;
                                 edited => { root.address-edited(address-input.text); }
                             }
@@ -9483,9 +9494,9 @@ component AddServerDialog inherits FocusScope {
                             padding-left: 12px;
                             padding-right: 12px;
                             alignment: LayoutAlignment.start;
-                            name-input := LineEdit {
+                            name-input := FieldEdit {
+                                dark: root.dark;
                                 text: root.name;
-                                font-family: "Segoe UI";
                                 font-size: 15px;
                                 edited => { root.name-edited(name-input.text); }
                             }

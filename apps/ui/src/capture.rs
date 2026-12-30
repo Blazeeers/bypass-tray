@@ -267,6 +267,9 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             }
             ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
             crate::apply_welcome_texts(&ui);
+            // Значение «Профиль» в строке модалки (ТЗ POLISH 1): из модели,
+            // как и в живом режиме (пикер меняет shared.welcome.profile_name).
+            ui.set_welcome_profile_name(model::welcome_init().profile_name.clone().into());
             ui.set_welcome_visible(true);
         }
         "34" => {
