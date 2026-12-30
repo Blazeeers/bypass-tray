@@ -905,6 +905,181 @@ component Screen15 inherits Rectangle {
     }
 }
 
+// Экран 16 «Перенос» (Настройки → Перенос, ТЗ R23): левая колонка —
+// «Что включить в копию» (тумблеры разделов; строка секретов неинтерактивна)
+// и кнопка «Создать копию» во всю ширину колонки; правая — «Восстановление».
+component Screen16 inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> appearance-on;
+    in property <bool> profiles-on;
+    in property <bool> scenarios-on;
+    callback toggle-appearance();
+    callback toggle-profiles();
+    callback toggle-scenarios();
+    callback create();
+    callback pick-file();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 8px;
+            Text {
+                text: "Перенос";
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 30px;
+                font-weight: 600;
+            }
+            Text {
+                text: "Создайте копию настроек или перенесите её на другой компьютер.";
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 14px;
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            VerticalLayout {
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Что включить в копию";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        Row {
+                            dark: root.dark;
+                            title: "Внешний вид и виджеты";
+                            subtitle: "Тема, раскладки, закрепления";
+                            Toggle {
+                                dark: root.dark;
+                                on: root.appearance-on;
+                                toggled => { root.toggle-appearance(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Пользовательские профили";
+                            subtitle: "Правила и названия";
+                            Toggle {
+                                dark: root.dark;
+                                on: root.profiles-on;
+                                toggled => { root.toggle-profiles(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Сценарии";
+                            subtitle: "Потребуется проверить пути программ";
+                            Toggle {
+                                dark: root.dark;
+                                on: root.scenarios-on;
+                                toggled => { root.toggle-scenarios(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Секреты и ключи";
+                            subtitle: "Исключены из экспорта";
+                            Text {
+                                text: "Исключены";
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                // Кнопка во всю ширину колонки.
+                ActionButton {
+                    text: "Создать копию";
+                    dark: root.dark;
+                    primary: true;
+                    btn-width: (root.width - 100px) * 2 / 3;
+                    clicked => { root.create(); }
+                }
+            }
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Восстановление";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Проверьте содержимое файла перед применением. Текущие настройки будут сохранены.";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                        // Плашка-примечание: вложенный фон, рамка 1, радиус 10.
+                        Rectangle {
+                            border-radius: 10px;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            border-width: Palette.border-width;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            VerticalLayout {
+                                padding: 14px;
+                                Text {
+                                    text: "Ссылки на отсутствующие узлы потребуют замены.";
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        ActionButton {
+                            text: "Выбрать файл...";
+                            dark: root.dark;
+                            outlined: true;
+                            clicked => { root.pick-file(); }
+                        }
+                    }
+                }
+                // Спейсер: остаток высоты — сюда.
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 // Экран 18 «О программе» (Настройки → О программе).
 component Screen18 inherits Rectangle {
     in property <bool> dark;
@@ -5100,6 +5275,11 @@ export component AppShell inherits Window {
     in property <bool> s15-apply-enabled: false;
     in property <bool> s15-reset-enabled: false;
     in property <bool> s15-stale: false;
+    // Экран 16 «Перенос».
+    in property <bool> show-16: false;
+    in property <bool> s16-appearance: true;
+    in property <bool> s16-profiles: true;
+    in property <bool> s16-scenarios: false;
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -5187,6 +5367,11 @@ export component AppShell inherits Window {
     callback s15-browse();
     callback s15-check();
     callback s15-install();
+    callback s16-toggle-appearance();
+    callback s16-toggle-profiles();
+    callback s16-toggle-scenarios();
+    callback s16-create();
+    callback s16-pick-file();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -5520,7 +5705,18 @@ export component AppShell inherits Window {
                     check => { root.s15-check(); }
                     install => { root.s15-install(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && root.show-16 : Screen16 {
+                    dark: root.dark;
+                    appearance-on: root.s16-appearance;
+                    profiles-on: root.s16-profiles;
+                    scenarios-on: root.s16-scenarios;
+                    toggle-appearance => { root.s16-toggle-appearance(); }
+                    toggle-profiles => { root.s16-toggle-profiles(); }
+                    toggle-scenarios => { root.s16-toggle-scenarios(); }
+                    create => { root.s16-create(); }
+                    pick-file => { root.s16-pick-file(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

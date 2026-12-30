@@ -2066,6 +2066,61 @@ pub fn screen_15_patch(form: &Screen15Form, saved: &Screen15Form) -> Option<Valu
     Some(json!({"capture_mode": capture_mode_name(form.capture)}))
 }
 
+/// Форма экрана 16 «Перенос» (ТЗ R23): локальные переключатели разделов,
+/// включаемых в копию. Секреты всегда исключены и в форме не участвуют.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen16Form {
+    pub appearance: bool,
+    pub profiles: bool,
+    pub scenarios: bool,
+}
+
+impl Default for Screen16Form {
+    fn default() -> Self {
+        Self {
+            appearance: true,
+            profiles: true,
+            scenarios: false,
+        }
+    }
+}
+
+/// Данные экрана 16 для Slint: переключатели разделов и признак изменений
+/// относительно начальной формы (сохранения на экране нет).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen16Data {
+    pub appearance: bool,
+    pub profiles: bool,
+    pub scenarios: bool,
+    pub dirty: bool,
+}
+
+pub fn screen_16_data(form: &Screen16Form) -> Screen16Data {
+    Screen16Data {
+        appearance: form.appearance,
+        profiles: form.profiles,
+        scenarios: form.scenarios,
+        dirty: *form != Screen16Form::default(),
+    }
+}
+
+/// Payload экспорта экрана 16 (ТЗ R23): выбранные разделы; секреты не
+/// включаются никогда (`include_secrets` всегда false). Контрактный
+/// `transfer.export` параметра разделов не имеет, а `path` обязателен при
+/// отложенном файловом диалоге — payload не шлётся ядру (кнопка «Скоро»,
+/// FIXTURE); вызов ядру — будущий этап (экран 45).
+#[allow(dead_code)]
+pub fn screen_16_payload(form: &Screen16Form) -> Value {
+    json!({
+        "sections": {
+            "appearance": form.appearance,
+            "profiles": form.profiles,
+            "scenarios": form.scenarios,
+        },
+        "include_secrets": false,
+    })
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -3319,6 +3374,44 @@ mod tests {
         let pending = screen_15_data(&form, &saved, true, false);
         assert!(pending.dirty && !pending.apply_enabled);
         assert!(screen_15_data(&form, &saved, false, true).stale);
+    }
+
+    /// Экран 16: начальная форма (эталон 16.png) и переключатели меняют
+    /// признак изменений относительно неё.
+    #[test]
+    fn screen_16_toggles_and_dirty() {
+        let form = Screen16Form::default();
+        let data = screen_16_data(&form);
+        assert!(data.appearance && data.profiles && !data.scenarios);
+        assert!(!data.dirty);
+        let mut form = form;
+        form.scenarios = true;
+        let data = screen_16_data(&form);
+        assert!(data.scenarios && data.dirty);
+        form.scenarios = false;
+        form.appearance = false;
+        assert!(screen_16_data(&form).dirty);
+        assert!(!screen_16_data(&Screen16Form::default()).dirty);
+    }
+
+    /// Экран 16: payload экспорта содержит только выбранные разделы;
+    /// секреты не входят (`include_secrets` false, ключа `secrets` нет).
+    #[test]
+    fn screen_16_payload_never_includes_secrets() {
+        let payload = screen_16_payload(&Screen16Form::default());
+        assert_eq!(payload["include_secrets"], false);
+        assert!(payload.get("secrets").is_none());
+        assert_eq!(payload["sections"]["appearance"], true);
+        assert_eq!(payload["sections"]["profiles"], true);
+        assert_eq!(payload["sections"]["scenarios"], false);
+        let all = Screen16Form {
+            appearance: true,
+            profiles: true,
+            scenarios: true,
+        };
+        let payload = screen_16_payload(&all);
+        assert_eq!(payload["include_secrets"], false);
+        assert_eq!(payload["sections"]["scenarios"], true);
     }
 
     fn dict_get<'a>(pairs: &[(&str, &'a MethodRow13)], method: &str) -> &'a MethodRow13 {

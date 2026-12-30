@@ -129,6 +129,8 @@ pub struct Shared {
     pub screen15_saved: model::Screen15Form,
     pub screen15_save_pending: bool,
     pub screen15_stale: bool,
+    /// Экран 16 (ТЗ R23): локальная форма — переключатели разделов копии.
+    pub screen16_form: model::Screen16Form,
     /// Экран 05 (ТЗ R13): строки сервисов, фильтр поиска, выбранная строка,
     /// индекс строки в мини-меню действия (None — закрыто) и переключатель
     /// «Показывать на схеме».

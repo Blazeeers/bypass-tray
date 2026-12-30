@@ -549,6 +549,13 @@ pub fn apply_screen_15(ui: &AppShell, data: &model::Screen15Data) {
     ui.set_s15_stale(data.stale);
 }
 
+/// Данные экрана 16 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_16(ui: &AppShell, data: &model::Screen16Data) {
+    ui.set_s16_appearance(data.appearance);
+    ui.set_s16_profiles(data.profiles);
+    ui.set_s16_scenarios(data.scenarios);
+}
+
 /// Копирование строки в буфер обмена Windows (ТЗ R19 «Копировать»):
 /// CF_UNICODETEXT. `false` — буфер недоступен (вызывающий показывает тост
 /// «Скопировано»).
@@ -1426,6 +1433,34 @@ fn main() {
         shared.nav.set_tab(2);
     });
 
+    // Экран 16 (ТЗ R23): переключатели разделов копии — локальная форма;
+    // «Создать копию» и «Выбрать файл...» — тост «Скоро» (FIXTURE): у
+    // контрактного `transfer.export` нет параметра разделов, а `path`
+    // обязателен при отложенном файловом диалоге (экран 45).
+    let shared_s16 = Arc::clone(&shared);
+    ui.on_s16_toggle_appearance(move || {
+        let mut shared = shared_s16.lock().unwrap();
+        shared.screen16_form.appearance = !shared.screen16_form.appearance;
+    });
+    let shared_s16 = Arc::clone(&shared);
+    ui.on_s16_toggle_profiles(move || {
+        let mut shared = shared_s16.lock().unwrap();
+        shared.screen16_form.profiles = !shared.screen16_form.profiles;
+    });
+    let shared_s16 = Arc::clone(&shared);
+    ui.on_s16_toggle_scenarios(move || {
+        let mut shared = shared_s16.lock().unwrap();
+        shared.screen16_form.scenarios = !shared.screen16_form.scenarios;
+    });
+    let shared_s16 = Arc::clone(&shared);
+    ui.on_s16_create(move || {
+        shared_s16.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s16 = Arc::clone(&shared);
+    ui.on_s16_pick_file(move || {
+        shared_s16.lock().unwrap().toast = "Скоро".to_string();
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1669,6 +1704,19 @@ fn main() {
                             false,
                             String::new(),
                         ),
+                        "16" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
                         "18" => (
                             false,
                             false,
@@ -1727,6 +1775,9 @@ fn main() {
                 // Экран 15: вкладка «Сеть» без заглушки.
                 let show15 = stub.is_empty() && screen == "15";
                 ui.set_show_15(show15);
+                // Экран 16: вкладка «Перенос» без заглушки.
+                let show16 = stub.is_empty() && screen == "16";
+                ui.set_show_16(show16);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1987,6 +2038,11 @@ fn main() {
                         shared.screen15_stale,
                     );
                     apply_screen_15(&ui, &data15);
+                }
+                // Данные экрана 16: форма локальная (FIXTURE); контрактный
+                // `transfer.export` без параметра разделов — кнопка-заглушка.
+                if show16 {
+                    apply_screen_16(&ui, &model::screen_16_data(&shared.screen16_form));
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

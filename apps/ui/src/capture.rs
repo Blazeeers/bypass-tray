@@ -46,6 +46,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "12"
             | "13"
             | "15"
+            | "16"
             | "40"
             | "14"
             | "18"
@@ -392,6 +393,16 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_15(&ui, &model::screen_15_data(&source, &source, false, false));
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "16" => {
+            nav.set_section(4);
+            nav.set_tab(2);
+            ui.set_show_16(true);
+            // Форма — начальная (эталон 16.png); контрактный `transfer.export`
+            // без параметра разделов — «Создать копию» и «Выбрать файл...»
+            // показывают «Скоро» (FIXTURE).
+            crate::apply_screen_16(&ui, &model::screen_16_data(&model::Screen16Form::default()));
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         _ => {
             nav.set_section(4);
             nav.set_tab(4);
@@ -437,7 +448,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
             });
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
-        | "13" | "15" | "40" | "14" | "18" => {
+        | "13" | "15" | "16" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window
