@@ -173,6 +173,18 @@ pub fn apply_screen_03(ui: &AppShell, data: &model::Screen03Data) {
     ui.set_s03_own(slint::ModelRc::from(own.as_slice()));
 }
 
+/// Данные экрана 04 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_04(ui: &AppShell, data: &model::Screen04Data) {
+    ui.set_s04_chose(data.chose as i32);
+    ui.set_s04_fallback(data.fallback_try);
+    ui.set_s04_ask(data.ask_before);
+    ui.set_s04_checks_label(data.checks_label.clone().into());
+    ui.set_s04_unknown_label(data.unknown_label.clone().into());
+    ui.set_s04_save_enabled(data.save_enabled);
+    ui.set_s04_reset_enabled(data.reset_enabled);
+    ui.set_s04_stale(data.stale);
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -509,6 +521,76 @@ fn main() {
             shared_disable.lock().unwrap().toast = "Скоро".to_string();
         }
     });
+    // Экран 04 (ТЗ R12): выбор строки и переключатели — локально с признаком
+    // изменений; «Отменить» возвращает сохранённое состояние; «Сохранить»
+    // шлёт settings.patch только изменёнными ключами (или локальный тост).
+    let shared_s04 = Arc::clone(&shared);
+    ui.on_s04_chose_picked(move |index| {
+        let mut shared = shared_s04.lock().unwrap();
+        shared.screen04_form.chose = index.max(0) as usize;
+        shared.screen04_dirty = shared.screen04_form != shared.screen04_saved;
+    });
+    let shared_s04 = Arc::clone(&shared);
+    ui.on_s04_fallback_toggled(move || {
+        let mut shared = shared_s04.lock().unwrap();
+        shared.screen04_form.fallback_try = !shared.screen04_form.fallback_try;
+        shared.screen04_dirty = shared.screen04_form != shared.screen04_saved;
+    });
+    let shared_s04 = Arc::clone(&shared);
+    ui.on_s04_ask_toggled(move || {
+        let mut shared = shared_s04.lock().unwrap();
+        shared.screen04_form.ask_before = !shared.screen04_form.ask_before;
+        shared.screen04_dirty = shared.screen04_form != shared.screen04_saved;
+    });
+    let shared_s04 = Arc::clone(&shared);
+    ui.on_s04_checks_picked(move || {
+        let mut shared = shared_s04.lock().unwrap();
+        let count = fixtures::screen_04()["checks"]
+            .as_array()
+            .map_or(1, |v| v.len());
+        shared.screen04_form.checks = (shared.screen04_form.checks + 1) % count.max(1);
+        shared.screen04_dirty = shared.screen04_form != shared.screen04_saved;
+    });
+    let shared_s04 = Arc::clone(&shared);
+    ui.on_s04_unknown_picked(move || {
+        let mut shared = shared_s04.lock().unwrap();
+        let count = fixtures::screen_04()["unknown"]
+            .as_array()
+            .map_or(1, |v| v.len());
+        shared.screen04_form.unknown = (shared.screen04_form.unknown + 1) % count.max(1);
+        shared.screen04_dirty = shared.screen04_form != shared.screen04_saved;
+    });
+    let shared_s04 = Arc::clone(&shared);
+    ui.on_s04_reset(move || {
+        let mut shared = shared_s04.lock().unwrap();
+        shared.screen04_form = shared.screen04_saved;
+        shared.screen04_dirty = false;
+    });
+    let shared_s04 = Arc::clone(&shared);
+    ui.on_s04_save(move || {
+        let mut shared = shared_s04.lock().unwrap();
+        if shared.screen04_save_pending {
+            return;
+        }
+        match model::screen_04_patch(&shared.screen04_form, &shared.screen04_saved) {
+            None => {
+                shared.screen04_saved = shared.screen04_form;
+                shared.screen04_dirty = false;
+                shared.toast = "Сохранено (локально)".to_string();
+            }
+            Some(patch) => {
+                shared.screen04_save_pending = true;
+                shared
+                    .queue
+                    .push_back(QueuedIntent::SettingsPatch { patch });
+            }
+        }
+    });
+    let shared_s04 = Arc::clone(&shared);
+    ui.on_s04_more(move || {
+        shared_s04.lock().unwrap().toast = "Скоро".to_string();
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -567,54 +649,130 @@ fn main() {
                     .map(|value| model::screen_40(&value["link"], &value["session"]))
                     .unwrap_or(false);
                 let screen = nav.screen();
-                let (show40, show14, show18, show01, show02, show03, stub) = match nav.stub.clone()
-                {
-                    Some(stub) => (false, false, false, false, false, false, stub),
-                    None => match screen {
-                        "40" => (show_40, false, false, false, false, false, String::new()),
-                        "01" => {
-                            let running = snapshot
-                                .as_ref()
-                                .map(|value| model::session_is_running(&value["session"]))
-                                .unwrap_or(false);
-                            if running {
-                                (false, false, false, true, false, false, String::new())
-                            } else if show_40 {
-                                (true, false, false, false, false, false, String::new())
-                            } else {
-                                (
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    nav.tabs()[nav.current_tab()].title.to_string(),
-                                )
+                let (show40, show14, show18, show01, show02, show03, show04, stub) =
+                    match nav.stub.clone() {
+                        Some(stub) => (false, false, false, false, false, false, false, stub),
+                        None => match screen {
+                            "40" => (
+                                show_40,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                String::new(),
+                            ),
+                            "01" => {
+                                let running = snapshot
+                                    .as_ref()
+                                    .map(|value| model::session_is_running(&value["session"]))
+                                    .unwrap_or(false);
+                                if running {
+                                    (
+                                        false,
+                                        false,
+                                        false,
+                                        true,
+                                        false,
+                                        false,
+                                        false,
+                                        String::new(),
+                                    )
+                                } else if show_40 {
+                                    (
+                                        true,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        String::new(),
+                                    )
+                                } else {
+                                    (
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        nav.tabs()[nav.current_tab()].title.to_string(),
+                                    )
+                                }
                             }
-                        }
-                        // «Сеанс» показывается при любом состоянии сеанса:
-                        // stopped — «Остановлено», «—», кнопки неактивны.
-                        "02" => (false, false, false, false, true, false, String::new()),
-                        "03" => (false, false, false, false, false, true, String::new()),
-                        "14" => (false, true, false, false, false, false, String::new()),
-                        "18" => (false, false, true, false, false, false, String::new()),
-                        _ => (
-                            false,
-                            false,
-                            false,
-                            false,
-                            false,
-                            false,
-                            nav.tabs()[nav.current_tab()].title.to_string(),
-                        ),
-                    },
-                };
+                            // «Сеанс» показывается при любом состоянии сеанса:
+                            // stopped — «Остановлено», «—», кнопки неактивны.
+                            "02" => (
+                                false,
+                                false,
+                                false,
+                                false,
+                                true,
+                                false,
+                                false,
+                                String::new(),
+                            ),
+                            "03" => (
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                true,
+                                false,
+                                String::new(),
+                            ),
+                            "04" => (
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                true,
+                                String::new(),
+                            ),
+                            "14" => (
+                                false,
+                                true,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                String::new(),
+                            ),
+                            "18" => (
+                                false,
+                                false,
+                                true,
+                                false,
+                                false,
+                                false,
+                                false,
+                                String::new(),
+                            ),
+                            _ => (
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                nav.tabs()[nav.current_tab()].title.to_string(),
+                            ),
+                        },
+                    };
                 ui.set_show_40(show40);
                 ui.set_show_14(show14);
                 ui.set_show_18(show18);
                 ui.set_show_02(show02);
                 ui.set_show_03(show03);
+                ui.set_show_04(show04);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -719,6 +877,23 @@ fn main() {
                         shared.screen03_selected,
                     );
                     apply_screen_03(&ui, &data03);
+                }
+                // Данные экрана 04: источник — снимок и settings.get; пока
+                // форма не изменена, она следует за источником.
+                if show04 {
+                    let settings_get = shared.data.get("settings.get");
+                    let source = model::screen_04_source(snapshot.as_ref(), settings_get.as_ref());
+                    if !shared.screen04_dirty && source != shared.screen04_saved {
+                        shared.screen04_saved = source;
+                        shared.screen04_form = source;
+                    }
+                    let data04 = model::screen_04_data(
+                        &shared.screen04_form,
+                        shared.screen04_dirty,
+                        shared.screen04_save_pending,
+                        shared.screen04_stale,
+                    );
+                    apply_screen_04(&ui, &data04);
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

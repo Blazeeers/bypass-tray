@@ -134,6 +134,23 @@ pub fn profiles03() -> Value {
     })
 }
 
+/// Данные экрана 04 «Автоматика» (FIXTURE, ТЗ R12): значения переключателей
+/// по умолчанию, варианты чипов «Проверки» и «Неизвестные сайты» и текст
+/// инфоплашки. Реальных методов для чипов в контракте нет — источник только
+/// здесь; переключатели берутся из `settings.get` (automation.overrides),
+/// при отсутствии ключа — значения отсюда.
+pub fn screen_04() -> Value {
+    json!({
+        "fallback_default": true,
+        "ask_default": false,
+        "checks_default": 1,
+        "unknown_default": 0,
+        "checks": ["Редкие", "Обычные", "Частые"],
+        "unknown": ["Авто", "Прямо", "VPN", "Спрашивать"],
+        "info": "Обязательные правила сохраняются. Рабочий портал не пойдёт напрямую даже при сбое VPN."
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -373,6 +390,23 @@ mod tests {
         assert_eq!(data(), data());
         assert_eq!(screen_02(), screen_02());
         assert_eq!(profiles03(), profiles03());
+        assert_eq!(screen_04(), screen_04());
+    }
+
+    /// Фикстура экрана 04: чипы по три/четыре варианта, значения по
+    /// умолчанию и инфотекст непустые.
+    #[test]
+    fn screen_04_fixture_values() {
+        let fixture = screen_04();
+        let checks = fixture["checks"].as_array().unwrap();
+        let unknown = fixture["unknown"].as_array().unwrap();
+        assert_eq!(checks.len(), 3);
+        assert_eq!(unknown.len(), 4);
+        assert!(fixture["info"].as_str().unwrap().len() > 10);
+        assert_eq!(fixture["checks_default"], json!(1));
+        assert_eq!(fixture["unknown_default"], json!(0));
+        assert_eq!(fixture["fallback_default"], json!(true));
+        assert_eq!(fixture["ask_default"], json!(false));
     }
 
     /// Фикстура экрана 03: шесть шаблонов в порядке эталона, у каждого
@@ -432,6 +466,7 @@ mod tests {
             all.push_str(&serde_json::to_string(&value).unwrap());
         }
         all.push_str(&serde_json::to_string(&profiles03()).unwrap());
+        all.push_str(&serde_json::to_string(&screen_04()).unwrap());
         let lower = all.to_lowercase();
         for needle in ["token", "password", "secret", "api_key"] {
             assert!(!lower.contains(needle), "секретная подстрока: {needle}");

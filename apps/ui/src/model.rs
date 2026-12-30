@@ -2,7 +2,7 @@
 //! баннер, тосты. Разметка Slint логики не содержит — только эти данные.
 
 use ipc_bridge::protocol::Outcome;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::data::UiData;
 
@@ -564,6 +564,129 @@ pub fn template_modal_03(index: usize) -> (String, String, String) {
     )
 }
 
+/// Форма экрана 04 «Автоматика» (ТЗ R12): локальные значения полей.
+/// `chose` — радио «Кто выбирает путь» (0/1/2); переключатели и чипы —
+/// «Если связь прервётся» и «Нагрузка на сеть».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen04Form {
+    pub chose: usize,
+    pub fallback_try: bool,
+    pub ask_before: bool,
+    pub checks: usize,
+    pub unknown: usize,
+}
+
+impl Default for Screen04Form {
+    fn default() -> Self {
+        let fixture = crate::fixtures::screen_04();
+        Self {
+            chose: 0,
+            fallback_try: fixture["fallback_default"].as_bool().unwrap_or(true),
+            ask_before: fixture["ask_default"].as_bool().unwrap_or(false),
+            checks: fixture["checks_default"].as_u64().unwrap_or(1) as usize,
+            unknown: fixture["unknown_default"].as_u64().unwrap_or(0) as usize,
+        }
+    }
+}
+
+/// Данные экрана 04 для Slint: значения формы, подписи чипов, признаки
+/// кнопок и баннер устаревшей ревизии.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen04Data {
+    pub chose: usize,
+    pub fallback_try: bool,
+    pub ask_before: bool,
+    pub checks_label: String,
+    pub unknown_label: String,
+    pub save_enabled: bool,
+    pub reset_enabled: bool,
+    pub stale: bool,
+}
+
+/// Имя пресета ядра по индексу радио: automatic/profile/manual.
+pub fn preset_name(chose: usize) -> &'static str {
+    ["automatic", "profile", "manual"]
+        .get(chose)
+        .copied()
+        .unwrap_or("automatic")
+}
+
+/// Источник формы экрана 04: радио — из `routing_mode` снимка (automatic→0,
+/// profile→1, manual→2; иначе 0), переключатели — из `settings.get`
+/// (`automation.overrides.select_path` / `ask_before_switch`), при отсутствии
+/// ключа — значения по умолчанию из фикстуры; чипы — фикстура (методов нет).
+pub fn screen_04_source(snapshot: Option<&Value>, settings: Option<&Value>) -> Screen04Form {
+    let fixture = crate::fixtures::screen_04();
+    let chose = snapshot
+        .map(|value| routing_mode_idx(&value["routing_mode"]))
+        .unwrap_or(0);
+    Screen04Form {
+        chose,
+        fallback_try: settings
+            .and_then(|value| value["automation"]["overrides"]["select_path"].as_bool())
+            .unwrap_or_else(|| fixture["fallback_default"].as_bool().unwrap_or(true)),
+        ask_before: settings
+            .and_then(|value| value["automation"]["overrides"]["ask_before_switch"].as_bool())
+            .unwrap_or_else(|| fixture["ask_default"].as_bool().unwrap_or(false)),
+        checks: fixture["checks_default"].as_u64().unwrap_or(1) as usize,
+        unknown: fixture["unknown_default"].as_u64().unwrap_or(0) as usize,
+    }
+}
+
+/// Данные экрана 04 из формы: подписи чипов из фикстуры, «Сохранить»
+/// активна при изменениях и без ожидания ответа, «Отменить» — при изменениях.
+pub fn screen_04_data(
+    form: &Screen04Form,
+    dirty: bool,
+    save_pending: bool,
+    stale: bool,
+) -> Screen04Data {
+    let fixture = crate::fixtures::screen_04();
+    let pick = |key: &str, index: usize| {
+        fixture[key]
+            .as_array()
+            .and_then(|values| values.get(index % values.len().max(1)))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    Screen04Data {
+        chose: form.chose,
+        fallback_try: form.fallback_try,
+        ask_before: form.ask_before,
+        checks_label: pick("checks", form.checks),
+        unknown_label: pick("unknown", form.unknown),
+        save_enabled: dirty && !save_pending,
+        reset_enabled: dirty,
+        stale,
+    }
+}
+
+/// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
+/// последнего сохранённого состояния — `automation.preset` и изменённые
+/// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
+/// `None` — изменять ядру нечего (только локальные чипы).
+pub fn screen_04_patch(form: &Screen04Form, saved: &Screen04Form) -> Option<Value> {
+    let mut overrides = serde_json::Map::new();
+    if form.fallback_try != saved.fallback_try {
+        overrides.insert("select_path".into(), json!(form.fallback_try));
+    }
+    if form.ask_before != saved.ask_before {
+        overrides.insert("ask_before_switch".into(), json!(form.ask_before));
+    }
+    let mut automation = serde_json::Map::new();
+    if form.chose != saved.chose {
+        automation.insert("preset".into(), json!(preset_name(form.chose)));
+    }
+    if !overrides.is_empty() {
+        automation.insert("overrides".into(), Value::Object(overrides));
+    }
+    if automation.is_empty() {
+        return None;
+    }
+    Some(json!({"automation": automation}))
+}
+
 /// Подпись режима маршрутизации на экране 40 (ТЗ R8): automatic/profile/manual.
 pub fn routing_mode_text(mode: &Value) -> String {
     match mode.as_str() {
@@ -593,8 +716,12 @@ fn core_version(data: &UiData) -> String {
 pub fn ack_toast(kind: &str, outcome: &Outcome) -> String {
     match outcome {
         Outcome::Busy => "Команда уже выполняется".to_string(),
+        Outcome::StaleRevision { .. } if kind == "SettingsPatch" => {
+            "Настройки изменены в другом месте".to_string()
+        }
         Outcome::StaleRevision { .. } => "STALE_REVISION — перечитано".to_string(),
         Outcome::Applied { .. } if kind == "ApplyProfile" => "Профиль применён".to_string(),
+        Outcome::Applied { .. } if kind == "SettingsPatch" => "Сохранено".to_string(),
         Outcome::Applied { .. } => "Команда выполнена".to_string(),
         Outcome::OutcomeUnknown { reconciled } => {
             format!("Исход неизвестен, сеанс: {reconciled}")
@@ -969,6 +1096,132 @@ mod tests {
         assert_eq!(uptime_seconds(&value), Some(120));
         value["session"] = json!({"started_at": 100});
         assert!(uptime_seconds(&value).is_some());
+    }
+
+    /// Экран 04: начальный выбор радио по `routing_mode` снимка
+    /// (automatic→0, profile→1, manual→2; неизвестное — 0), переключатели —
+    /// из `settings.get` (automation.overrides) или по умолчанию из фикстуры.
+    #[test]
+    fn screen_04_source_by_routing_mode_and_settings() {
+        let mut value = crate::fixtures::snapshot();
+        value["routing_mode"] = json!("automatic");
+        assert_eq!(screen_04_source(Some(&value), None).chose, 0);
+        value["routing_mode"] = json!("profile");
+        assert_eq!(screen_04_source(Some(&value), None).chose, 1);
+        value["routing_mode"] = json!("manual");
+        assert_eq!(screen_04_source(Some(&value), None).chose, 2);
+        value["routing_mode"] = json!("bogus");
+        assert_eq!(screen_04_source(Some(&value), None).chose, 0);
+        // Без снимка — первая строка.
+        assert_eq!(screen_04_source(None, None).chose, 0);
+        // Ключей automation нет — значения по умолчанию фикстуры.
+        let source = screen_04_source(Some(&value), Some(&json!({"config_rev": 12})));
+        assert!(source.fallback_try);
+        assert!(!source.ask_before);
+        // Ключи есть — значения из settings.get.
+        let settings = json!({"automation": {"overrides": {
+            "select_path": false, "ask_before_switch": true
+        }}});
+        let source = screen_04_source(Some(&value), Some(&settings));
+        assert!(!source.fallback_try);
+        assert!(source.ask_before);
+    }
+
+    /// Кнопки экрана 04: «Сохранить» активна при изменениях и без ожидания
+    /// ответа; «Отменить» активна при изменениях; баннер устаревшей ревизии.
+    #[test]
+    fn screen_04_buttons_and_stale() {
+        let form = Screen04Form::default();
+        let data = screen_04_data(&form, true, false, false);
+        assert!(data.save_enabled);
+        assert!(data.reset_enabled);
+        assert!(!data.stale);
+        let data = screen_04_data(&form, true, true, true);
+        assert!(!data.save_enabled, "Busy — кнопка недоступна");
+        assert!(data.reset_enabled);
+        assert!(data.stale);
+        let data = screen_04_data(&form, false, false, false);
+        assert!(!data.save_enabled);
+        assert!(!data.reset_enabled);
+        // Подписи чипов из фикстуры: обычный — индекс 1, неизвестные — 0.
+        let data = screen_04_data(&form, false, false, false);
+        assert_eq!(data.checks_label, "Обычные");
+        assert_eq!(data.unknown_label, "Авто");
+    }
+
+    /// Патч экрана 04: только изменённые ключи (`automation.preset`,
+    /// изменённые overrides); чипы не шлются; без изменений — None.
+    #[test]
+    fn screen_04_patch_only_changed_keys() {
+        let saved = Screen04Form::default();
+        // Только радио.
+        let mut form = saved;
+        form.chose = 1;
+        assert_eq!(
+            screen_04_patch(&form, &saved),
+            Some(json!({"automation": {"preset": "profile"}}))
+        );
+        // Только переключатель «попробовать другой путь».
+        let mut form = saved;
+        form.fallback_try = false;
+        assert_eq!(
+            screen_04_patch(&form, &saved),
+            Some(json!({"automation": {"overrides": {"select_path": false}}}))
+        );
+        // Радио и оба переключателя.
+        let mut form = saved;
+        form.chose = 2;
+        form.fallback_try = false;
+        form.ask_before = true;
+        assert_eq!(
+            screen_04_patch(&form, &saved),
+            Some(json!({"automation": {
+                "preset": "manual",
+                "overrides": {"select_path": false, "ask_before_switch": true}
+            }}))
+        );
+        // Только чипы — ядру шить нечего.
+        let mut form = saved;
+        form.checks = 2;
+        form.unknown = 3;
+        assert_eq!(screen_04_patch(&form, &saved), None);
+        assert_eq!(preset_name(0), "automatic");
+        assert_eq!(preset_name(1), "profile");
+        assert_eq!(preset_name(2), "manual");
+    }
+
+    /// «Отменить» возвращает форму к сохранённому состоянию: после
+    /// присвоения saved патч пуст, кнопки неактивны.
+    #[test]
+    fn screen_04_reset_clears_dirty() {
+        let saved = Screen04Form::default();
+        let mut form = saved;
+        form.chose = 1;
+        form.ask_before = true;
+        assert!(form != saved);
+        assert!(screen_04_patch(&form, &saved).is_some());
+        let form = saved;
+        assert_eq!(screen_04_patch(&form, &saved), None);
+        let data = screen_04_data(&form, false, false, false);
+        assert!(!data.save_enabled);
+        assert!(!data.reset_enabled);
+    }
+
+    #[test]
+    fn ack_toasts_settings_patch() {
+        assert_eq!(
+            ack_toast("SettingsPatch", &Outcome::Applied { value: json!({}) }),
+            "Сохранено"
+        );
+        assert_eq!(
+            ack_toast(
+                "SettingsPatch",
+                &Outcome::StaleRevision {
+                    config_rev: Some(4)
+                }
+            ),
+            "Настройки изменены в другом месте"
+        );
     }
 
     #[test]

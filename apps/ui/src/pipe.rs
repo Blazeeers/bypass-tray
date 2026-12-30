@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ipc_bridge::bridge::PipeClient;
-use ipc_bridge::protocol::{Intent, QueryOutcome, ServerMessage};
+use ipc_bridge::protocol::{Intent, Outcome, QueryOutcome, ServerMessage};
 use ipc_bridge::session::current_session_id;
 use serde_json::Value;
 use tokio::time::Instant;
@@ -63,6 +63,12 @@ pub enum QueuedIntent {
     RestartSession,
     Refresh,
     ApplyProfile(String),
+    /// `settings.patch` экрана 04 (ТЗ R12): тело — только изменённые ключи.
+    SettingsPatch {
+        patch: Value,
+    },
+    /// Перечитывание read-метода после сохранения (ТЗ R12/A6).
+    Query(String),
 }
 
 /// Общее состояние потока pipe и потока Slint.
@@ -105,6 +111,14 @@ pub struct Shared {
     pub screen03_selected: Option<usize>,
     pub screen03_modal: Option<usize>,
     pub screen03_apply_pending: Option<String>,
+    /// Экран 04 (ТЗ R12): локальная форма и последнее сохранённое состояние,
+    /// признак изменений, ожидание ответа `settings.patch` (Busy) и баннер
+    /// устаревшей ревизии (STALE_REVISION).
+    pub screen04_form: model::Screen04Form,
+    pub screen04_saved: model::Screen04Form,
+    pub screen04_dirty: bool,
+    pub screen04_save_pending: bool,
+    pub screen04_stale: bool,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -179,6 +193,35 @@ async fn client_peek(
                         if kind == "ApplyProfile" {
                             shared.lock().unwrap().screen03_apply_pending = None;
                         }
+                        // Ack settings.patch экрана 04 (ТЗ R12/A6): Applied —
+                        // форма становится сохранённой, StaleRevision — баннер;
+                        // в обоих случаях перечитывание настроек и состояния.
+                        if kind == "SettingsPatch" {
+                            let mut shared = shared.lock().unwrap();
+                            shared.screen04_save_pending = false;
+                            match &result {
+                                Outcome::Applied { .. } => {
+                                    shared.screen04_saved = shared.screen04_form;
+                                    shared.screen04_dirty = false;
+                                    shared.screen04_stale = false;
+                                }
+                                Outcome::StaleRevision { .. } => {
+                                    shared.screen04_stale = true;
+                                }
+                                _ => {}
+                            }
+                            if matches!(
+                                result,
+                                Outcome::Applied { .. } | Outcome::StaleRevision { .. }
+                            ) {
+                                shared.queue.push_back(QueuedIntent::Query(
+                                    "settings.get".to_string(),
+                                ));
+                                shared.queue.push_back(QueuedIntent::Query(
+                                    "state.get".to_string(),
+                                ));
+                            }
+                        }
                         shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                     }
                     ServerMessage::QueryResult { id, result } => {
@@ -213,7 +256,7 @@ async fn client_peek(
                     pending.remove(&id);
                     shared.lock().unwrap().data.set(&method, Err("timeout".to_string()));
                 }
-                drain_intents(&mut client, shared).await?;
+                drain_intents(&mut client, shared, &mut pending, &counter).await?;
             }
         }
     }
@@ -251,16 +294,31 @@ async fn refresh_data(
     Ok(())
 }
 
-/// Отправить накопленные намерения (id — счётчик процесса + вид).
+/// Отправить накопленные намерения (id — счётчик процесса + вид);
+/// `Query` уходит в канал чтения и в реестр полёта (ответ — в [`UiData`]).
 async fn drain_intents(
     client: &mut PipeClient,
     shared: &Arc<Mutex<Shared>>,
+    pending: &mut HashMap<String, PendingQuery>,
+    counter: &AtomicU64,
 ) -> Result<(), ipc_bridge::bridge::PipeError> {
     loop {
         // Захват мьютекса не держим через await: сначала забираем намерение.
         let Some(intent) = shared.lock().unwrap().queue.pop_front() else {
             return Ok(());
         };
+        if let QueuedIntent::Query(method) = intent {
+            let id = query_id(counter);
+            pending.insert(
+                id.clone(),
+                PendingQuery {
+                    method: method.clone(),
+                    sent_at: Instant::now(),
+                },
+            );
+            client.send_query(&id, &method, &Value::Null).await?;
+            continue;
+        }
         let id = state::new_operation_id();
         let kind = match &intent {
             QueuedIntent::StartSession => "StartSession",
@@ -268,6 +326,8 @@ async fn drain_intents(
             QueuedIntent::RestartSession => "RestartSession",
             QueuedIntent::Refresh => "Refresh",
             QueuedIntent::ApplyProfile(_) => "ApplyProfile",
+            QueuedIntent::SettingsPatch { .. } => "SettingsPatch",
+            QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
             .lock()
@@ -292,6 +352,19 @@ async fn drain_intents(
                 profile_id,
                 expected_config_rev: expected_rev,
             },
+            // Контракт settings.patch: operation_id, patch и ревизия внутри
+            // params; ревизия снимка — для сверки шлюзом до вызова ядра.
+            QueuedIntent::SettingsPatch { patch } => Intent::Call {
+                operation_id: id.clone(),
+                method: "settings.patch".to_string(),
+                params: serde_json::json!({
+                    "operation_id": id,
+                    "patch": patch,
+                    "expected_config_rev": expected_rev,
+                }),
+                expected_config_rev: Some(expected_rev),
+            },
+            QueuedIntent::Query(_) => unreachable!("Query обработан выше"),
         };
         shared
             .lock()

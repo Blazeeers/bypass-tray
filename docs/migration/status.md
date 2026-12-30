@@ -16,6 +16,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R9 | d7d3050 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,nav,capture,main,pipe}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 01 (dark+light), 40/14/18/shell | fmt: 0; clippy: 0; test: 169 passed (46 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39660 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 01` и 40/14/18/shell: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R10 | bb6f9a9 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/{app,components}.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 02 (dark+light), 01/40/14/18 | fmt: 0; clippy: 0; test: 173 passed (50 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39972 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 02` и 01/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R11 | ff79a72 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 03 (dark+light), 01/02/40/14/18 | fmt: 0; clippy: 0; test: 176 passed (53 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=28572 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 03` и 01/02/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R12 | ff79a72 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 04 (dark+light), 01/02/03/40/14/18 | fmt: 0; clippy: 0; test: 182 passed (59 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=6620 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 04` и 01/02/03/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -150,3 +151,31 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 - Отклонения от ТЗ/эталона 02.png: ширины панелей 2/3 и 1/3 контента (эталон
   заполняет всю ширину), а не 625/330 из ТЗ; логотип в шапке не выровнен по
   вертикали — существующая особенность оболочки (R9).
+
+Примечания к R12:
+
+- Экран 04 «Автоматика»: радио «Кто выбирает путь» (начальный выбор —
+  `routing_mode` снимка: automatic→0, profile→1, manual→2; неизвестное — 0),
+  переключатели «Если связь прервётся» — из `settings.get` (ключи ядра
+  `automation.overrides.select_path` / `ask_before_switch`; нет ключа —
+  значения по умолчанию фикстуры `screen_04()`: on/off), чипы «Проверки» и
+  «Неизвестные сайты» — циклическая смена, FIXTURE-локальные (в контракте
+  и в коде ядра трёх- и четырёхзначных ключей частоты/неизвестных нет:
+  `automation.budget` — четыре значения объёма, `unknown_destinations` — два
+  значения; при сохранении только чипов — тост «Сохранено (локально)» без
+  команды ядру).
+- «Сохранить» шлёт `settings.patch` через `Intent::Call` (белый список
+  `state::gateway`): тело — только изменённые ключи (`automation.preset`,
+  изменённые overrides), `expected_config_rev` — из снимка; params содержат
+  `operation_id`, `patch` и ревизию по registry.json. Applied — тост
+  «Сохранено» и перечитывание `settings.get`/`state.get` (запросы чтения в
+  очереди намерений); StaleRevision — баннер «Настройки изменены в другом
+  месте» и перечитывание (баннер снимается следующим Applied); Busy —
+  «Сохранить» заблокирована до ack; Failed/Denied — тост с текстом.
+  «Отменить» возвращает форму к последнему сохранённому состоянию и
+  неактивна без изменений.
+- Отклонения от ТЗ/эталона 04.png: ширины колонок 2/3 и 1/3 контента (эталон
+  ≈820/440 при 1360 DIP, ТЗ — 630/330), как на экранах 02/40 (R10); знак
+  чипа — ▼ (U+25BC): ▾ (U+25BE) в программном рендерере не отрисовывается;
+  «Отменить» при отсутствии изменений неактивна (ТЗ допускает и возврат
+  значений сохранённого).

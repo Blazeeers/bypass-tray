@@ -1915,6 +1915,313 @@ component Screen03 inherits Rectangle {
     }
 }
 
+// Строка-радио экрана 04: заголовок Semibold 15 + подпись 13 вторичным,
+// справа «● Выбрано» акцентом у выбранной строки либо outlined «Выбрать»;
+// выбранная строка — вложенный фон, высота строки 72.
+component RadioRow inherits Rectangle {
+    in property <bool> dark;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> selected;
+    callback picked();
+    height: 72px;
+    border-radius: Palette.radius-control;
+    background: root.selected
+        ? (dark ? Palette.dark-inset : Palette.light-inset)
+        : Colors.transparent;
+    // Область выбора строки — под содержимым: кнопка «Выбрать» поверх.
+    TouchArea {
+        clicked => { root.picked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 16px;
+        alignment: LayoutAlignment.space-between;
+        VerticalLayout {
+            spacing: 4px;
+            alignment: LayoutAlignment.center;
+            Text {
+                text: root.title;
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.subtitle;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 13px;
+            }
+        }
+        if root.selected : Text {
+            text: "● Выбрано";
+            color: dark ? Palette.dark-accent : Palette.light-accent;
+            font-family: "Segoe UI";
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+        if !root.selected : ActionButton {
+            text: "Выбрать";
+            dark: root.dark;
+            outlined: true;
+            clicked => { root.picked(); }
+        }
+    }
+}
+
+// Экран 04 «Автоматика» (ТЗ R12): заголовок с «Отменить»/«Сохранить», две
+// колонки (левая — радио и переключатели, правая — чипы, инфоплашка и
+// «Дополнительные параметры»), баннер устаревшей ревизии.
+component Screen04 inherits Rectangle {
+    in property <bool> dark;
+    in property <int> chose;
+    in property <bool> fallback-on;
+    in property <bool> ask-on;
+    in property <string> checks-label;
+    in property <string> unknown-label;
+    in property <bool> save-enabled;
+    in property <bool> reset-enabled;
+    in property <bool> stale;
+    callback chose-picked(int);
+    callback fallback-toggled();
+    callback ask-toggled();
+    callback checks-picked();
+    callback unknown-picked();
+    callback save();
+    callback reset();
+    callback more();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Автоматика";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Какие решения можно доверить ядру";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.center;
+                ActionButton {
+                    text: "Отменить";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    blocked: !root.reset-enabled;
+                    clicked => { root.reset(); }
+                }
+                ActionButton {
+                    text: "Сохранить";
+                    dark: root.dark;
+                    primary: true;
+                    btn-height: 36px;
+                    blocked: !root.save-enabled;
+                    clicked => { root.save(); }
+                }
+            }
+        }
+        if root.stale : StateBanner {
+            text: "Настройки изменены в другом месте";
+            tone: 1;
+            dark: root.dark;
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            VerticalLayout {
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Кто выбирает путь";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        RadioRow {
+                            dark: root.dark;
+                            title: "Автоматически";
+                            subtitle: "Выбирать доступный путь в рамках профиля";
+                            selected: root.chose == 0;
+                            picked => { root.chose-picked(0); }
+                        }
+                        Divider { dark: root.dark; }
+                        RadioRow {
+                            dark: root.dark;
+                            title: "По профилю";
+                            subtitle: "Следовать сохранённым правилам";
+                            selected: root.chose == 1;
+                            picked => { root.chose-picked(1); }
+                        }
+                        Divider { dark: root.dark; }
+                        RadioRow {
+                            dark: root.dark;
+                            title: "Вручную";
+                            subtitle: "Я сам управляю подключениями";
+                            selected: root.chose == 2;
+                            picked => { root.chose-picked(2); }
+                        }
+                    }
+                }
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Если связь прервётся";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        Row02 {
+                            dark: root.dark;
+                            title: "Попробовать другой путь";
+                            subtitle: "Только из разрешённых профилем";
+                            Toggle {
+                                dark: root.dark;
+                                on: root.fallback-on;
+                                toggled => { root.fallback-toggled(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row02 {
+                            dark: root.dark;
+                            title: "Спросить перед сменой";
+                            subtitle: "Показать варианты и дождаться ответа";
+                            Toggle {
+                                dark: root.dark;
+                                on: root.ask-on;
+                                toggled => { root.ask-toggled(); }
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Нагрузка на сеть";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        Row02 {
+                            dark: root.dark;
+                            title: "Проверки";
+                            subtitle: "Частота и объём запросов";
+                            ActionButton {
+                                text: root.checks-label + " ▼";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.checks-picked(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row02 {
+                            dark: root.dark;
+                            title: "Неизвестные сайты";
+                            subtitle: "Если для сайта нет правила";
+                            ActionButton {
+                                text: root.unknown-label + " ▼";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.unknown-picked(); }
+                            }
+                        }
+                    }
+                }
+                // Инфоплашка: тёмно-зелёный фон, рамка, радиус 10 (как на 01).
+                Rectangle {
+                    vertical-stretch: 0;
+                    border-radius: 10px;
+                    background: dark ? #14241F : #E5F1EC;
+                    border-width: Palette.border-width;
+                    border-color: dark ? #2F5E54 : Palette.light-border;
+                    VerticalLayout {
+                        padding: 16px;
+                        Text {
+                            text: "Обязательные правила сохраняются. Рабочий портал не пойдёт напрямую даже при сбое VPN.";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                // Кнопка во всю ширину колонки: экран 23 позже — тост «Скоро».
+                Rectangle {
+                    vertical-stretch: 0;
+                    height: Palette.field-height;
+                    border-radius: Palette.radius-control;
+                    background: dark ? Palette.dark-panel : Palette.light-panel;
+                    border-width: Palette.border-width;
+                    border-color: dark ? Palette.dark-border : Palette.light-border;
+                    Text {
+                        text: "Дополнительные параметры →";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        clicked => { root.more(); }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -1987,6 +2294,16 @@ export component AppShell inherits Window {
     in property <string> s03-modal-title: "";
     in property <string> s03-modal-description: "";
     in property <string> s03-modal-explain: "";
+    // Экран 04 «Автоматика».
+    in property <bool> show-04: false;
+    in property <int> s04-chose: 0;
+    in property <bool> s04-fallback: true;
+    in property <bool> s04-ask: false;
+    in property <string> s04-checks-label: "Обычные";
+    in property <string> s04-unknown-label: "Авто";
+    in property <bool> s04-save-enabled: false;
+    in property <bool> s04-reset-enabled: false;
+    in property <bool> s04-stale: false;
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -2020,6 +2337,14 @@ export component AppShell inherits Window {
     callback s03-more(int);
     callback s03-close-modal();
     callback s03-apply();
+    callback s04-chose-picked(int);
+    callback s04-fallback-toggled();
+    callback s04-ask-toggled();
+    callback s04-checks-picked();
+    callback s04-unknown-picked();
+    callback s04-save();
+    callback s04-reset();
+    callback s04-more();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -2191,7 +2516,26 @@ export component AppShell inherits Window {
                     more(idx) => { root.s03-more(idx); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && root.show-04 : Screen04 {
+                    dark: root.dark;
+                    chose: root.s04-chose;
+                    fallback-on: root.s04-fallback;
+                    ask-on: root.s04-ask;
+                    checks-label: root.s04-checks-label;
+                    unknown-label: root.s04-unknown-label;
+                    save-enabled: root.s04-save-enabled;
+                    reset-enabled: root.s04-reset-enabled;
+                    stale: root.s04-stale;
+                    chose-picked(idx) => { root.s04-chose-picked(idx); }
+                    fallback-toggled => { root.s04-fallback-toggled(); }
+                    ask-toggled => { root.s04-ask-toggled(); }
+                    checks-picked => { root.s04-checks-picked(); }
+                    unknown-picked => { root.s04-unknown-picked(); }
+                    save => { root.s04-save(); }
+                    reset => { root.s04-reset(); }
+                    more => { root.s04-more(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
