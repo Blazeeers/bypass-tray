@@ -1,192 +1,18 @@
 // Оболочка R4: шапка 68, второй ряд вкладок 56, StateBanner, срез «Главная».
 // Логика — в Rust (UiModel): разметка только из свойств и колбэков.
+// Компоненты дизайн-системы — в components.slint (R6).
 import { Palette } from "palette.slint";
-import { ScrollView } from "std-widgets.slint";
-
-export struct ProfileItem {
-    id: string,
-    name: string,
-    active: bool,
-}
+import {
+    ActionButton,
+    Card,
+    ProfileItem,
+    SectionTabs,
+    StateBanner,
+    StatusChip,
+} from "components.slint";
 
 // Цвета темы (A1) — тернарные выражения по Palette.dark-*/light-*.
 // Табличные цифры: Slint 1.19 не даёт font-features шрифта — не включены.
-
-// Индикатор статуса: точка + текст; два разных чипа (ядро / сеанс) не смешиваются.
-component StatusChip inherits Rectangle {
-    in property <string> text;
-    in property <bool> dark;
-    in property <color> dot: dark ? Palette.dark-accent : Palette.light-accent;
-    height: 32px;
-    width: chipLabel.preferred-width + 44px;
-    border-radius: Palette.radius-control;
-    background: dark ? Palette.dark-inset : Palette.light-inset;
-    border-width: Palette.border-width;
-    border-color: dark ? Palette.dark-border : Palette.light-border;
-    // Роль «status» в AccessibleRole 1.19 нет; имя передаёт Text.
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 8px;
-        alignment: LayoutAlignment.center;
-        Rectangle {
-            background: root.dot;
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
-        }
-        chipLabel := Text {
-            text: root.text;
-            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
-            font-family: "Segoe UI";
-            font-size: 14px;
-            vertical-alignment: center;
-        }
-    }
-}
-
-// Баннер состояния: тон ошибки/предупреждения (UI35 частично).
-component StateBanner inherits Rectangle {
-    in property <string> text;
-    in property <int> tone: 2; // 1 — предупреждение, 2 — ошибка
-    in property <bool> dark;
-    height: 44px;
-    border-radius: Palette.radius-control;
-    background: dark ? Palette.dark-inset : Palette.light-inset;
-    border-width: Palette.border-width;
-    border-color: tone == 1
-        ? (dark ? Palette.dark-warning : Palette.light-warning)
-        : (dark ? Palette.dark-error : Palette.light-error);
-    HorizontalLayout {
-        padding-left: Palette.gap-lg;
-        padding-right: Palette.gap-lg;
-        alignment: LayoutAlignment.start;
-        Text {
-            text: root.text;
-            color: tone == 1
-                ? (dark ? Palette.dark-warning : Palette.light-warning)
-                : (dark ? Palette.dark-error : Palette.light-error);
-            font-family: "Segoe UI";
-            font-size: 15px;
-            vertical-alignment: center;
-            wrap: word-wrap;
-        }
-    }
-}
-
-// Кнопка дизайн-системы: кольцо фокуса 2 DIP, Enter/Space, доступная роль.
-component ActionButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> dark;
-    in property <bool> primary: false;
-    in property <bool> outlined: false;
-    in property <bool> selected: false;
-    callback clicked();
-    height: Palette.field-height;
-    width: label.preferred-width + 32px;
-    border-radius: Palette.radius-control;
-    background: root.primary
-        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
-        : (root.selected || root.outlined
-            ? (root.dark ? Palette.dark-inset : Palette.light-inset)
-            : Colors.transparent);
-    border-width: scope.has-focus
-        ? 2px
-        : (root.outlined ? Palette.border-width : 0px);
-    border-color: scope.has-focus
-        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
-        : (root.dark ? Palette.dark-border : Palette.light-border);
-    accessible-role: AccessibleRole.button;
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        alignment: LayoutAlignment.center;
-        label := Text {
-            text: root.text;
-            color: root.primary
-                ? (root.dark ? Palette.dark-accent-text : Palette.light-accent-text)
-                : (root.selected
-                    ? (root.dark ? Palette.dark-text : Palette.light-text)
-                    : (root.dark ? Palette.dark-text-secondary : Palette.light-text-secondary));
-            font-family: "Segoe UI";
-            font-size: 15px;
-            vertical-alignment: center;
-        }
-    }
-    scope := FocusScope {
-        width: 100%;
-        height: 100%;
-        key-pressed(event) => {
-            if (event.text == Key.Return || event.text == Key.Space) {
-                root.clicked();
-                return EventResult.accept;
-            }
-            return EventResult.reject;
-        }
-    }
-    TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
-// Вкладки раздела (второй ряд 56 DIP); <900 — прокрутка.
-component SectionTabs inherits Rectangle {
-    in property <[string]> tabs;
-    in property <int> current;
-    in property <bool> dark;
-    in property <bool> scrollable: false;
-    callback changed(int);
-    height: Palette.tabs-height;
-    background: dark ? Palette.dark-bg : Palette.light-bg;
-    border-width: Palette.border-width;
-    border-color: dark ? Palette.dark-border : Palette.light-border;
-    ScrollView {
-        enabled: root.scrollable;
-        HorizontalLayout {
-            padding-left: Palette.gap-lg;
-            padding-right: Palette.gap-lg;
-            spacing: 8px;
-            alignment: LayoutAlignment.start;
-            for t[idx] in root.tabs : VerticalLayout {
-                spacing: 4px;
-                ActionButton {
-                    text: t;
-                    dark: root.dark;
-                    selected: idx == root.current;
-                    clicked => { root.changed(idx); }
-                }
-                Rectangle {
-                    height: 2px;
-                    background: idx == root.current
-                        ? (dark ? Palette.dark-accent : Palette.light-accent)
-                        : Colors.transparent;
-                }
-            }
-        }
-    }
-}
-
-// Карточка панели: заголовок 14/20 вторичным, тело 15/21.
-component Card inherits Rectangle {
-    in property <string> title;
-    in property <bool> dark;
-    border-radius: Palette.radius-panel;
-    background: dark ? Palette.dark-panel : Palette.light-panel;
-    border-width: Palette.border-width;
-    border-color: dark ? Palette.dark-border : Palette.light-border;
-    VerticalLayout {
-        padding: Palette.gap-lg;
-        spacing: Palette.gap;
-        Text {
-            text: root.title;
-            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
-            font-family: "Segoe UI";
-            font-size: 14px;
-            font-weight: 600;
-        }
-        @children
-    }
-}
 
 // Экран-заглушка раздела (контент — следующие этапы).
 component SectionStub inherits Rectangle {
@@ -356,6 +182,12 @@ component MainSlice inherits Rectangle {
 
 export component AppShell inherits Window {
     in property <bool> dark: true;
+    // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
+    in property <string> screen: "shell";
+    // Захват без системной рамки (capture-режим).
+    in property <bool> frameless: false;
+    in property <length> win-width: 1360px;
+    in property <length> win-height: 900px;
     in property <string> link-chip: "Ядро недоступно";
     in property <string> session-chip: "Нет данных";
     in property <[string]> sections: ["Главная", "Маршруты", "Подключения", "Диагностика", "Настройки"];
@@ -380,8 +212,9 @@ export component AppShell inherits Window {
     callback stop-session();
     callback refresh();
 
-    width: 1360px;
-    height: 900px;
+    no-frame: root.frameless;
+    width: root.win-width;
+    height: root.win-height;
     background: dark ? Palette.dark-bg : Palette.light-bg;
 
     VerticalLayout {

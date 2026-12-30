@@ -1,0 +1,363 @@
+//! Режим `--capture` (R6): рендер окна в PNG без подключения к трею.
+//! Данные — фикстуры ([`crate::fixtures`], FIXTURE, не REAL).
+//!
+//! Захват: Win32 `BitBlt` из DC окна — программный рендерер Slint рисует
+//! через GDI (softbuffer), поэтому кадр окна доступен из DC. PNG кодирует
+//! крейт `png`. Окно показывается без системной рамки (`no-frame`);
+//! масштаб задаётся `SLINT_SCALE_FACTOR` до создания бэкенда.
+//!
+//! `slint::Window::take_snapshot()` в 1.19 не реализован для software/femtovg
+//! (возвращает Err), поэтому используется BitBlt.
+
+use std::fs::File;
+use std::path::Path;
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Gdi::{
+    self as Gdi, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SRCCOPY,
+};
+
+use slint::ComponentHandle;
+
+use crate::args::{CaptureArgs, RendererChoice, ThemeChoice};
+use crate::{fixtures, model};
+
+/// Ожидание первого кадра после `show()` (ТЗ: ≤ 5 с).
+const SETTLE_MS: u64 = 1000;
+
+/// Точка входа `--capture`: код возврата процесса.
+pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
+    if !matches!(spec.target.as_str(), "shell" | "components") {
+        eprintln!("capture: screen {} not implemented", spec.target);
+        return 2;
+    }
+    // Тема без явного выбора — тёмная (детерминированный снимок).
+    let dark = match args.theme {
+        ThemeChoice::Dark => true,
+        ThemeChoice::Light => false,
+        ThemeChoice::System => true,
+    };
+    match capture(dark, spec) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("capture: {error}");
+            1
+        }
+    }
+}
+
+/// Рендерер по порядку (как в обычном режиме), без журнала.
+fn select_renderer(renderer: RendererChoice) -> &'static str {
+    for name in crate::renderer_order(renderer) {
+        if slint::BackendSelector::new()
+            .renderer_name((*name).to_string())
+            .select()
+            .is_ok()
+        {
+            return name;
+        }
+    }
+    panic!("рендерер недоступен");
+}
+
+fn profiles_from_fixtures() -> Vec<crate::ProfileItem> {
+    fixtures::data()["profiles.list"]["profiles"]
+        .as_array()
+        .map(|profiles| {
+            profiles
+                .iter()
+                .map(|profile| crate::ProfileItem {
+                    id: profile["id"].as_str().unwrap_or_default().into(),
+                    name: profile["name"].as_str().unwrap_or_default().into(),
+                    active: profile["active"].as_bool().unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn populate_shell(dark: bool, spec: &CaptureArgs) -> crate::AppShell {
+    let ui = crate::AppShell::new().expect("окно UI не создано");
+    ui.set_dark(dark);
+    ui.set_frameless(true);
+    ui.set_screen("shell".into());
+    ui.set_win_width(spec.width as f32);
+    ui.set_win_height(spec.height as f32);
+    let snapshot = fixtures::snapshot();
+    let link = model::link_chip(&snapshot["link"]);
+    ui.set_link_chip(link.clone().into());
+    ui.set_session_chip(model::session_chip(&snapshot["session"]).into());
+    ui.set_core_state(link.into());
+    ui.set_core_version(
+        fixtures::data()["core.hello"]["core_version"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_session_running(true);
+    ui.set_loading(false);
+    ui.set_profiles(profiles_from_fixtures().as_slice().into());
+    ui
+}
+
+fn populate_gallery(dark: bool, spec: &CaptureArgs) -> crate::Gallery {
+    let ui = crate::Gallery::new().expect("окно витрины не создано");
+    ui.set_dark(dark);
+    ui.set_frameless(true);
+    ui.set_screen("components".into());
+    ui.set_win_width(spec.width as f32);
+    ui.set_win_height(spec.height as f32);
+    // Колонки таблицы — представление витрины; строки — из фикстур.
+    let columns = [
+        crate::TableColumn {
+            title: "Процесс".into(),
+            width: 0,
+        },
+        crate::TableColumn {
+            title: "Домен".into(),
+            width: 260,
+        },
+        crate::TableColumn {
+            title: "Адрес".into(),
+            width: 180,
+        },
+        crate::TableColumn {
+            title: "Режим".into(),
+            width: 120,
+        },
+    ];
+    ui.set_connection_columns(columns.as_slice().into());
+    let rows: Vec<Vec<_>> = fixtures::data()["connections.list"]["connections"]
+        .as_array()
+        .map(|connections| {
+            connections
+                .iter()
+                .map(|connection| {
+                    vec![
+                        connection["process"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        connection["domain"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        connection["address"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        connection["mode"].as_str().unwrap_or_default().to_string(),
+                    ]
+                })
+                .map(|row| {
+                    row.into_iter()
+                        .map(slint::SharedString::from)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let rows: Vec<slint::ModelRc<slint::SharedString>> = rows
+        .iter()
+        .map(|row| slint::ModelRc::from(row.as_slice()))
+        .collect();
+    ui.set_connection_rows(rows.as_slice().into());
+    ui.set_rule_actions(
+        ["Прямой".into(), "VPN".into(), "Блок".into()]
+            .as_slice()
+            .into(),
+    );
+    ui.set_rule_expression("example.com".into());
+    ui.set_profiles(profiles_from_fixtures().as_slice().into());
+    ui
+}
+
+fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
+    // Масштаб пикселей: бэкенд читает переменную один раз при создании окна.
+    // SAFETY: процесс однопоточен до `run_event_loop`, гонки нет.
+    unsafe { std::env::set_var("SLINT_SCALE_FACTOR", spec.scale.to_string()) };
+    select_renderer(RendererChoice::Software);
+    match spec.target.as_str() {
+        "shell" => {
+            let ui = populate_shell(dark, spec);
+            let window = ui.window();
+            window
+                .show()
+                .map_err(|error| format!("окно не показано: {error}"))?;
+            let ui_weak = ui.as_weak();
+            let spec = spec.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(SETTLE_MS));
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak.upgrade() else { return };
+                    finish(ui.window(), &spec, dark);
+                });
+            });
+        }
+        _ => {
+            let ui = populate_gallery(dark, spec);
+            let window = ui.window();
+            window
+                .show()
+                .map_err(|error| format!("окно не показано: {error}"))?;
+            let ui_weak = ui.as_weak();
+            let spec = spec.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(SETTLE_MS));
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak.upgrade() else { return };
+                    finish(ui.window(), &spec, dark);
+                });
+            });
+        }
+    }
+    slint::run_event_loop().map_err(|error| format!("цикл событий: {error}"))?;
+    Ok(())
+}
+
+/// Захват в потоке событий: BitBlt → PNG → строка `CAPTURE OK` → выход.
+fn finish(window: &slint::Window, spec: &CaptureArgs, dark: bool) {
+    let result = capture_window(window, spec)
+        .and_then(|(width, height, rgba)| write_png(&spec.out, width, height, &rgba));
+    match result {
+        Ok((width, height)) => println!(
+            "CAPTURE OK {} {width}x{height} theme={}",
+            spec.out.display(),
+            if dark { "dark" } else { "light" }
+        ),
+        Err(error) => eprintln!("capture: {error}"),
+    }
+    let _ = slint::quit_event_loop();
+}
+
+/// BitBlt клиентской области окна; размер проверяется против `width*scale`.
+fn capture_window(
+    window: &slint::Window,
+    spec: &CaptureArgs,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = window.window_handle();
+    let raw = handle
+        .window_handle()
+        .map_err(|error| format!("окно ещё не создано: {error}"))?;
+    let RawWindowHandle::Win32(win32) = raw.as_raw() else {
+        return Err("захват только для Win32".into());
+    };
+    let hwnd = win32.hwnd.get() as HWND;
+    let physical = window.size();
+    let (width, height) = (physical.width, physical.height);
+    let expected = (spec.width * spec.scale, spec.height * spec.scale);
+    if (width, height) != expected {
+        return Err(format!(
+            "размер окна {width}x{height} ≠ ожидаемый {}x{}",
+            expected.0, expected.1
+        ));
+    }
+    let rgba = bitblt(hwnd, width, height)?;
+    Ok((width, height, rgba))
+}
+
+/// Копия клиентской области в RGBA8 (альфа 255).
+fn bitblt(hwnd: HWND, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    // SAFETY: вызовы Win32 GDI с валидным HWND окна, созданного этим процессом.
+    unsafe {
+        let hdc = Gdi::GetDC(hwnd);
+        if hdc.is_null() {
+            return Err("GetDC: пустой DC".into());
+        }
+        let mem = Gdi::CreateCompatibleDC(hdc);
+        let bitmap = Gdi::CreateCompatibleBitmap(hdc, width as i32, height as i32);
+        if mem.is_null() || bitmap.is_null() {
+            Gdi::ReleaseDC(hwnd, hdc);
+            return Err("CreateCompatibleDC/CreateCompatibleBitmap: ошибка".into());
+        }
+        let old = Gdi::SelectObject(mem, bitmap as _);
+        let copied = Gdi::BitBlt(mem, 0, 0, width as i32, height as i32, hdc, 0, 0, SRCCOPY);
+        let header = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: -(height as i32), // сверху вниз
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        };
+        let info = BITMAPINFO {
+            bmiHeader: header,
+            bmiColors: [windows_sys::Win32::Graphics::Gdi::RGBQUAD {
+                rgbBlue: 0,
+                rgbGreen: 0,
+                rgbRed: 0,
+                rgbReserved: 0,
+            }; 1],
+        };
+        let mut buffer = vec![0u8; width as usize * height as usize * 4];
+        let lines = Gdi::GetDIBits(
+            hdc,
+            bitmap,
+            0,
+            height,
+            buffer.as_mut_ptr() as *mut _,
+            &info as *const BITMAPINFO as *mut BITMAPINFO,
+            DIB_RGB_COLORS,
+        );
+        Gdi::SelectObject(mem, old);
+        Gdi::DeleteObject(bitmap as _);
+        Gdi::DeleteDC(mem);
+        Gdi::ReleaseDC(hwnd, hdc);
+        if copied == 0 || lines == 0 {
+            return Err("BitBlt/GetDIBits: кадр не получен".into());
+        }
+        // BGRA (GDI) → RGBA, альфа 255.
+        let mut rgba = vec![0u8; buffer.len()];
+        for i in (0..buffer.len()).step_by(4) {
+            rgba[i] = buffer[i + 2];
+            rgba[i + 1] = buffer[i + 1];
+            rgba[i + 2] = buffer[i];
+            rgba[i + 3] = 255;
+        }
+        Ok(rgba)
+    }
+}
+
+fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(u32, u32), String> {
+    let file = File::create(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut encoder = png::Encoder::new(file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|error| format!("png: {error}"))?;
+    writer
+        .write_image_data(rgba)
+        .map_err(|error| format!("png: {error}"))?;
+    writer.finish().map_err(|error| format!("png: {error}"))?;
+    let meta = std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if meta.len() == 0 {
+        return Err("PNG пустой".into());
+    }
+    Ok((width, height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Цель вне списка — код 2, окно не создаётся (run() выходит до бэкенда).
+    #[test]
+    fn unknown_target_is_not_implemented() {
+        let args = crate::args::parse([
+            "ui.exe".into(),
+            "--capture".into(),
+            "05".into(),
+            "--out".into(),
+            "x.png".into(),
+        ])
+        .unwrap();
+        assert_eq!(run(&args, args.capture.as_ref().unwrap()), 2);
+    }
+}

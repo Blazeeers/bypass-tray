@@ -1,0 +1,195 @@
+// Витрина компонентов Атласа (R6): все компоненты на обезличенных фикстурах.
+// Используется режимом `--capture components`; данные — FIXTURE, не REAL.
+import { Palette } from "palette.slint";
+import { ScrollView } from "std-widgets.slint";
+import {
+    ActionButton,
+    Card,
+    Chart,
+    DataTable,
+    Drawer,
+    EmptyState,
+    Modal,
+    Panel,
+    PathCard,
+    ProfileCard,
+    ProfileItem,
+    RuleEditor,
+    ServiceCard,
+    StateBanner,
+    StatusChip,
+    TabRow,
+    TableColumn,
+    WizardStepper,
+    ActionBar,
+} from "components.slint";
+
+export component Gallery inherits Window {
+    in property <bool> dark: true;
+    in property <string> screen: "components";
+    in property <bool> frameless: false;
+    in property <length> win-width: 1360px;
+    in property <length> win-height: 900px;
+    // Фикстуры (apps/ui/src/fixtures.rs): профили, соединения, правила.
+    in property <[ProfileItem]> profiles: [];
+    in property <[TableColumn]> connection-columns: [];
+    in property <[[string]]> connection-rows: [];
+    in property <[string]> rule-actions: [];
+    in property <string> rule-expression: "";
+    no-frame: root.frameless;
+    width: root.win-width;
+    height: root.win-height;
+    background: dark ? Palette.dark-bg : Palette.light-bg;
+
+    ScrollView {
+        VerticalLayout {
+            padding: Palette.gap-lg;
+            spacing: Palette.gap-lg;
+            Text {
+                text: "Компоненты Атласа";
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 30px;
+                font-weight: 600;
+            }
+            HorizontalLayout {
+                spacing: Palette.gap;
+                StatusChip { text: "Подключено к ядру"; dark: root.dark; }
+                StatusChip {
+                    text: "Сеанс работает";
+                    dark: root.dark;
+                    dot: dark ? Palette.dark-data2 : Palette.light-data2;
+                }
+            }
+            TabRow {
+                tabs: ["Повседневный", "Игровой", "Стриминг", "Рабочий", "Ещё"];
+                current: 0;
+                dark: root.dark;
+            }
+            HorizontalLayout {
+                spacing: Palette.gap;
+                ActionButton { text: "Основное"; dark: root.dark; primary: true; }
+                ActionButton { text: "Проверить всё"; dark: root.dark; outlined: true; }
+                ActionButton { text: "Выбрано"; dark: root.dark; selected: true; }
+            }
+            ActionBar {
+                actions: ["Отмена", "Сохранить", "Применить"];
+                primary: 2;
+                dark: root.dark;
+            }
+            HorizontalLayout {
+                spacing: Palette.gap-lg;
+                Panel {
+                    dark: root.dark;
+                    Text {
+                        text: "Panel — радиус 16, фон панели, рамка 1";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                    }
+                }
+                Card {
+                    title: "Card — заголовок и тело";
+                    dark: root.dark;
+                    Text {
+                        text: "Карточка поверх Panel";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                    }
+                }
+            }
+            DataTable {
+                columns: root.connection-columns;
+                rows: root.connection-rows;
+                dark: root.dark;
+            }
+            WizardStepper {
+                steps: ["Выбор", "Проверка", "Применение"];
+                current: 1;
+                dark: root.dark;
+            }
+            HorizontalLayout {
+                spacing: Palette.gap-lg;
+                ProfileCard {
+                    name: root.profiles.length > 0 ? root.profiles[0].name : "Профиль";
+                    description: root.profiles.length > 0 && root.profiles[0].active
+                        ? "Активный профиль"
+                        : "Профиль";
+                    status-text: root.profiles.length > 0 && root.profiles[0].active
+                        ? "Активен"
+                        : "";
+                    active: root.profiles.length > 0 ? root.profiles[0].active : false;
+                    dark: root.dark;
+                }
+                ServiceCard {
+                    name: "example.com";
+                    description: "Обнаруженный сервис";
+                    status-text: "VPN";
+                    dark: root.dark;
+                }
+                PathCard {
+                    name: "Маршрут 1";
+                    description: "Узел 1 → example.com";
+                    status-text: "Проверен";
+                    dark: root.dark;
+                }
+            }
+            RuleEditor {
+                expression: root.rule-expression;
+                actions: root.rule-actions;
+                current: 1;
+                dark: root.dark;
+            }
+            HorizontalLayout {
+                spacing: Palette.gap-lg;
+                StateBanner {
+                    text: "Данные устарели";
+                    tone: 1;
+                    dark: root.dark;
+                }
+                StateBanner {
+                    text: "Нет связи с треем";
+                    tone: 2;
+                    dark: root.dark;
+                }
+            }
+            HorizontalLayout {
+                spacing: Palette.gap-lg;
+                EmptyState {
+                    title: "Нет данных";
+                    description: "Проверьте подключение к ядру";
+                    button-text: "Проверить всё";
+                    dark: root.dark;
+                }
+                Chart { dark: root.dark; }
+            }
+        }
+    }
+    // Витрина показывает оба слоя открытыми (Modal по центру, Drawer справа).
+    Modal {
+        title: "Подтверждение действия";
+        button-texts: ["Отмена", "Применить"];
+        open: true;
+        dark: root.dark;
+        Text {
+            text: "Тело модального окна (@children).";
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+    }
+    Drawer {
+        title: "Подробности";
+        open: true;
+        dark: root.dark;
+        Text {
+            text: "Тело боковой панели (@children).";
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+    }
+}

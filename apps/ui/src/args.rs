@@ -1,7 +1,9 @@
 //! Аргументы командной строки UI: `ui.exe [--pipe <name>] [--theme dark|light|system]
-//! [--renderer software|hardware] [--smoke <ms>] [--version]`.
+//! [--renderer software|hardware] [--smoke <ms>] [--version]
+//! [--capture <screen|shell> --out <path.png> [--width N] [--height N] [--scale N]]`.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 /// Выбор темы: ручной или системный (AppsUseLightTheme).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -20,6 +22,21 @@ pub enum RendererChoice {
     Hardware,
 }
 
+/// Параметры захвата экрана для сверки с Атласом (dev-режим, `--capture`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureArgs {
+    /// Цель: `shell` (оболочка), `components` (витрина) или id экрана «01»…«48».
+    pub target: String,
+    /// Путь PNG-результата (`--out`).
+    pub out: PathBuf,
+    /// Ширина клиентской области в DIP (по умолчанию 1360).
+    pub width: u32,
+    /// Высота клиентской области в DIP (по умолчанию 900).
+    pub height: u32,
+    /// Масштаб пикселей (по умолчанию 1: пиксели 1:1 при 100% DPI).
+    pub scale: u32,
+}
+
 /// Разобранные аргументы.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
@@ -33,6 +50,8 @@ pub struct Args {
     pub smoke_ms: Option<u64>,
     /// `--version`: напечатать версию и выйти.
     pub version: bool,
+    /// `--capture <target> --out <path>`: режим захвата (до pipe/мьютекса).
+    pub capture: Option<CaptureArgs>,
 }
 
 /// Ошибка разбора аргументов.
@@ -82,6 +101,11 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, ArgsErro
     let mut renderer = RendererChoice::Software;
     let mut smoke_ms = None;
     let mut version = false;
+    let mut capture_target: Option<String> = None;
+    let mut capture_out: Option<PathBuf> = None;
+    let mut width = 1360u32;
+    let mut height = 900u32;
+    let mut scale = 1u32;
     let mut args = args.into_iter().skip(1);
     while let Some(arg) = args.next() {
         let text = arg
@@ -89,6 +113,39 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, ArgsErro
             .map_err(|value| ArgsError::Unknown(value.to_string_lossy().into_owned()))?;
         match text.as_str() {
             "--version" => version = true,
+            "--capture" | "--out" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| ArgsError::MissingValue(text.clone()))?
+                    .into_string()
+                    .map_err(|value| {
+                        ArgsError::MissingValue(value.to_string_lossy().into_owned())
+                    })?;
+                match text.as_str() {
+                    "--capture" => capture_target = Some(value),
+                    _ => capture_out = Some(PathBuf::from(value)),
+                }
+            }
+            "--width" | "--height" | "--scale" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| ArgsError::MissingValue(text.clone()))?
+                    .into_string()
+                    .map_err(|value| {
+                        ArgsError::MissingValue(value.to_string_lossy().into_owned())
+                    })?;
+                let parsed = value
+                    .parse::<u32>()
+                    .map_err(|_| ArgsError::InvalidValue(value.clone()))?;
+                if parsed == 0 {
+                    return Err(ArgsError::InvalidValue(value));
+                }
+                match text.as_str() {
+                    "--width" => width = parsed,
+                    "--height" => height = parsed,
+                    _ => scale = parsed,
+                }
+            }
             "--pipe" | "--theme" | "--renderer" | "--smoke" => {
                 let value = args
                     .next()
@@ -113,12 +170,28 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, ArgsErro
             other => return Err(ArgsError::Unknown(other.to_string())),
         }
     }
+    let capture = match capture_target {
+        Some(target) => {
+            let out = capture_out.ok_or_else(|| {
+                ArgsError::InvalidValue("--capture: требуется --out <path.png>".into())
+            })?;
+            Some(CaptureArgs {
+                target,
+                out,
+                width,
+                height,
+                scale,
+            })
+        }
+        None => None,
+    };
     Ok(Args {
         pipe,
         theme,
         renderer,
         smoke_ms,
         version,
+        capture,
     })
 }
 
@@ -141,7 +214,73 @@ mod tests {
                 renderer: RendererChoice::Software,
                 smoke_ms: None,
                 version: false,
+                capture: None,
             }
+        );
+    }
+
+    #[test]
+    fn capture_defaults_and_values() {
+        let args = parse_str(&["ui.exe", "--capture", "shell", "--out", "a.png"]).unwrap();
+        let capture = args.capture.unwrap();
+        assert_eq!(capture.target, "shell");
+        assert_eq!(capture.out, std::path::Path::new("a.png"));
+        assert_eq!(
+            (capture.width, capture.height, capture.scale),
+            (1360, 900, 1)
+        );
+        let args = parse_str(&[
+            "ui.exe",
+            "--capture",
+            "components",
+            "--out",
+            "b.png",
+            "--theme",
+            "light",
+            "--width",
+            "800",
+            "--height",
+            "600",
+            "--scale",
+            "2",
+        ])
+        .unwrap();
+        let capture = args.capture.unwrap();
+        assert_eq!(capture.target, "components");
+        assert_eq!(
+            (capture.width, capture.height, capture.scale),
+            (800, 600, 2)
+        );
+        assert_eq!(args.theme, ThemeChoice::Light);
+    }
+
+    #[test]
+    fn capture_requires_out_and_positive_numbers() {
+        assert!(parse_str(&["ui.exe", "--capture", "shell"]).is_err());
+        assert!(parse_str(&["ui.exe", "--capture", "shell", "--out"]).is_err());
+        assert!(
+            parse_str(&[
+                "ui.exe",
+                "--capture",
+                "shell",
+                "--out",
+                "a.png",
+                "--width",
+                "0"
+            ])
+            .is_err()
+        );
+        assert!(
+            parse_str(&[
+                "ui.exe",
+                "--capture",
+                "shell",
+                "--out",
+                "a.png",
+                "--scale",
+                "x"
+            ])
+            .is_err()
         );
     }
 

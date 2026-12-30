@@ -21,13 +21,18 @@ slint = { version = "1.19.1", default-features = false, features = [
     "backend-winit",
     "renderer-software",
     "renderer-femtovg",
+    "raw-window-handle-06",
 ] }
 winreg = "0.52"
+# Захват экрана (`--capture`): HWND из Slint-окна и кодирование PNG.
+raw-window-handle = "0.6"
+png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Threading",
+    "Win32_Graphics_Gdi",
 ] }
 
 [build-dependencies]

@@ -1,0 +1,793 @@
+// Библиотека компонентов Атласа (R6): переиспользуемые элементы 48 экранов.
+// Логика — в Rust (модель отдаёт данные); разметка только из свойств и колбэков.
+// Тема — через `dark: bool` (как принято в app.slint).
+import { Palette } from "palette.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export struct ProfileItem {
+    id: string,
+    name: string,
+    active: bool,
+}
+
+export struct TableColumn {
+    title: string,
+    // Ширина в DIP; 0 — равная доля строки.
+    width: int,
+}
+
+// Индикатор статуса: точка + текст; два разных чипа (ядро / сеанс) не смешиваются.
+export component StatusChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> dark;
+    in property <color> dot: dark ? Palette.dark-accent : Palette.light-accent;
+    height: 32px;
+    width: chipLabel.preferred-width + 44px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    // Роль «status» в AccessibleRole 1.19 нет; имя передаёт Text.
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+        alignment: LayoutAlignment.center;
+        Rectangle {
+            background: root.dot;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+        }
+        chipLabel := Text {
+            text: root.text;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Баннер состояния: тон ошибки/предупреждения (UI35 частично).
+export component StateBanner inherits Rectangle {
+    in property <string> text;
+    in property <int> tone: 2; // 1 — предупреждение, 2 — ошибка
+    in property <bool> dark;
+    height: 44px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    border-width: Palette.border-width;
+    border-color: tone == 1
+        ? (dark ? Palette.dark-warning : Palette.light-warning)
+        : (dark ? Palette.dark-error : Palette.light-error);
+    HorizontalLayout {
+        padding-left: Palette.gap-lg;
+        padding-right: Palette.gap-lg;
+        alignment: LayoutAlignment.start;
+        Text {
+            text: root.text;
+            color: tone == 1
+                ? (dark ? Palette.dark-warning : Palette.light-warning)
+                : (dark ? Palette.dark-error : Palette.light-error);
+            font-family: "Segoe UI";
+            font-size: 15px;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Кнопка дизайн-системы: кольцо фокуса 2 DIP, Enter/Space, доступная роль.
+export component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> dark;
+    in property <bool> primary: false;
+    in property <bool> outlined: false;
+    in property <bool> selected: false;
+    callback clicked();
+    height: Palette.field-height;
+    width: label.preferred-width + 32px;
+    border-radius: Palette.radius-control;
+    background: root.primary
+        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
+        : (root.selected || root.outlined
+            ? (root.dark ? Palette.dark-inset : Palette.light-inset)
+            : Colors.transparent);
+    border-width: scope.has-focus
+        ? 2px
+        : (root.outlined ? Palette.border-width : 0px);
+    border-color: scope.has-focus
+        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
+        : (root.dark ? Palette.dark-border : Palette.light-border);
+    accessible-role: AccessibleRole.button;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: LayoutAlignment.center;
+        label := Text {
+            text: root.text;
+            color: root.primary
+                ? (root.dark ? Palette.dark-accent-text : Palette.light-accent-text)
+                : (root.selected
+                    ? (root.dark ? Palette.dark-text : Palette.light-text)
+                    : (root.dark ? Palette.dark-text-secondary : Palette.light-text-secondary));
+            font-family: "Segoe UI";
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+    }
+    scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Вторая строка вкладок: как SectionTabs, но без отдельного фона и рамки.
+export component TabRow inherits Rectangle {
+    in property <[string]> tabs;
+    in property <int> current;
+    in property <bool> dark;
+    in property <bool> scrollable: false;
+    callback changed(int);
+    height: Palette.tabs-height;
+    ScrollView {
+        enabled: root.scrollable;
+        HorizontalLayout {
+            padding-left: Palette.gap-lg;
+            padding-right: Palette.gap-lg;
+            spacing: 8px;
+            alignment: LayoutAlignment.start;
+            for t[idx] in root.tabs : VerticalLayout {
+                spacing: 4px;
+                ActionButton {
+                    text: t;
+                    dark: root.dark;
+                    selected: idx == root.current;
+                    clicked => { root.changed(idx); }
+                }
+                Rectangle {
+                    height: 2px;
+                    background: idx == root.current
+                        ? (dark ? Palette.dark-accent : Palette.light-accent)
+                        : Colors.transparent;
+                }
+            }
+        }
+    }
+}
+
+// Вкладки раздела (второй ряд 56 DIP); <900 — прокрутка.
+export component SectionTabs inherits TabRow {
+    background: root.dark ? Palette.dark-bg : Palette.light-bg;
+    border-width: Palette.border-width;
+    border-color: root.dark ? Palette.dark-border : Palette.light-border;
+}
+
+// Панель действий: не-primary слева, главная кнопка справа.
+export component ActionBar inherits Rectangle {
+    in property <[string]> actions: [];
+    // Индекс главной кнопки (справа); -1 — главной нет.
+    in property <int> primary: -1;
+    in property <bool> dark;
+    callback action(int);
+    height: Palette.field-height;
+    HorizontalLayout {
+        padding-left: Palette.gap-lg;
+        padding-right: Palette.gap-lg;
+        spacing: Palette.gap;
+        alignment: LayoutAlignment.start;
+        HorizontalLayout {
+            spacing: Palette.gap;
+            for a[idx] in root.actions : ActionButton {
+                visible: idx != root.primary;
+                text: root.actions[idx];
+                dark: root.dark;
+                clicked => { root.action(idx); }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if root.primary >= 0 && root.primary < root.actions.length : ActionButton {
+            text: root.actions[root.primary];
+            dark: root.dark;
+            primary: true;
+            clicked => { root.action(root.primary); }
+        }
+    }
+}
+
+// Панель: радиус 16, фон панели, рамка 1 (базовая подложка Card).
+export component Panel inherits Rectangle {
+    in property <bool> dark;
+    in property <length> radius: Palette.radius-panel;
+    in property <color> panel-background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-radius: root.radius;
+    background: root.panel-background;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    VerticalLayout {
+        padding: Palette.gap-lg;
+        spacing: Palette.gap;
+        @children
+    }
+}
+
+// Карточка панели: заголовок 14/20 вторичным, тело 15/21 (поверх Panel).
+export component Card inherits Rectangle {
+    in property <string> title;
+    in property <bool> dark;
+    Panel {
+        dark: root.dark;
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            spacing: Palette.gap;
+            Text {
+                text: root.title;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 14px;
+                font-weight: 600;
+            }
+            @children
+        }
+    }
+}
+
+// Таблица: шапка, зебра, разделители, обрезка длинного текста.
+export component DataTable inherits Rectangle {
+    in property <[TableColumn]> columns;
+    in property <[[string]]> rows;
+    in property <bool> dark;
+    height: root.columns.length > 0 ? 36px + root.rows.length * 40px : 0px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    VerticalLayout {
+        spacing: 0;
+        Rectangle {
+            height: 36px;
+            background: dark ? Palette.dark-inset : Palette.light-inset;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                for c in root.columns : Text {
+                    text: c.title;
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    width: c.width > 0 ? c.width * 1px : 0px;
+                    horizontal-stretch: c.width > 0 ? 0 : 1;
+                }
+            }
+        }
+        for r[idx] in root.rows : Rectangle {
+            height: 40px;
+            background: Math.mod(idx, 2) == 1
+                ? (dark ? Palette.dark-inset : Palette.light-inset)
+                : Colors.transparent;
+            VerticalLayout {
+                spacing: 0;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    for cell[cidx] in r : Text {
+                        text: cell;
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        width: cidx < root.columns.length && root.columns[cidx].width > 0
+                            ? root.columns[cidx].width * 1px
+                            : 0px;
+                        horizontal-stretch: cidx < root.columns.length && root.columns[cidx].width > 0
+                            ? 0
+                            : 1;
+                    }
+                }
+                if idx < root.rows.length - 1 : Rectangle {
+                    height: 1px;
+                    background: dark ? Palette.dark-border : Palette.light-border;
+                }
+            }
+        }
+    }
+}
+
+// Модальный слой: затемнение + центрированная панель, кнопки через button-texts.
+// Роль «dialog» в AccessibleRole 1.19 нет — роль передаётся accessible-label.
+export component Modal inherits Rectangle {
+    in property <string> title;
+    in property <[string]> button-texts: [];
+    in property <bool> dark;
+    in property <bool> open: true;
+    callback action(int);
+    callback close-requested();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Клик по фону не подтверждает изменения — только запрос закрытия.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.45;
+        TouchArea {
+            clicked => { root.close-requested(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Rectangle {
+                width: 480px;
+                border-radius: Palette.radius-panel;
+                background: dark ? Palette.dark-panel : Palette.light-panel;
+                border-width: Palette.border-width;
+                border-color: dark ? Palette.dark-border : Palette.light-border;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: root.title;
+                VerticalLayout {
+                    padding: Palette.gap-lg;
+                    spacing: Palette.gap-lg;
+                    Text {
+                        text: root.title;
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    @children
+                    if root.button-texts.length > 0 : HorizontalLayout {
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        for b[idx] in root.button-texts : ActionButton {
+                            text: b;
+                            dark: root.dark;
+                            primary: idx == root.button-texts.length - 1;
+                            clicked => { root.action(idx); }
+                        }
+                    }
+                }
+                // Esc закрывает верхний слой (A2).
+                FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.close-requested();
+                            return EventResult.accept;
+                        }
+                        return EventResult.reject;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Боковая панель справа (~420 DIP) с затемнением фона.
+export component Drawer inherits Rectangle {
+    in property <string> title;
+    in property <bool> dark;
+    in property <bool> open: true;
+    callback close-requested();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.45;
+        TouchArea {
+            clicked => { root.close-requested(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.end;
+        Rectangle {
+            width: 420px;
+            background: dark ? Palette.dark-panel : Palette.light-panel;
+            border-width: Palette.border-width;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: root.title;
+            VerticalLayout {
+                padding: Palette.gap-lg;
+                spacing: Palette.gap-lg;
+                Text {
+                    text: root.title;
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 18px;
+                    font-weight: 600;
+                }
+                @children
+            }
+        }
+    }
+}
+
+// Шаги мастера 1..N: пройденный/текущий — акцент, будущий — вторичный.
+export component WizardStepper inherits Rectangle {
+    in property <[string]> steps;
+    in property <int> current;
+    in property <bool> dark;
+    height: 40px;
+    HorizontalLayout {
+        spacing: 8px;
+        for s[idx] in root.steps : HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: idx <= root.current
+                    ? (dark ? Palette.dark-accent : Palette.light-accent)
+                    : (dark ? Palette.dark-inset : Palette.light-inset);
+                Text {
+                    text: "" + (idx + 1);
+                    color: idx <= root.current
+                        ? (dark ? Palette.dark-accent-text : Palette.light-accent-text)
+                        : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: s;
+                color: idx == root.current
+                    ? (dark ? Palette.dark-text : Palette.light-text)
+                    : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                font-family: "Segoe UI";
+                font-size: 14px;
+                vertical-alignment: center;
+            }
+            if idx < root.steps.length - 1 : Rectangle {
+                width: 24px;
+                height: 2px;
+                background: idx < root.current
+                    ? (dark ? Palette.dark-accent : Palette.light-accent)
+                    : (dark ? Palette.dark-border : Palette.light-border);
+            }
+        }
+    }
+}
+
+// Карточка-строка с кликом: имя, описание, статус-чип; область нажатия ≥36.
+// Отличия карточек минимальны: ✓ у активного профиля, иконка у сервиса,
+// стрелка маршрута у пути.
+export component ProfileCard inherits Rectangle {
+    in property <string> name;
+    in property <string> description: "";
+    in property <string> status-text: "";
+    in property <bool> active: false;
+    in property <bool> dark;
+    callback clicked();
+    height: 64px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-width: scope.has-focus ? 2px : Palette.border-width;
+    border-color: scope.has-focus
+        ? (dark ? Palette.dark-accent : Palette.light-accent)
+        : (root.active
+            ? (dark ? Palette.dark-accent : Palette.light-accent)
+            : (dark ? Palette.dark-border : Palette.light-border));
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: Palette.gap;
+        alignment: LayoutAlignment.space-between;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            spacing: 4px;
+            Text {
+                text: root.active ? "✓ " + root.name : root.name;
+                color: root.active
+                    ? (dark ? Palette.dark-accent : Palette.light-accent)
+                    : (dark ? Palette.dark-text : Palette.light-text);
+                font-family: "Segoe UI";
+                font-size: 15px;
+            }
+            if root.description != "" : Text {
+                text: root.description;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 14px;
+            }
+        }
+        if root.status-text != "" : StatusChip {
+            text: root.status-text;
+            dark: root.dark;
+        }
+    }
+    scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ServiceCard inherits Rectangle {
+    in property <string> name;
+    in property <string> description: "";
+    in property <string> status-text: "";
+    in property <bool> dark;
+    callback clicked();
+    height: 64px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-width: scope.has-focus ? 2px : Palette.border-width;
+    border-color: scope.has-focus
+        ? (dark ? Palette.dark-accent : Palette.light-accent)
+        : (dark ? Palette.dark-border : Palette.light-border);
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: Palette.gap;
+        alignment: LayoutAlignment.space-between;
+        // Иконка-заглушка сервиса (20 DIP, штрих 1).
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            border-radius: 4px;
+            background: dark ? Palette.dark-inset : Palette.light-inset;
+            border-width: Palette.border-width;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+        }
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            spacing: 4px;
+            Text {
+                text: root.name;
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+            }
+            if root.description != "" : Text {
+                text: root.description;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 14px;
+            }
+        }
+        if root.status-text != "" : StatusChip {
+            text: root.status-text;
+            dark: root.dark;
+        }
+    }
+    scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PathCard inherits Rectangle {
+    in property <string> name;
+    // Маршрут строкой: «Узел 1 → example.com».
+    in property <string> description: "";
+    in property <string> status-text: "";
+    in property <bool> dark;
+    callback clicked();
+    height: 64px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-width: scope.has-focus ? 2px : Palette.border-width;
+    border-color: scope.has-focus
+        ? (dark ? Palette.dark-accent : Palette.light-accent)
+        : (dark ? Palette.dark-border : Palette.light-border);
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: Palette.gap;
+        alignment: LayoutAlignment.space-between;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            spacing: 4px;
+            Text {
+                text: root.name;
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+            }
+            if root.description != "" : Text {
+                text: "→ " + root.description;
+                color: dark ? Palette.dark-data2 : Palette.light-data2;
+                font-family: "Segoe UI";
+                font-size: 14px;
+            }
+        }
+        if root.status-text != "" : StatusChip {
+            text: root.status-text;
+            dark: root.dark;
+        }
+    }
+    scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Строка правила: выражение, выбор действия, кнопка удалить.
+export component RuleEditor inherits Rectangle {
+    in property <string> expression;
+    in property <[string]> actions;
+    in property <int> current: 0;
+    in property <bool> dark;
+    callback changed(int);
+    callback remove();
+    height: 48px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: Palette.gap;
+        alignment: LayoutAlignment.start;
+        Text {
+            text: root.expression;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        for a[idx] in root.actions : ActionButton {
+            text: a;
+            dark: root.dark;
+            selected: idx == root.current;
+            clicked => { root.changed(idx); }
+        }
+        ActionButton {
+            text: "Удалить";
+            dark: root.dark;
+            outlined: true;
+            clicked => { root.remove(); }
+        }
+    }
+}
+
+// Пустое состояние: иконка-заглушка, заголовок, пояснение, кнопка по желанию.
+export component EmptyState inherits Rectangle {
+    in property <string> title;
+    in property <string> description: "";
+    in property <string> button-text: "";
+    in property <bool> dark;
+    callback button-clicked();
+    VerticalLayout {
+        alignment: LayoutAlignment.center;
+        spacing: Palette.gap;
+        padding: 32px;
+        HorizontalLayout {
+            alignment: LayoutAlignment.center;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 24px;
+                background: dark ? Palette.dark-inset : Palette.light-inset;
+                border-width: Palette.border-width;
+                border-color: dark ? Palette.dark-border : Palette.light-border;
+            }
+        }
+        Text {
+            text: root.title;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 18px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        if root.description != "" : Text {
+            text: root.description;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 14px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.button-text != "" : HorizontalLayout {
+            alignment: LayoutAlignment.center;
+            ActionButton {
+                text: root.button-text;
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.button-clicked(); }
+            }
+        }
+    }
+}
+
+// Заглушка графика: рамка, сетка, подпись; данные не рисуются (A2: до 180 мс
+// кратковременную заглушку не показывать — здесь она статична).
+export component Chart inherits Rectangle {
+    in property <string> caption: "График недоступен";
+    in property <bool> dark;
+    height: 240px;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    for i in [1, 2, 3] : Rectangle {
+        width: 100%;
+        height: 1px;
+        y: root.height * i / 4;
+        background: dark ? Palette.dark-border : Palette.light-border;
+    }
+    Text {
+        text: root.caption;
+        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+        font-family: "Segoe UI";
+        font-size: 14px;
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        text: "0 — 60 с";
+        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+        font-family: "Segoe UI";
+        font-size: 12px;
+        x: root.width - 84px;
+        y: root.height - 22px;
+    }
+}

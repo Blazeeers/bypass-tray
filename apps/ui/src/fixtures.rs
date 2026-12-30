@@ -1,0 +1,265 @@
+//! Обезличенные фикстуры (R6): детерминированные данные для предпросмотра
+//! компонентов и снимков `--capture`. Это FIXTURE, не REAL: домены
+//! example.com, адреса TEST-NET (203.0.113.0/24, 192.0.2.0/24, 198.51.100.0/24),
+//! имена узлов «Узел N». Никаких реальных хостов, токенов и путей.
+//!
+//! Значения согласованы: профиль `povsednevny` активен в `profiles.list` и
+//! есть в `snapshot()`; `config_rev` = 12 во всех связанных ответах;
+//! `instance_id` совпадает у `core.hello` и снимка.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+/// Идентификаторы 48 экранов Атласа («01»…«48») — для будущего capture.
+#[allow(dead_code)] // в R6 capture понимает только shell/components
+pub const SCREEN_IDS: &[&str] = &[
+    "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32",
+    "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48",
+];
+
+/// Типичный `StateSnapshot` (ключи — по serde-полям `state::StateSnapshot`):
+/// ядро подключено, сеанс работает, профиль «Повседневный», ревизия 12.
+pub fn snapshot() -> Value {
+    json!({
+        "seq": 1,
+        "link": "connected",
+        "session": "running",
+        "stale": false,
+        "last_success_at": 1767139200,
+        "config_rev": 12,
+        "generation": 1,
+        "instance_id": "fixture-instance",
+        "session_generation": 1,
+        "profile": {"id": "povsednevny", "name": "Повседневный", "active": true},
+        "mode": null,
+        "routing_mode": "profile",
+        "last_error": null,
+    })
+}
+
+/// Ответы разрешённых read-методов (белый список `state::gateway`) с
+/// обезличенными значениями. Ключи — имена методов как в registry.json.
+pub fn data() -> BTreeMap<&'static str, Value> {
+    let mut map = BTreeMap::new();
+    map.insert(
+        "core.hello",
+        json!({
+            "api_version": 1,
+            "core_version": "1.0.0-fixture",
+            "instance_id": "fixture-instance",
+            "mode": "profile",
+            "capabilities": ["tun", "profiles", "zapret"],
+        }),
+    );
+    map.insert(
+        "state.get",
+        json!({
+            "connection": {"status": "running", "generation": 1},
+            "active_profile": {"id": "povsednevny", "name": "Повседневный"},
+            "config_rev": 12,
+            "routing_mode": "profile",
+        }),
+    );
+    map.insert(
+        "profiles.list",
+        json!({"profiles": [
+            {"id": "povsednevny", "name": "Повседневный", "active": true, "description": "Базовый профиль"},
+            {"id": "igrovoy", "name": "Игровой", "active": false, "description": "Низкая задержка"},
+            {"id": "streaming", "name": "Стриминг", "active": false, "description": "Видео без блокировок"},
+            {"id": "rabochiy", "name": "Рабочий", "active": false, "description": "Корпоративные сервисы"},
+            {"id": "tolko-vpn", "name": "Только VPN", "active": false, "description": "Строгий режим"},
+            {"id": "bez-vpn", "name": "Без VPN", "active": false, "description": "Прямое подключение"}
+        ]}),
+    );
+    map.insert(
+        "routing.state",
+        json!({
+            "mode": "profile",
+            "active_profile": "povsednevny",
+            "config_rev": 12,
+            "rules_applied": 3,
+        }),
+    );
+    map.insert(
+        "reachability.status",
+        json!({"reachable": true, "latency_ms": 12, "checked_at": 1767139200}),
+    );
+    map.insert(
+        "connections.list",
+        json!({"connections": [
+            {"id": "conn-1", "process": "Браузер", "domain": "example.com", "address": "203.0.113.10", "mode": "vpn"},
+            {"id": "conn-2", "process": "Мессенджер", "domain": "chat.example.com", "address": "203.0.113.11", "mode": "vpn"},
+            {"id": "conn-3", "process": "Игра", "domain": "game.example.com", "address": "203.0.113.12", "mode": "direct"},
+            {"id": "conn-4", "process": "Обновления", "domain": "update.example.com", "address": "203.0.113.13", "mode": "blocked"}
+        ]}),
+    );
+    map.insert(
+        "routes.list",
+        json!({"routes": [
+            {"id": "route-1", "name": "Маршрут 1", "nodes": ["Узел 1", "Узел 2"], "domain": "example.com"},
+            {"id": "route-2", "name": "Маршрут 2", "nodes": ["Узел 1", "Узел 3"], "domain": "chat.example.com"}
+        ]}),
+    );
+    map.insert(
+        "networks.list",
+        json!({"networks": [
+            {"id": "net-1", "name": "Локальная сеть", "cidr": "192.0.2.0/24"},
+            {"id": "net-2", "name": "Тестовая сеть", "cidr": "198.51.100.0/24"}
+        ]}),
+    );
+    map.insert(
+        "settings.get",
+        json!({"config_rev": 12, "autostart": false, "language": "ru"}),
+    );
+    map.insert(
+        "modules.list",
+        json!({"modules": [
+            {"id": "zapret", "name": "Zapret", "enabled": true},
+            {"id": "tun", "name": "TUN", "enabled": true},
+            {"id": "dns", "name": "DNS", "enabled": true}
+        ]}),
+    );
+    map.insert(
+        "health.get",
+        json!({
+            "status": "ok",
+            "checked_at": 1767139200,
+            "checks": [
+                {"name": "связь", "status": "ok"},
+                {"name": "dns", "status": "ok"}
+            ],
+        }),
+    );
+    map.insert(
+        "jobs.list",
+        json!({"jobs": [
+            {"id": "job-1", "kind": "update", "status": "idle"},
+            {"id": "job-2", "kind": "check", "status": "idle"}
+        ]}),
+    );
+    map.insert(
+        "quality.nodes",
+        json!({"nodes": [
+            {"id": "node-1", "name": "Узел 1", "latency_ms": 12, "loss_pct": 0},
+            {"id": "node-2", "name": "Узел 2", "latency_ms": 18, "loss_pct": 0},
+            {"id": "node-3", "name": "Узел 3", "latency_ms": 25, "loss_pct": 1}
+        ]}),
+    );
+    map.insert(
+        "quality.history",
+        json!({"metric": "latency_ms", "points": [
+            {"t": 1767139140, "value": 12},
+            {"t": 1767139200, "value": 14}
+        ]}),
+    );
+    map.insert(
+        "updater.status",
+        json!({
+            "state": "idle",
+            "current_version": "1.0.0-fixture",
+            "latest_version": "1.0.0-fixture",
+        }),
+    );
+    map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ключи снимка — ровно serde-поля `StateSnapshot` (сериализация initial()).
+    #[test]
+    fn snapshot_keys_match_state_snapshot_serde() {
+        let expected = serde_json::to_value(state::StateSnapshot::initial()).unwrap();
+        let got = snapshot();
+        let mut expected_keys: Vec<_> = expected
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        expected_keys.sort_unstable();
+        let mut got_keys: Vec<_> = got
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        got_keys.sort_unstable();
+        assert_eq!(got_keys, expected_keys);
+    }
+
+    #[test]
+    fn snapshot_values_consistent_with_data() {
+        let snap = snapshot();
+        let data = data();
+        // Активный профиль снимка есть в profiles.list и тот же по имени.
+        let profiles = data["profiles.list"]["profiles"].as_array().unwrap();
+        let snap_profile = &snap["profile"];
+        let found = profiles.iter().find(|p| p["id"] == snap_profile["id"]);
+        assert!(found.is_some(), "профиль снимка есть в profiles.list");
+        assert_eq!(found.unwrap()["name"], snap_profile["name"]);
+        assert!(found.unwrap()["active"].as_bool().unwrap());
+        // config_rev согласован.
+        assert_eq!(snap["config_rev"], json!(12));
+        assert_eq!(data["settings.get"]["config_rev"], json!(12));
+        assert_eq!(data["routing.state"]["config_rev"], json!(12));
+        assert_eq!(data["state.get"]["config_rev"], json!(12));
+        // instance_id согласован.
+        assert_eq!(snap["instance_id"], data["core.hello"]["instance_id"]);
+        // Сеанс: снимок running — state.get тоже.
+        assert_eq!(snap["session"], json!("running"));
+        assert_eq!(data["state.get"]["connection"]["status"], json!("running"));
+    }
+
+    #[test]
+    fn all_json_roundtrips() {
+        let snap = snapshot();
+        let text = serde_json::to_string(&snap).unwrap();
+        assert!(serde_json::from_str::<Value>(&text).is_ok());
+        for (method, value) in data() {
+            let text = serde_json::to_string(&value).unwrap();
+            assert!(serde_json::from_str::<Value>(&text).is_ok(), "{method}");
+            assert!(value.is_object(), "{method} — объект");
+        }
+    }
+
+    #[test]
+    fn screen_ids_48_unique() {
+        assert_eq!(SCREEN_IDS.len(), 48);
+        let mut sorted: Vec<_> = SCREEN_IDS.to_vec();
+        sorted.sort_unstable();
+        let unique: Vec<_> = sorted.iter().collect();
+        let mut dedup = unique.clone();
+        dedup.dedup();
+        assert_eq!(dedup.len(), 48, "id уникальны");
+        for id in SCREEN_IDS {
+            assert_eq!(id.len(), 2, "формат «NN»: {id}");
+            assert!(id.chars().all(|c| c.is_ascii_digit()), "только цифры: {id}");
+        }
+        assert_eq!(SCREEN_IDS[0], "01");
+        assert_eq!(SCREEN_IDS[47], "48");
+    }
+
+    #[test]
+    fn deterministic_between_calls() {
+        assert_eq!(snapshot(), snapshot());
+        assert_eq!(data(), data());
+    }
+
+    /// Секретов нет: подстрок `token|password|secret|api_key` в JSON нет вовсе
+    /// (regex-crate не добавляем — проверка подстрокой эквивалентна для этих данных).
+    #[test]
+    fn no_secret_strings() {
+        let mut all = serde_json::to_string(&snapshot()).unwrap();
+        for (_, value) in data() {
+            all.push_str(&serde_json::to_string(&value).unwrap());
+        }
+        let lower = all.to_lowercase();
+        for needle in ["token", "password", "secret", "api_key"] {
+            assert!(!lower.contains(needle), "секретная подстрока: {needle}");
+        }
+    }
+}

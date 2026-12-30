@@ -3,6 +3,8 @@
 //! `ui/app.slint` только из свойств и колбэков.
 
 mod args;
+mod capture;
+mod fixtures;
 mod log;
 mod model;
 mod pipe;
@@ -67,6 +69,10 @@ fn main() {
     if args.version {
         println!("ui {}", env!("CARGO_PKG_VERSION"));
         return;
+    }
+    // Режим захвата (R6): до pipe/мьютекса — трей не нужен, данные — фикстуры.
+    if let Some(capture_args) = &args.capture {
+        std::process::exit(capture::run(&args, capture_args));
     }
     let session = pipe::session_id(args.pipe.as_deref());
     if !single_instance::try_acquire(&format!(r"Local\BypassTrayUI-{session}")) {

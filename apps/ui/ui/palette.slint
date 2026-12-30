@@ -35,4 +35,13 @@ export global Palette {
     out property <length> radius-panel: 16px;
     out property <length> radius-control: 10px;
     out property <length> border-width: 1px;
+    // Шрифты Segoe UI (A1): заголовок раздела 30/36 Semibold, 18/24 Semibold,
+    // основной 15/21, подпись 14/20, мета 12/16. У Text в Slint нет
+    // line-height — межстрочный интервал задаётся отступами раскладки.
+    out property <string> font-family: "Segoe UI";
+    out property <length> font-title: 30px;
+    out property <length> font-section: 18px;
+    out property <length> font-body: 15px;
+    out property <length> font-caption: 14px;
+    out property <length> font-meta: 12px;
 }
