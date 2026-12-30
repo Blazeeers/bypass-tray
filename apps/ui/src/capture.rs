@@ -45,6 +45,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "11"
             | "12"
             | "13"
+            | "15"
             | "40"
             | "14"
             | "18"
@@ -380,6 +381,17 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             ui.set_motion_chip("Системное".into());
             ui.set_link_chip(model::link_chip(&fixtures::snapshot_stopped()["link"]).into());
         }
+        "15" => {
+            nav.set_section(4);
+            nav.set_tab(1);
+            ui.set_show_15(true);
+            // Захват — settings.get фикстуры без `capture_mode`: «Системный
+            // прокси» (как в эталоне); каталог — фикстура (FIXTURE).
+            let settings_get = fixtures::data()["settings.get"].clone();
+            let source = model::screen_15_source(Some(&settings_get));
+            crate::apply_screen_15(&ui, &model::screen_15_data(&source, &source, false, false));
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         _ => {
             nav.set_section(4);
             nav.set_tab(4);
@@ -425,7 +437,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
             });
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
-        | "13" | "40" | "14" | "18" => {
+        | "13" | "15" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

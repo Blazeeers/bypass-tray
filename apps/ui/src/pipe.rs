@@ -67,6 +67,10 @@ pub enum QueuedIntent {
     SettingsPatch {
         patch: Value,
     },
+    /// `settings.patch` экрана 15 (ТЗ R22): тело — только изменённые ключи.
+    SettingsPatch15 {
+        patch: Value,
+    },
     /// Перечитывание read-метода после сохранения (ТЗ R12/A6).
     Query(String),
 }
@@ -119,6 +123,12 @@ pub struct Shared {
     pub screen04_dirty: bool,
     pub screen04_save_pending: bool,
     pub screen04_stale: bool,
+    /// Экран 15 (ТЗ R22): локальная форма и последнее сохранённое состояние,
+    /// ожидание ответа `settings.patch` (Busy) и баннер устаревшей ревизии.
+    pub screen15_form: model::Screen15Form,
+    pub screen15_saved: model::Screen15Form,
+    pub screen15_save_pending: bool,
+    pub screen15_stale: bool,
     /// Экран 05 (ТЗ R13): строки сервисов, фильтр поиска, выбранная строка,
     /// индекс строки в мини-меню действия (None — закрыто) и переключатель
     /// «Показывать на схеме».
@@ -252,22 +262,37 @@ async fn client_peek(
                         if kind == "ApplyProfile" {
                             shared.lock().unwrap().screen03_apply_pending = None;
                         }
-                        // Ack settings.patch экрана 04 (ТЗ R12/A6): Applied —
-                        // форма становится сохранённой, StaleRevision — баннер;
-                        // в обоих случаях перечитывание настроек и состояния.
-                        if kind == "SettingsPatch" {
+                        // Ack settings.patch экранов 04 и 15 (ТЗ R12/A6, R22):
+                        // Applied — форма становится сохранённой, StaleRevision
+                        // — баннер; в обоих случаях перечитывание настроек и
+                        // состояния.
+                        if kind == "SettingsPatch" || kind == "SettingsPatch15" {
                             let mut shared = shared.lock().unwrap();
-                            shared.screen04_save_pending = false;
-                            match &result {
-                                Outcome::Applied { .. } => {
-                                    shared.screen04_saved = shared.screen04_form;
-                                    shared.screen04_dirty = false;
-                                    shared.screen04_stale = false;
+                            if kind == "SettingsPatch" {
+                                shared.screen04_save_pending = false;
+                                match &result {
+                                    Outcome::Applied { .. } => {
+                                        shared.screen04_saved = shared.screen04_form;
+                                        shared.screen04_dirty = false;
+                                        shared.screen04_stale = false;
+                                    }
+                                    Outcome::StaleRevision { .. } => {
+                                        shared.screen04_stale = true;
+                                    }
+                                    _ => {}
                                 }
-                                Outcome::StaleRevision { .. } => {
-                                    shared.screen04_stale = true;
+                            } else {
+                                shared.screen15_save_pending = false;
+                                match &result {
+                                    Outcome::Applied { .. } => {
+                                        shared.screen15_saved = shared.screen15_form.clone();
+                                        shared.screen15_stale = false;
+                                    }
+                                    Outcome::StaleRevision { .. } => {
+                                        shared.screen15_stale = true;
+                                    }
+                                    _ => {}
                                 }
-                                _ => {}
                             }
                             if matches!(
                                 result,
@@ -408,6 +433,7 @@ async fn drain_intents(
             QueuedIntent::Refresh => "Refresh",
             QueuedIntent::ApplyProfile(_) => "ApplyProfile",
             QueuedIntent::SettingsPatch { .. } => "SettingsPatch",
+            QueuedIntent::SettingsPatch15 { .. } => "SettingsPatch15",
             QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
@@ -435,16 +461,18 @@ async fn drain_intents(
             },
             // Контракт settings.patch: operation_id, patch и ревизия внутри
             // params; ревизия снимка — для сверки шлюзом до вызова ядра.
-            QueuedIntent::SettingsPatch { patch } => Intent::Call {
-                operation_id: id.clone(),
-                method: "settings.patch".to_string(),
-                params: serde_json::json!({
-                    "operation_id": id,
-                    "patch": patch,
-                    "expected_config_rev": expected_rev,
-                }),
-                expected_config_rev: Some(expected_rev),
-            },
+            QueuedIntent::SettingsPatch { patch } | QueuedIntent::SettingsPatch15 { patch } => {
+                Intent::Call {
+                    operation_id: id.clone(),
+                    method: "settings.patch".to_string(),
+                    params: serde_json::json!({
+                        "operation_id": id,
+                        "patch": patch,
+                        "expected_config_rev": expected_rev,
+                    }),
+                    expected_config_rev: Some(expected_rev),
+                }
+            }
             QueuedIntent::Query(_) => unreachable!("Query обработан выше"),
         };
         shared

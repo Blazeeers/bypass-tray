@@ -26,6 +26,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R19 | d4b5d64 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/{Cargo.toml,README.md}, Cargo.lock, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 11 (dark+light), 01/02/03/04/05/06/09/10/40/14/18 | fmt: 0; clippy: 0; test: 206 passed (83 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=14264 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 11` (dark+light) и регрессия 01/02/03/04/05/06/09/10/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R20 | f3d30d5 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 12 (dark+light), 01/02/03/04/05/06/09/10/11/40/14/18 | fmt: 0; clippy: 0; test: 210 passed (87 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39676 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 12` (dark+light) и регрессия 01/02/03/04/05/06/09/10/11/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R21 | 6af8b81 | Qwen Code CLI | DONE | apps/ui/src/{model,main,capture}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 13 (dark+light), 01/02/03/04/05/06/09/10/11/12/40/14/18 | fmt: 0; clippy: 0; test: 214 passed (91 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=5096 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 13` (dark+light) и регрессия 01/02/03/04/05/06/09/10/11/12/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R22 | b90e395 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,main,capture}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 15 (dark+light), 01/02/03/04/05/06/07/40/14/18 | fmt: 0; clippy: 0; test: 217 passed (94 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39384 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 15` (dark+light) и регрессия 01/02/03/04/05/06/07/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -382,3 +383,30 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 - Отклонения от эталона 13.png: «Доступен» без окраски (как в эталоне);
   карточки 90 DIP, строки таблицы 44 DIP, разделители 1 DIP (ТЗ); в эталоне
   высота строки ≈53 DIP.
+
+Примечания к R22:
+
+- Экран 15 «Сеть»: выбор способа захвата (0 «Текущая конфигурация», 1
+  «Системный прокси», 2 «Туннель TUN») — локальный (`Shared::screen15_form`);
+  начальный выбор — `settings.get` (`capture_mode`: existing_proxy→0,
+  system_proxy→1, значения с туннелем `tun`/`tun_split`/`tun_full`→2), без
+  ключа — 1 («Системный прокси», как в эталоне 15.png). Выбранная строка —
+  вложенный фон и акцентом «● Выбран»; «Установка →» — переход на вкладку
+  «Установка» (экран 08); «Обзор...» и «Проверить» — тост «Скоро».
+- Каталог данных ядра — фикстура `fixtures::screen_15()` (FIXTURE: у
+  `settings.get` в контракте нет ключа каталога; ответ — `config_rev`,
+  `autostart`, `language`); поле-рамка 36 DIP с outlined-кнопкой «Обзор...».
+- «Применить» шлёт `settings.patch` через `Intent::Call` (вид намерения
+  `SettingsPatch15`), тело — только изменённый ключ `capture_mode`
+  (registry.json живёт в репозитории ядра; ключ и значения — по
+  docs/markers.md и легаси-коду `capture_mode`), `expected_config_rev` — из
+  снимка; Applied — тост «Сохранено» и перечитывание `settings.get`/
+  `state.get`; StaleRevision — баннер «Настройки изменены в другом месте» и
+  перечитывание; если изменён только каталог — тост «Сохранено (локально)»
+  без команды ядру. «Отменить» возвращает форму к сохранённому состоянию;
+  обе кнопки неактивны без изменений («Применить» — ещё и во время ожидания).
+- Отклонения от ТЗ/эталона 15.png: ширины колонок 2/3 и 1/3 контента (эталон
+  ≈820/440 при 1360 DIP, ТЗ — ≈630/330), как на экранах 02/04/05/06/07/08/09/
+  10/11/12/40; «Применить» приглушена без изменений (ТЗ), в эталоне показана
+  активной; подписи строк 12 (ТЗ) — правая колонка использует `Row` с новым
+  свойством `subtitle-size` (по умолчанию 14, другие экраны не тронуты).

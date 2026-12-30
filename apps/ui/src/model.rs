@@ -1974,6 +1974,98 @@ pub fn screen_13_data(data: &UiData) -> Screen13Data {
     }
 }
 
+/// Форма экрана 15 «Сеть» (ТЗ R22): локальный выбор способа захвата
+/// (0 — текущая конфигурация, 1 — системный прокси, 2 — туннель TUN) и
+/// каталог данных ядра.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen15Form {
+    pub capture: usize,
+    pub core_dir: String,
+}
+
+impl Default for Screen15Form {
+    fn default() -> Self {
+        let fixture = crate::fixtures::screen_15();
+        Self {
+            capture: 1,
+            core_dir: fixture["core_dir"].as_str().unwrap_or_default().to_string(),
+        }
+    }
+}
+
+/// Данные экрана 15 для Slint: способ захвата, каталог, признаки изменений,
+/// кнопки и баннер устаревшей ревизии.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen15Data {
+    pub capture: usize,
+    pub core_dir: String,
+    pub dirty: bool,
+    pub apply_enabled: bool,
+    pub reset_enabled: bool,
+    pub stale: bool,
+}
+
+/// Значение ключа `capture_mode` контракта по индексу: 0 — existing_proxy,
+/// 1 — system_proxy, 2 — tun.
+pub fn capture_mode_name(index: usize) -> &'static str {
+    ["existing_proxy", "system_proxy", "tun"]
+        .get(index)
+        .copied()
+        .unwrap_or("system_proxy")
+}
+
+/// Индекс захвата из `settings.get` (`capture_mode`): existing_proxy→0,
+/// system_proxy→1, значения с туннелем (`tun`/`tun_split`/`tun_full`)→2;
+/// без ключа или неизвестное — 1 («Системный прокси», как в эталоне).
+pub fn capture_idx(settings: Option<&Value>) -> usize {
+    match settings.and_then(|value| value["capture_mode"].as_str()) {
+        Some("existing_proxy") => 0,
+        Some("system_proxy") => 1,
+        Some(mode) if mode.starts_with("tun") => 2,
+        _ => 1,
+    }
+}
+
+/// Источник формы экрана 15: захват — `settings.get` (`capture_mode`), без
+/// ключа — 1; каталог — фикстура (FIXTURE: ключа в контракте нет).
+pub fn screen_15_source(settings: Option<&Value>) -> Screen15Form {
+    let fixture = crate::fixtures::screen_15();
+    Screen15Form {
+        capture: capture_idx(settings),
+        core_dir: fixture["core_dir"].as_str().unwrap_or_default().to_string(),
+    }
+}
+
+/// Данные экрана 15 из формы: «Применить»/«Отменить» активны при изменениях
+/// («Применить» — ещё и без ожидания ответа); баннер — устаревшая ревизия.
+pub fn screen_15_data(
+    form: &Screen15Form,
+    saved: &Screen15Form,
+    save_pending: bool,
+    stale: bool,
+) -> Screen15Data {
+    let dirty = form != saved;
+    Screen15Data {
+        capture: form.capture,
+        core_dir: form.core_dir.clone(),
+        dirty,
+        apply_enabled: dirty && !save_pending,
+        reset_enabled: dirty,
+        stale,
+    }
+}
+
+/// Тело `settings.patch` экрана 15 (ТЗ R22): только изменённый ключ
+/// `capture_mode` (ключ контракта для способа захвата); каталог ядра в
+/// контракте не представлен — не шлётся. `None` — ядру изменять нечего
+/// (изменён только каталог).
+pub fn screen_15_patch(form: &Screen15Form, saved: &Screen15Form) -> Option<Value> {
+    if form.capture == saved.capture {
+        return None;
+    }
+    Some(json!({"capture_mode": capture_mode_name(form.capture)}))
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -2026,14 +2118,16 @@ fn core_version(data: &UiData) -> String {
 
 /// Тост по итогу команды (`ack`): текст без секретов.
 pub fn ack_toast(kind: &str, outcome: &Outcome) -> String {
+    // Экраны 04 и 15 шлют `settings.patch` с разными видами намерения.
+    let settings = kind == "SettingsPatch" || kind == "SettingsPatch15";
     match outcome {
         Outcome::Busy => "Команда уже выполняется".to_string(),
-        Outcome::StaleRevision { .. } if kind == "SettingsPatch" => {
+        Outcome::StaleRevision { .. } if settings => {
             "Настройки изменены в другом месте".to_string()
         }
         Outcome::StaleRevision { .. } => "STALE_REVISION — перечитано".to_string(),
         Outcome::Applied { .. } if kind == "ApplyProfile" => "Профиль применён".to_string(),
-        Outcome::Applied { .. } if kind == "SettingsPatch" => "Сохранено".to_string(),
+        Outcome::Applied { .. } if settings => "Сохранено".to_string(),
         Outcome::Applied { .. } => "Команда выполнена".to_string(),
         Outcome::OutcomeUnknown { reconciled } => {
             format!("Исход неизвестен, сеанс: {reconciled}")
@@ -2528,6 +2622,20 @@ mod tests {
         assert_eq!(
             ack_toast(
                 "SettingsPatch",
+                &Outcome::StaleRevision {
+                    config_rev: Some(4)
+                }
+            ),
+            "Настройки изменены в другом месте"
+        );
+        // Экран 15 (ТЗ R22): тот же текст тоста для своего вида намерения.
+        assert_eq!(
+            ack_toast("SettingsPatch15", &Outcome::Applied { value: json!({}) }),
+            "Сохранено"
+        );
+        assert_eq!(
+            ack_toast(
+                "SettingsPatch15",
                 &Outcome::StaleRevision {
                     config_rev: Some(4)
                 }
@@ -3147,6 +3255,70 @@ mod tests {
         assert_eq!(after.protocol, "IPC v3");
         assert!(after.incompatible);
         assert_eq!(after.rows, before.rows);
+    }
+
+    /// Экран 15: индекс захвата из `settings.get` (`capture_mode`) и дефолт
+    /// фикстуры; источник — каталог из фикстуры.
+    #[test]
+    fn screen_15_source_capture_mapping() {
+        assert_eq!(capture_idx(None), 1);
+        assert_eq!(
+            capture_idx(Some(&json!({"capture_mode": "existing_proxy"}))),
+            0
+        );
+        assert_eq!(
+            capture_idx(Some(&json!({"capture_mode": "system_proxy"}))),
+            1
+        );
+        assert_eq!(capture_idx(Some(&json!({"capture_mode": "tun"}))), 2);
+        assert_eq!(capture_idx(Some(&json!({"capture_mode": "tun_split"}))), 2);
+        assert_eq!(capture_idx(Some(&json!({"capture_mode": "bogus"}))), 1);
+        let source = screen_15_source(None);
+        assert_eq!(source.capture, 1);
+        assert_eq!(source.core_dir, "D:/BypassLab/core");
+        let with_key = screen_15_source(Some(&json!({"capture_mode": "tun_full"})));
+        assert_eq!(with_key.capture, 2);
+        assert_eq!(with_key.core_dir, source.core_dir);
+    }
+
+    /// Экран 15: тело `settings.patch` — только изменённый `capture_mode`;
+    /// каталог ядра в контракте нет — не шлётся.
+    #[test]
+    fn screen_15_patch_only_changed_key() {
+        let saved = screen_15_source(None);
+        let mut form = saved.clone();
+        form.core_dir = "D:/other".to_string();
+        assert!(screen_15_patch(&form, &saved).is_none());
+        form.capture = 2;
+        assert_eq!(
+            screen_15_patch(&form, &saved),
+            Some(json!({"capture_mode": "tun"}))
+        );
+        form.capture = 0;
+        assert_eq!(
+            screen_15_patch(&form, &saved),
+            Some(json!({"capture_mode": "existing_proxy"}))
+        );
+        assert!(screen_15_patch(&saved, &saved).is_none());
+    }
+
+    /// Экран 15: «Применить»/«Отменить» активны при изменениях («Применить»
+    /// — ещё и без ожидания ответа); баннер — устаревшая ревизия.
+    #[test]
+    fn screen_15_data_flags() {
+        let saved = screen_15_source(None);
+        let clean = screen_15_data(&saved, &saved, false, false);
+        assert!(!clean.dirty);
+        assert!(!clean.apply_enabled);
+        assert!(!clean.reset_enabled);
+        let mut form = saved.clone();
+        form.capture = 0;
+        let data = screen_15_data(&form, &saved, false, false);
+        assert!(data.dirty && data.apply_enabled && data.reset_enabled);
+        assert_eq!(data.capture, 0);
+        let pending = screen_15_data(&form, &saved, true, false);
+        assert!(pending.dirty && !pending.apply_enabled);
+        assert!(screen_15_data(&form, &saved, false, true).stale);
     }
 
     fn dict_get<'a>(pairs: &[(&str, &'a MethodRow13)], method: &str) -> &'a MethodRow13 {

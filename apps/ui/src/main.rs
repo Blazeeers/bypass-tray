@@ -540,6 +540,15 @@ pub fn apply_screen_13(ui: &AppShell, data: &model::Screen13Data) {
     ui.set_s13_incompatible(data.incompatible);
 }
 
+/// Данные экрана 15 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_15(ui: &AppShell, data: &model::Screen15Data) {
+    ui.set_s15_capture(data.capture as i32);
+    ui.set_s15_core_dir(data.core_dir.clone().into());
+    ui.set_s15_apply_enabled(data.apply_enabled);
+    ui.set_s15_reset_enabled(data.reset_enabled);
+    ui.set_s15_stale(data.stale);
+}
+
 /// Копирование строки в буфер обмена Windows (ТЗ R19 «Копировать»):
 /// CF_UNICODETEXT. `false` — буфер недоступен (вызывающий показывает тост
 /// «Скопировано»).
@@ -1371,6 +1380,52 @@ fn main() {
             .push_back(QueuedIntent::Query("core.hello".to_string()));
     });
 
+    // Экран 15 (ТЗ R22): выбор способа захвата — локально с признаком
+    // изменений; «Отменить» возвращает сохранённое состояние; «Применить»
+    // шлёт settings.patch только изменёнными ключами (или локальный тост).
+    let shared_s15 = Arc::clone(&shared);
+    ui.on_s15_capture_picked(move |index| {
+        shared_s15.lock().unwrap().screen15_form.capture = index.max(0) as usize;
+    });
+    let shared_s15 = Arc::clone(&shared);
+    ui.on_s15_reset(move || {
+        let mut shared = shared_s15.lock().unwrap();
+        shared.screen15_form = shared.screen15_saved.clone();
+    });
+    let shared_s15 = Arc::clone(&shared);
+    ui.on_s15_apply(move || {
+        let mut shared = shared_s15.lock().unwrap();
+        if shared.screen15_save_pending {
+            return;
+        }
+        match model::screen_15_patch(&shared.screen15_form, &shared.screen15_saved) {
+            None => {
+                shared.screen15_saved = shared.screen15_form.clone();
+                shared.toast = "Сохранено (локально)".to_string();
+            }
+            Some(patch) => {
+                shared.screen15_save_pending = true;
+                shared
+                    .queue
+                    .push_back(QueuedIntent::SettingsPatch15 { patch });
+            }
+        }
+    });
+    let shared_s15 = Arc::clone(&shared);
+    ui.on_s15_browse(move || {
+        shared_s15.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s15 = Arc::clone(&shared);
+    ui.on_s15_check(move || {
+        shared_s15.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s15 = Arc::clone(&shared);
+    ui.on_s15_install(move || {
+        let mut shared = shared_s15.lock().unwrap();
+        shared.nav.set_section(2);
+        shared.nav.set_tab(2);
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1669,6 +1724,9 @@ fn main() {
                 // Экран 13: вкладка «Контракт» без заглушки.
                 let show13 = stub.is_empty() && screen == "13";
                 ui.set_show_13(show13);
+                // Экран 15: вкладка «Сеть» без заглушки.
+                let show15 = stub.is_empty() && screen == "15";
+                ui.set_show_15(show15);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1909,6 +1967,26 @@ fn main() {
                 // из классификатора шлюза (REAL).
                 if show13 {
                     apply_screen_13(&ui, &model::screen_13_data(&shared.data));
+                }
+                // Данные экрана 15: захват — settings.get (`capture_mode`),
+                // без ключа — фикстура; каталог — фикстура (FIXTURE). Пока
+                // форма не изменена, захват следует за источником.
+                if show15 {
+                    let settings_get = shared.data.get("settings.get");
+                    let source = model::screen_15_source(settings_get.as_ref());
+                    if shared.screen15_form == shared.screen15_saved
+                        && source.capture != shared.screen15_saved.capture
+                    {
+                        shared.screen15_saved.capture = source.capture;
+                        shared.screen15_form.capture = source.capture;
+                    }
+                    let data15 = model::screen_15_data(
+                        &shared.screen15_form,
+                        &shared.screen15_saved,
+                        shared.screen15_save_pending,
+                        shared.screen15_stale,
+                    );
+                    apply_screen_15(&ui, &data15);
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

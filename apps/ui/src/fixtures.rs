@@ -369,6 +369,16 @@ pub fn screen_12() -> Value {
     })
 }
 
+/// Данные экрана 15 «Сеть» (FIXTURE, ТЗ R22): каталог данных ядра — в
+/// контракте у `settings.get` такого ключа нет (ответ — `config_rev`,
+/// `autostart`, `language`), источник только здесь; способ захвата берётся
+/// из `settings.get` (`capture_mode`), без ключа — «Системный прокси».
+pub fn screen_15() -> Value {
+    json!({
+        "core_dir": "D:/BypassLab/core"
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
