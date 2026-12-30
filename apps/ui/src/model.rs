@@ -1356,6 +1356,279 @@ pub fn screen_09_finish_all(rows: &mut [CheckRow09]) {
     }
 }
 
+/// Источник события экрана 10 (ТЗ R18): порядок совпадает с чип-выпадашкой
+/// «Все источники» (0 — все).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventSource10 {
+    Routing,
+    Checks,
+    Session,
+    App,
+    Core,
+}
+
+impl EventSource10 {
+    /// Все источники в порядке чип-выпадашки.
+    pub const ALL: [EventSource10; 5] = [
+        EventSource10::Routing,
+        EventSource10::Checks,
+        EventSource10::Session,
+        EventSource10::App,
+        EventSource10::Core,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EventSource10::Routing => "Маршрутизация",
+            EventSource10::Checks => "Проверки",
+            EventSource10::Session => "Сеанс",
+            EventSource10::App => "Приложение",
+            EventSource10::Core => "Ядро",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "checks" => EventSource10::Checks,
+            "session" => EventSource10::Session,
+            "app" => EventSource10::App,
+            "core" => EventSource10::Core,
+            _ => EventSource10::Routing,
+        }
+    }
+}
+
+/// Уровень события экрана 10 (ТЗ R18): уровень не показывается колонкой,
+/// по нему — цветовая точка строки (ошибка/предупреждение).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventLevel10 {
+    Error,
+    Warning,
+    Info,
+}
+
+impl EventLevel10 {
+    /// Все уровни в порядке чип-выпадашки (0 — все).
+    pub const ALL: [EventLevel10; 3] = [
+        EventLevel10::Error,
+        EventLevel10::Warning,
+        EventLevel10::Info,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EventLevel10::Error => "Ошибки",
+            EventLevel10::Warning => "Предупреждения",
+            EventLevel10::Info => "Информация",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "error" => EventLevel10::Error,
+            "warning" => EventLevel10::Warning,
+            _ => EventLevel10::Info,
+        }
+    }
+}
+
+/// Строка события экрана 10 (ТЗ R18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventRow10 {
+    pub time: String,
+    pub source: EventSource10,
+    pub level: EventLevel10,
+    pub event: String,
+    pub result: String,
+}
+
+/// Данные экрана 10 для Slint (ТЗ R18): видимые (отфильтрованные) строки,
+/// длина буфера и признак заморозки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen10Data {
+    pub rows: Vec<EventRow10>,
+    pub buffer_len: usize,
+    pub paused: bool,
+}
+
+/// Ограничение буфера событий (ТЗ R18): старые строки вытесняются.
+pub const SCREEN10_BUFFER_LIMIT: usize = 500;
+
+/// Строки экрана 10 из фикстуры (порядок как в эталоне).
+pub fn screen_10_rows() -> Vec<EventRow10> {
+    parse_event_rows(&crate::fixtures::screen_10()["rows"])
+}
+
+/// Поток новых событий экрана 10 (фикстура): по строке раз в тик «паузы».
+pub fn screen_10_stream() -> Vec<EventRow10> {
+    parse_event_rows(&crate::fixtures::screen_10()["stream"])
+}
+
+fn parse_event_rows(value: &serde_json::Value) -> Vec<EventRow10> {
+    value
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|row| EventRow10 {
+                    time: row["time"].as_str().unwrap_or_default().to_string(),
+                    source: EventSource10::parse(row["source"].as_str().unwrap_or_default()),
+                    level: EventLevel10::parse(row["level"].as_str().unwrap_or_default()),
+                    event: row["event"].as_str().unwrap_or_default().to_string(),
+                    result: row["result"].as_str().unwrap_or_default().to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Фильтр экрана 10 (ТЗ R18): источник (0 — все, иначе индекс `ALL`),
+/// уровень (0 — все, иначе индекс `ALL`) и поиск-подстрока по событию и
+/// результату без учёта регистра.
+pub fn screen_10_filter(
+    rows: &[EventRow10],
+    source: usize,
+    level: usize,
+    query: &str,
+) -> Vec<EventRow10> {
+    let query = query.to_lowercase();
+    rows.iter()
+        .filter(|row| {
+            if source > 0 && EventSource10::ALL.get(source - 1) != Some(&row.source) {
+                return false;
+            }
+            if level > 0 && EventLevel10::ALL.get(level - 1) != Some(&row.level) {
+                return false;
+            }
+            if !query.is_empty()
+                && !row.event.to_lowercase().contains(&query)
+                && !row.result.to_lowercase().contains(&query)
+            {
+                return false;
+            }
+            true
+        })
+        .cloned()
+        .collect()
+}
+
+/// Кладёт событие в буфер (или в накопленные на паузе); буфер ограничен
+/// [`SCREEN10_BUFFER_LIMIT`] — старые строки вытесняются.
+pub fn screen_10_receive(
+    buffer: &mut Vec<EventRow10>,
+    pending: &mut Vec<EventRow10>,
+    row: EventRow10,
+    paused: bool,
+) {
+    if paused {
+        pending.push(row);
+        return;
+    }
+    push_capped(buffer, row);
+}
+
+/// Возобновить просмотр: накопленные события переходят в буфер (с лимитом);
+/// возвращает число показанных строк.
+pub fn screen_10_resume(buffer: &mut Vec<EventRow10>, pending: &mut Vec<EventRow10>) -> usize {
+    let count = pending.len();
+    for row in pending.drain(..) {
+        push_capped(buffer, row);
+    }
+    count
+}
+
+fn push_capped(buffer: &mut Vec<EventRow10>, row: EventRow10) {
+    if buffer.len() >= SCREEN10_BUFFER_LIMIT {
+        buffer.remove(0);
+    }
+    buffer.push(row);
+}
+
+/// Данные экрана 10 для Slint: видимые строки, длина буфера, заморозка.
+pub fn screen_10_data(rows: &[EventRow10], buffer_len: usize, paused: bool) -> Screen10Data {
+    Screen10Data {
+        rows: rows.to_vec(),
+        buffer_len,
+        paused,
+    }
+}
+
+/// Подпись чипа источника: 0 — «Все источники», иначе имя.
+pub fn screen_10_source_label(idx: usize) -> &'static str {
+    match EventSource10::ALL.get(idx.checked_sub(1).unwrap_or(usize::MAX)) {
+        Some(source) => source.label(),
+        None => "Все источники",
+    }
+}
+
+/// Подпись чипа уровня: 0 — «Все уровни», иначе имя.
+pub fn screen_10_level_label(idx: usize) -> &'static str {
+    match EventLevel10::ALL.get(idx.checked_sub(1).unwrap_or(usize::MAX)) {
+        Some(level) => level.label(),
+        None => "Все уровни",
+    }
+}
+
+/// Счётчик буфера: «в буфере N».
+pub fn buffer_label(len: usize) -> String {
+    format!("в буфере {len}")
+}
+
+/// Тост возобновления: «Показано N событий(ия/ий)» (плюрализация).
+pub fn shown_events_label(count: usize) -> String {
+    let tail10 = count % 10;
+    let tail100 = count % 100;
+    let word = if tail10 == 1 && tail100 != 11 {
+        "событие"
+    } else if (2..=4).contains(&tail10) && !(10..=20).contains(&tail100) {
+        "события"
+    } else {
+        "событий"
+    };
+    format!("Показано {count} {word}")
+}
+
+/// Маркеры секретов для очистки экспорта (ТЗ R18): строка события с любым
+/// из них заменяется на «[скрыто]».
+pub const SECRET_MARKERS: [&str; 5] = ["token=", "password", "secret", "api_key", "authorization"];
+
+/// Признак секрета в строке события: любое поле содержит маркер
+/// (без учёта регистра).
+pub fn row_has_secret(row: &EventRow10) -> bool {
+    [
+        row.time.as_str(),
+        row.source.label(),
+        row.level.label(),
+        row.event.as_str(),
+        row.result.as_str(),
+    ]
+    .iter()
+    .any(|field| {
+        let field = field.to_lowercase();
+        SECRET_MARKERS.iter().any(|marker| field.contains(marker))
+    })
+}
+
+/// CSV-предпросмотр экспорта (ТЗ R18): шапка и видимые строки; строки с
+/// секретами заменяются на «[скрыто]».
+pub fn export_csv(rows: &[EventRow10]) -> String {
+    let mut out = String::from("time,source,level,event,result\n");
+    for row in rows {
+        if row_has_secret(row) {
+            out.push_str("[скрыто]\n");
+            continue;
+        }
+        out.push_str(&format!(
+            "{},{},{},{},{}\n",
+            row.time,
+            row.source.label(),
+            row.level.label(),
+            row.event,
+            row.result
+        ));
+    }
+    out
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -2172,6 +2445,98 @@ mod tests {
         assert!(rows.iter().all(|row| row.status == CheckStatus::Available));
         let (available, total, need_check) = screen_09_summary(&rows);
         assert_eq!((available, total, need_check), (6, 6, 0));
+    }
+
+    /// Экран 10: фикстура — 19 строк; фильтр по источнику/уровню/поиску
+    /// заметно меняет список; чипы «Все …» — индексы 0.
+    #[test]
+    fn screen_10_filter_by_source_level_query() {
+        let rows = screen_10_rows();
+        assert_eq!(rows.len(), 19);
+        assert_eq!(screen_10_source_label(0), "Все источники");
+        assert_eq!(screen_10_source_label(1), "Маршрутизация");
+        assert_eq!(screen_10_level_label(0), "Все уровни");
+        assert_eq!(screen_10_level_label(3), "Информация");
+        let checks = screen_10_filter(&rows, 2, 0, "");
+        assert_eq!(checks.len(), 4, "Проверки: 4 строки");
+        assert!(checks.iter().all(|row| row.source == EventSource10::Checks));
+        let errors = screen_10_filter(&rows, 0, 1, "");
+        assert_eq!(errors.len(), 4, "Ошибки: 4 строки");
+        assert!(errors.iter().all(|row| row.level == EventLevel10::Error));
+        let youtube = screen_10_filter(&rows, 0, 0, "youtube");
+        assert_eq!(youtube.len(), 2, "поиск без учёта регистра");
+        let combined = screen_10_filter(&rows, 2, 2, "задержка");
+        assert_eq!(combined.len(), 1, "источник + уровень + поиск");
+        assert_eq!(screen_10_filter(&rows, 5, 3, "нет-такого").len(), 0);
+    }
+
+    /// Экран 10: «Пауза» не теряет события — накопленные переходят в буфер
+    /// при возобновлении; буфер ограничен 500 (старые вытесняются).
+    #[test]
+    fn screen_10_pause_and_buffer_limit() {
+        let mut buffer = screen_10_rows();
+        let mut pending = Vec::new();
+        let stream = screen_10_stream();
+        for row in stream.iter().take(4) {
+            screen_10_receive(&mut buffer, &mut pending, row.clone(), true);
+        }
+        assert_eq!(buffer.len(), 19, "на паузе буфер не меняется");
+        assert_eq!(pending.len(), 4);
+        assert_eq!(screen_10_resume(&mut buffer, &mut pending), 4);
+        assert!(pending.is_empty());
+        assert_eq!(buffer.len(), 23);
+        // Лимит: 500 строк, самая старая вытесняется.
+        let mut buffer = screen_10_rows();
+        let mut pending = Vec::new();
+        for i in 0..SCREEN10_BUFFER_LIMIT {
+            screen_10_receive(
+                &mut buffer,
+                &mut pending,
+                EventRow10 {
+                    time: format!("15:{i:02}:00"),
+                    source: EventSource10::Core,
+                    level: EventLevel10::Info,
+                    event: format!("e{i}"),
+                    result: String::new(),
+                },
+                false,
+            );
+        }
+        assert_eq!(buffer.len(), SCREEN10_BUFFER_LIMIT);
+        assert_eq!(buffer[0].event, "e0", "старые строки вытесняются");
+        assert_eq!(buffer_label(SCREEN10_BUFFER_LIMIT), "в буфере 500");
+        assert_eq!(shown_events_label(1), "Показано 1 событие");
+        assert_eq!(shown_events_label(2), "Показано 2 события");
+        assert_eq!(shown_events_label(5), "Показано 5 событий");
+        assert_eq!(shown_events_label(11), "Показано 11 событий");
+    }
+
+    /// Экран 10: экспорт вырезает секреты — строка с маркером заменяется
+    /// на «[скрыто]», остальные поля остаются.
+    #[test]
+    fn screen_10_export_sanitizes_secrets() {
+        let rows = screen_10_rows();
+        let csv = export_csv(&rows);
+        assert!(csv.starts_with("time,source,level,event,result\n"));
+        assert!(
+            !csv.contains("Authorization"),
+            "секрет не попадает в экспорт"
+        );
+        assert!(!csv.contains("fixture-token"));
+        assert_eq!(csv.matches("[скрыто]").count(), 1);
+        assert!(csv.contains("14:32:18,Маршрутизация,Информация,YouTube,Резерв через VPN"));
+        let secret = EventRow10 {
+            time: "10:00:00".into(),
+            source: EventSource10::Core,
+            level: EventLevel10::Info,
+            event: "Вход".into(),
+            result: "token=abc".into(),
+        };
+        assert!(row_has_secret(&secret));
+        assert_eq!(
+            export_csv(&[secret]),
+            "time,source,level,event,result\n[скрыто]\n"
+        );
     }
 
     #[test]

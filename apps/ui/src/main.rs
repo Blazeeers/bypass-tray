@@ -31,6 +31,15 @@ fn log_dir() -> std::path::PathBuf {
         .join("logs")
 }
 
+/// Каталог экспорта экрана 10: `%LOCALAPPDATA%\BypassTray\exports`.
+fn export_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("BypassTray")
+        .join("exports")
+}
+
 /// Порядок проб рендерера: программный по умолчанию; аппаратный — опция
 /// (`--renderer hardware`), при ошибке — падение на программный.
 pub fn renderer_order(requested: RendererChoice) -> Vec<&'static str> {
@@ -417,6 +426,35 @@ pub fn apply_screen_09(
         }
         .into(),
     );
+}
+
+/// Данные экрана 10 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_10(
+    ui: &AppShell,
+    data: &model::Screen10Data,
+    source_label: &str,
+    level_label: &str,
+) {
+    let rows: Vec<crate::EventRow10> = data
+        .rows
+        .iter()
+        .map(|row| crate::EventRow10 {
+            time: row.time.clone().into(),
+            source: row.source.label().into(),
+            level: match row.level {
+                model::EventLevel10::Info => 0,
+                model::EventLevel10::Warning => 1,
+                model::EventLevel10::Error => 2,
+            },
+            event: row.event.clone().into(),
+            result: row.result.clone().into(),
+        })
+        .collect();
+    ui.set_s10_rows(slint::ModelRc::from(rows.as_slice()));
+    ui.set_s10_buffer_label(model::buffer_label(data.buffer_len).into());
+    ui.set_s10_source_label(source_label.into());
+    ui.set_s10_level_label(level_label.into());
+    ui.set_s10_paused(data.paused);
 }
 
 fn main() {
@@ -984,6 +1022,121 @@ fn main() {
         shared.screen09_show_hidden = !shared.screen09_show_hidden;
     });
 
+    // Экран 10 (ТЗ R18): «Пауза» копит события в pending, возобновление
+    // переносит их в буфер и тостом показывает число; фильтры — локальные.
+    let shared_s10 = Arc::clone(&shared);
+    ui.on_s10_pause_toggle(move || {
+        let mut shared = shared_s10.lock().unwrap();
+        shared.screen10_paused = !shared.screen10_paused;
+        if !shared.screen10_paused {
+            let pipe::Shared {
+                screen10_buffer,
+                screen10_pending,
+                ..
+            } = &mut *shared;
+            let shown = model::screen_10_resume(screen10_buffer, screen10_pending);
+            shared.toast = model::shown_events_label(shown);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_s10_source_open(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_source_modal(true);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_s10_level_open(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_level_modal(true);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_s10 = Arc::clone(&shared);
+    ui.on_s10_source_chosen(move |index| {
+        let mut shared = shared_s10.lock().unwrap();
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_source_modal(false);
+        }
+        shared.screen10_source = index.max(0) as usize;
+    });
+    let ui_weak = ui.as_weak();
+    let shared_s10 = Arc::clone(&shared);
+    ui.on_s10_level_chosen(move |index| {
+        let mut shared = shared_s10.lock().unwrap();
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_level_modal(false);
+        }
+        shared.screen10_level = index.max(0) as usize;
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_s10_source_modal_close(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_source_modal(false);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_s10_level_modal_close(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_level_modal(false);
+        }
+    });
+    let shared_s10 = Arc::clone(&shared);
+    ui.on_s10_search_changed(move |text| {
+        shared_s10.lock().unwrap().screen10_query = text.to_string();
+    });
+    let shared_s10 = Arc::clone(&shared);
+    ui.on_s10_reset_filters(move || {
+        let mut shared = shared_s10.lock().unwrap();
+        shared.screen10_source = 0;
+        shared.screen10_level = 0;
+        shared.screen10_query = String::new();
+    });
+    let ui_weak = ui.as_weak();
+    let shared_s10 = Arc::clone(&shared);
+    ui.on_s10_export_open(move || {
+        let shared = shared_s10.lock().unwrap();
+        let visible = model::screen_10_filter(
+            &shared.screen10_buffer,
+            shared.screen10_source,
+            shared.screen10_level,
+            &shared.screen10_query,
+        );
+        let preview = model::export_csv(&visible);
+        drop(shared);
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_export_preview(preview.into());
+            ui.set_s10_export_modal(true);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_s10 = Arc::clone(&shared);
+    ui.on_s10_export_download(move || {
+        let mut shared = shared_s10.lock().unwrap();
+        let visible = model::screen_10_filter(
+            &shared.screen10_buffer,
+            shared.screen10_source,
+            shared.screen10_level,
+            &shared.screen10_query,
+        );
+        let csv = model::export_csv(&visible);
+        let dir = export_dir();
+        let path = dir.join("events.csv");
+        let result = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, csv));
+        shared.toast = match result {
+            Ok(()) => format!("Сохранено: {}", path.display()),
+            Err(error) => format!("Экспорт: {error}"),
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_export_modal(false);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_s10_export_close(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s10_export_modal(false);
+        }
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1270,6 +1423,9 @@ fn main() {
                 // Экран 09: вкладка «Проверки» без заглушки.
                 let show09 = stub.is_empty() && screen == "09";
                 ui.set_show_09(show09);
+                // Экран 10: вкладка «События» без заглушки.
+                let show10 = stub.is_empty() && screen == "10";
+                ui.set_show_10(show10);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1439,6 +1595,55 @@ fn main() {
                         hidden,
                         shared.screen09_check_all,
                         shared.screen09_show_hidden,
+                    );
+                }
+                // Данные экрана 10: буфер локальный (FIXTURE), поток новых
+                // событий раз в 4 с; на паузе события копятся в pending.
+                if show10 {
+                    let now = std::time::Instant::now();
+                    if shared.screen10_trickle_at.is_none() {
+                        shared.screen10_trickle_at = Some(now + Duration::from_secs(4));
+                    }
+                    if let Some(at) = shared.screen10_trickle_at
+                        && now >= at
+                    {
+                        shared.screen10_trickle_at = Some(now + Duration::from_secs(4));
+                        let row = shared
+                            .screen10_stream
+                            .get(shared.screen10_stream_idx)
+                            .cloned();
+                        if let Some(row) = row {
+                            shared.screen10_stream_idx += 1;
+                            let paused = shared.screen10_paused;
+                            let pipe::Shared {
+                                screen10_buffer,
+                                screen10_pending,
+                                ..
+                            } = &mut *shared;
+                            model::screen_10_receive(
+                                screen10_buffer,
+                                screen10_pending,
+                                row,
+                                paused,
+                            );
+                        }
+                    }
+                    let visible = model::screen_10_filter(
+                        &shared.screen10_buffer,
+                        shared.screen10_source,
+                        shared.screen10_level,
+                        &shared.screen10_query,
+                    );
+                    let data10 = model::screen_10_data(
+                        &visible,
+                        shared.screen10_buffer.len(),
+                        shared.screen10_paused,
+                    );
+                    apply_screen_10(
+                        &ui,
+                        &data10,
+                        model::screen_10_source_label(shared.screen10_source),
+                        model::screen_10_level_label(shared.screen10_level),
                     );
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.

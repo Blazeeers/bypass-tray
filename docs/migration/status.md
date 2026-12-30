@@ -22,6 +22,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R15 | 7bf80a2 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/{app,components}.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 07 (dark+light), 01/02/03/04/05/06/40/14/18 | fmt: 0; clippy: 0; test: 191 passed (68 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=18088 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 07` (dark+light) и 01/02/03/04/05/06/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R16 | 7d761a1 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 08 (dark+light), 01/02/03/04/05/06/07/40/14/18 | fmt: 0; clippy: 0; test: 195 passed (72 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=26760 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 08` (dark+light) и 01/02/03/04/05/06/07/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R17 | a731c01 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 09 (dark+light), 01/02/03/04/05/06/40/14/18 | fmt: 0; clippy: 0; test: 199 passed (76 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=34024 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 09` (dark+light) и 01/02/03/04/05/06/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R18 | 5ebd699 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 10 (dark+light), 01/02/03/04/05/06/09/40/14/18 | fmt: 0; clippy: 0; test: 202 passed (79 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=34220 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 10` (dark+light) и регрессия 01/02/03/04/05/06/09/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -286,3 +287,34 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 - Существующее, не правилась в R17: в живом режиме вкладка «Установка»
   (экран 08) попадает в ветку заглушки (`show08` всегда false — экран «08»
   отсутствует в match снимка); обнаружено при подключении экрана 09, вне ТЗ.
+
+Примечания к R18:
+
+- Экран 10 «События»: данные — фикстура (`fixtures::screen_10`, FIXTURE):
+  19 строк хронологии (первые пять — как в эталоне 10.png) и поток из 10
+  событий; в контракте нет метода списка событий. В живом режиме событие
+  потока приходит раз в 4 с; `--capture` детерминирован (поток не тикает).
+- «Пауза» замораживает список: новые события копятся в
+  `Shared::screen10_pending`; возобновление переносит их в буфер (лимит 500,
+  старые вытесняются — `SCREEN10_BUFFER_LIMIT`) с тостом «Показано N событий»
+  (русская плюрализация); счётчик «в буфере N» у подписи «Фильтр».
+- Фильтры локальные: чипы «Все источники»/«Все уровни» — модалки выбора
+  (в эталоне — выпадашки у чипа, как мини-меню экрана 05); поиск — подстрока
+  по событию и результату без учёта регистра; пустой результат — EmptyState
+  «Ничего не найдено» с кнопкой «Сбросить фильтры» (чистит и LineEdit).
+- Экспорт: модалка с CSV-предпросмотром видимых строк и кнопками
+  «Отмена»/«Скачать»; «Скачать» пишет файл по умолчанию
+  `%LOCALAPPDATA%\BypassTray\exports\events.csv` (встроенного файлового
+  диалога в Slint 1.19 нет). Секреты вырезаются: строка с `token=`,
+  `password`, `secret`, `api_key`, `Authorization` заменяется на «[скрыто]»
+  (тест `screen_10_export_sanitizes_secrets`).
+- Отклонения от ТЗ: (1) позиция прокрутки при смене фильтра сбрасывается в
+  верх — Slint 1.19 не даёт надёжно читать/писать offset ScrollView из Rust
+  (Flickable не клампит `content-y` извне); ТЗ допускает. (2) Поэлементная
+  анимация новой строки (120 мс, сдвиг 4 DIP) не реализуема в `for`-списке
+  Slint; пакетное обновление — одно изменение списка (требование движения
+  выполнено). (3) Колонка времени — Segoe UI (дизайн-система A1), не
+  моноширинная: «по возможности», в эталоне 10.png шрифт обычный. (4) Панель
+  таблицы занимает остаток высоты (19 строк требуют прокрутки), в эталоне под
+  пятью строками пустой фон. (5) Уровень строки — цветная точка (ошибка/
+  предупреждение), не колонка (ТЗ допускает).

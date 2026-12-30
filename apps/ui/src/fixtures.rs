@@ -265,6 +265,49 @@ pub fn screen_09() -> Value {
     })
 }
 
+/// Данные экрана 10 «События» (FIXTURE, ТЗ R18): хронология событий
+/// (первые пять строк — как в эталоне 10.png, далее дополнительные строки
+/// разных источников и уровней для фильтров) и поток новых событий для
+/// «паузы»/возобновления. В контракте нет метода списка событий — источник
+/// только здесь; строка с `Authorization` проверяет очистку экспорта.
+pub fn screen_10() -> Value {
+    json!({
+        "rows": [
+            {"time": "14:32:18", "source": "routing", "level": "info", "event": "YouTube", "result": "Резерв через VPN"},
+            {"time": "14:32:16", "source": "checks", "level": "warning", "event": "Основной путь", "result": "Тайм-аут"},
+            {"time": "14:12:06", "source": "checks", "level": "info", "event": "Discord", "result": "Доступен"},
+            {"time": "13:08:05", "source": "session", "level": "info", "event": "Подключение", "result": "Выполнено"},
+            {"time": "13:08:01", "source": "app", "level": "info", "event": "Синхронизация", "result": "Завершена"},
+            {"time": "14:32:12", "source": "routing", "level": "error", "event": "YouTube", "result": "Обход DPI не отвечает"},
+            {"time": "14:20:44", "source": "core", "level": "info", "event": "Снимок состояния", "result": "Получен"},
+            {"time": "14:05:31", "source": "app", "level": "error", "event": "Обновление", "result": "Не удалось"},
+            {"time": "13:44:09", "source": "checks", "level": "warning", "event": "Telegram", "result": "Высокая задержка"},
+            {"time": "13:30:57", "source": "routing", "level": "info", "event": "Discord", "result": "Прямой путь"},
+            {"time": "13:15:22", "source": "session", "level": "warning", "event": "Сеанс", "result": "Переподключение"},
+            {"time": "12:58:40", "source": "core", "level": "error", "event": "Команда", "result": "Отклонена ядром"},
+            {"time": "12:41:18", "source": "app", "level": "info", "event": "Настройки", "result": "Прочитаны"},
+            {"time": "12:22:03", "source": "routing", "level": "warning", "event": "Steam", "result": "Потери пакетов"},
+            {"time": "12:05:49", "source": "checks", "level": "info", "event": "WWW", "result": "Доступен"},
+            {"time": "11:47:26", "source": "session", "level": "info", "event": "Отключение", "result": "Завершено"},
+            {"time": "11:30:14", "source": "core", "level": "info", "event": "Синхронизация", "result": "Ревизия 12"},
+            {"time": "11:12:55", "source": "app", "level": "warning", "event": "Журнал", "result": "Ротация выполнена"},
+            {"time": "10:58:02", "source": "core", "level": "error", "event": "Подключение", "result": "Authorization: Bearer fixture-token"}
+        ],
+        "stream": [
+            {"time": "14:33:02", "source": "routing", "level": "info", "event": "YouTube", "result": "Проверка пути"},
+            {"time": "14:33:05", "source": "checks", "level": "info", "event": "YouTube", "result": "Доступен"},
+            {"time": "14:33:09", "source": "routing", "level": "warning", "event": "YouTube", "result": "Тайм-аут пробы"},
+            {"time": "14:33:12", "source": "routing", "level": "info", "event": "YouTube", "result": "Резерв через VPN"},
+            {"time": "14:33:20", "source": "app", "level": "info", "event": "Интерфейс", "result": "События обновлены"},
+            {"time": "14:33:28", "source": "core", "level": "info", "event": "Ядро", "result": "Heartbeat получен"},
+            {"time": "14:33:35", "source": "checks", "level": "warning", "event": "Discord", "result": "Задержка выше нормы"},
+            {"time": "14:33:41", "source": "session", "level": "info", "event": "Сеанс", "result": "Uptime обновлён"},
+            {"time": "14:33:49", "source": "routing", "level": "error", "event": "Steam", "result": "Соединение сброшено"},
+            {"time": "14:33:55", "source": "app", "level": "info", "event": "Буфер", "result": "События записаны"}
+        ]
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {

@@ -142,6 +142,18 @@ pub struct Shared {
     pub screen09_show_hidden: bool,
     pub screen09_checking: Option<usize>,
     pub screen09_check_all: bool,
+    /// Экран 10 (ТЗ R18): буфер событий (лимит 500), накопленные на паузе,
+    /// заморозка, фильтры (источник/уровень/поиск) и момент следующего
+    /// события потока.
+    pub screen10_buffer: Vec<model::EventRow10>,
+    pub screen10_pending: Vec<model::EventRow10>,
+    pub screen10_paused: bool,
+    pub screen10_source: usize,
+    pub screen10_level: usize,
+    pub screen10_query: String,
+    pub screen10_stream: Vec<model::EventRow10>,
+    pub screen10_stream_idx: usize,
+    pub screen10_trickle_at: Option<std::time::Instant>,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -159,6 +171,8 @@ impl Shared {
             screen06_auto: true,
             screen08_selected: model::screen_08_selected_default(),
             screen09_rows: model::screen_09_rows(),
+            screen10_buffer: model::screen_10_rows(),
+            screen10_stream: model::screen_10_stream(),
             ..Default::default()
         }
     }

@@ -3,8 +3,8 @@
 // Nav): разметка только из свойств и колбэков.
 // Компоненты дизайн-системы — в components.slint (R6).
 import { Palette } from "palette.slint";
-import { ActionButton, Modal, StatusChip, StateBanner } from "components.slint";
-import { LineEdit } from "std-widgets.slint";
+import { ActionButton, EmptyState, Modal, StatusChip, StateBanner } from "components.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
 
 // Логотип: две связанные окружности-кольца (акцент).
 component Logo inherits Rectangle {
@@ -3592,6 +3592,270 @@ component Screen09 inherits Rectangle {
     }
 }
 
+// Строка события экрана 10 (ТЗ R18): время, источник, уровень (0 —
+// информация, 1 — предупреждение, 2 — ошибка), событие и результат.
+export struct EventRow10 {
+    time: string,
+    source: string,
+    level: int,
+    event: string,
+    result: string,
+}
+
+// Экран 10 «События» (ТЗ R18): заголовок с «Пауза»/«Экспорт», полоса
+// фильтров (две чип-выпадашки и поиск) и таблица событий с прокруткой;
+// уровень строки — цветная точка (ошибка/предупреждение).
+component Screen10 inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> paused;
+    in property <string> source-label;
+    in property <string> level-label;
+    in property <[EventRow10]> rows;
+    in property <string> buffer-label;
+    callback pause-toggle();
+    callback source-open();
+    callback level-open();
+    callback search-changed(string);
+    callback reset-filters();
+    callback export-open();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        // Заголовок и outlined-кнопки «Пауза»/«Экспорт».
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "События";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Хронология работы приложения и ядра";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                alignment: LayoutAlignment.center;
+                spacing: 10px;
+                ActionButton {
+                    text: root.paused ? "Продолжить" : "Пауза";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.pause-toggle(); }
+                }
+                ActionButton {
+                    text: "Экспорт";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.export-open(); }
+                }
+            }
+        }
+        // Подпись «Фильтр» и счётчик «в буфере N».
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            Text {
+                text: "Фильтр";
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 12px;
+            }
+            Text {
+                text: root.buffer-label;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 12px;
+            }
+        }
+        // Полоса фильтров: чип-выпадашки и поиск в стилизованной рамке.
+        Rectangle {
+            vertical-stretch: 0;
+            height: 44px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+            background: dark ? Palette.dark-panel : Palette.light-panel;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 10px;
+                cross-axis-alignment: center;
+                ActionButton {
+                    text: root.source-label + " ▼";
+                    dark: root.dark;
+                    btn-height: 32px;
+                    clicked => { root.source-open(); }
+                }
+                ActionButton {
+                    text: root.level-label + " ▼";
+                    dark: root.dark;
+                    btn-height: 32px;
+                    clicked => { root.level-open(); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    border-radius: Palette.radius-control;
+                    background: dark ? Palette.dark-inset : Palette.light-inset;
+                    border-width: 1px;
+                    border-color: dark ? Palette.dark-border : Palette.light-border;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        search-input := LineEdit {
+                            placeholder-text: "Поиск по событию";
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            horizontal-stretch: 1;
+                            edited => { root.search-changed(search-input.text); }
+                        }
+                    }
+                }
+            }
+        }
+        // Таблица: шапка 12 вторичным, строки ~40 с разделителями; пустой
+        // фильтр — EmptyState «Ничего не найдено».
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+            background: dark ? Palette.dark-panel : Palette.light-panel;
+            VerticalLayout {
+                spacing: 0;
+                Rectangle {
+                    vertical-stretch: 0;
+                    height: 36px;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 16px;
+                        cross-axis-alignment: center;
+                        Rectangle { width: 8px; }
+                        Text {
+                            text: "Время";
+                            width: (root.width - 80px) * 0.28;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Источник";
+                            horizontal-stretch: 1;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Событие";
+                            horizontal-stretch: 1;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Результат";
+                            horizontal-stretch: 1;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if root.rows.length == 0 : EmptyState {
+                    vertical-stretch: 1;
+                    title: "Ничего не найдено";
+                    button-text: "Сбросить фильтры";
+                    dark: root.dark;
+                    button-clicked => {
+                        search-input.text = "";
+                        root.search-changed("");
+                        root.reset-filters();
+                    }
+                }
+                ScrollView {
+                    visible: root.rows.length > 0;
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 0;
+                        for r[idx] in root.rows : Rectangle {
+                            height: 40px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 16px;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: r.level == 2
+                                        ? (dark ? Palette.dark-error : Palette.light-error)
+                                        : r.level == 1
+                                            ? (dark ? Palette.dark-warning : Palette.light-warning)
+                                            : Colors.transparent;
+                                }
+                                Text {
+                                    text: r.time;
+                                    width: (root.width - 80px) * 0.28;
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: r.source;
+                                    horizontal-stretch: 1;
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: r.event;
+                                    horizontal-stretch: 1;
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: r.result;
+                                    horizontal-stretch: 1;
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            if idx < root.rows.length - 1 : Divider { dark: root.dark; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -3731,6 +3995,17 @@ export component AppShell inherits Window {
     in property <string> s09-check-all-text: "Проверить всё";
     in property <bool> s09-check-all-blocked: false;
     in property <string> s09-show-hidden-text: "Показать";
+    // Экран 10 «События».
+    in property <bool> show-10: false;
+    in property <bool> s10-paused: false;
+    in property <string> s10-source-label: "Все источники";
+    in property <string> s10-level-label: "Все уровни";
+    in property <[EventRow10]> s10-rows: [];
+    in property <string> s10-buffer-label: "";
+    in property <bool> s10-source-modal: false;
+    in property <bool> s10-level-modal: false;
+    in property <bool> s10-export-modal: false;
+    in property <string> s10-export-preview: "";
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -3789,6 +4064,18 @@ export component AppShell inherits Window {
     callback s09-check-all();
     callback s09-check-all-done();
     callback s09-show-hidden();
+    callback s10-pause-toggle();
+    callback s10-source-open();
+    callback s10-level-open();
+    callback s10-source-chosen(int);
+    callback s10-level-chosen(int);
+    callback s10-source-modal-close();
+    callback s10-level-modal-close();
+    callback s10-search-changed(string);
+    callback s10-reset-filters();
+    callback s10-export-open();
+    callback s10-export-download();
+    callback s10-export-close();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -4060,7 +4347,21 @@ export component AppShell inherits Window {
                     check-all-done => { root.s09-check-all-done(); }
                     show-hidden => { root.s09-show-hidden(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && root.show-10 : Screen10 {
+                    dark: root.dark;
+                    paused: root.s10-paused;
+                    source-label: root.s10-source-label;
+                    level-label: root.s10-level-label;
+                    rows: root.s10-rows;
+                    buffer-label: root.s10-buffer-label;
+                    pause-toggle => { root.s10-pause-toggle(); }
+                    source-open => { root.s10-source-open(); }
+                    level-open => { root.s10-level-open(); }
+                    search-changed(text) => { root.s10-search-changed(text); }
+                    reset-filters => { root.s10-reset-filters(); }
+                    export-open => { root.s10-export-open(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
@@ -4193,5 +4494,59 @@ export component AppShell inherits Window {
         }
         action(idx) => { root.s05-menu-chosen(idx); }
         close-requested => { root.s05-menu-close(); }
+    }
+    // Чип-выпадашка «Все источники» (экран 10).
+    Modal {
+        title: "Источник";
+        button-texts: ["Все источники", "Маршрутизация", "Проверки", "Сеанс", "Приложение", "Ядро"];
+        open: root.s10-source-modal;
+        dark: root.dark;
+        Text {
+            text: "Фильтр списка по источнику события.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.s10-source-chosen(idx); }
+        close-requested => { root.s10-source-modal-close(); }
+    }
+    // Чип-выпадашка «Все уровни» (экран 10).
+    Modal {
+        title: "Уровень";
+        button-texts: ["Все уровни", "Ошибки", "Предупреждения", "Информация"];
+        open: root.s10-level-modal;
+        dark: root.dark;
+        Text {
+            text: "Фильтр списка по уровню события.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.s10-level-chosen(idx); }
+        close-requested => { root.s10-level-modal-close(); }
+    }
+    // Экспорт событий (экран 10): предпросмотр CSV без секретов.
+    Modal {
+        title: "Экспорт событий";
+        button-texts: ["Отмена", "Скачать"];
+        open: root.s10-export-modal;
+        dark: root.dark;
+        Text {
+            text: root.s10-export-preview;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        action(idx) => {
+            if (idx == 1) {
+                root.s10-export-download();
+            } else {
+                root.s10-export-close();
+            }
+        }
+        close-requested => { root.s10-export-close(); }
     }
 }
