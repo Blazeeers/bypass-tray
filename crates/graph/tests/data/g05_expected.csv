@@ -1,0 +1,5 @@
+id,group,path,rx_mbps,tx_mbps,state,note
+d1,::1,other:weird-tag,0.8,0.08,ok,unknown tag stays Other; no guess VPN
+d2,Без имени,direct,0.4,0.04,ok,empty name
+d3,пример.рф,direct,0.2,0.02,ok,unicode
+d4,a-very-long-subdomain-name-that-exceeds-the-limit.example.com,direct,0.4,0.04,ok,long label truncated; full in details

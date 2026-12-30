@@ -1,0 +1,3 @@
+id,group,path,rx_mbps,tx_mbps,state,note
+a,host-a.example,direct,12.0,1.0,ok,3000000 bytes in 2 s
+b,host-b.example,direct,4.0,1.0,ok,rx total 16; tx total 2

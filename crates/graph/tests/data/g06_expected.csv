@@ -1,0 +1,3 @@
+id,group,path,rx_mbps,tx_mbps,state,note
+f1,old.example,direct,0.4,0.04,ok,old flow keeps path reported by core
+f3,new.example,vpn,,,base,new flow follows fact

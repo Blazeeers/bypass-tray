@@ -1,0 +1,3 @@
+id,group,path,rx_mbps,tx_mbps,state,note
+,,,,,no_connections,empty snapshot is not no core access
+,,,,,no_core_access,different state; no active lines

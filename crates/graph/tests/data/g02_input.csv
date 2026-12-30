@@ -1,0 +1,4 @@
+generation,seq,ts_ms,id,target,service,path,rx_bytes,tx_bytes,rx_mbps_in,tx_mbps_in,desired_path
+1,2,2000,f1,cdn.example.com,youtube,direct,800000,100000,,,
+1,2,2000,f2,api.example.com,youtube,direct,400000,50000,,,
+1,2,2000,f3,chat.example.com,telegram,direct,200000,25000,,,

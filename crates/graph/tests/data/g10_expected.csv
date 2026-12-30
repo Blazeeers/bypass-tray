@@ -1,0 +1,4 @@
+id,group,path,rx_mbps,tx_mbps,state,note
+h1,a.example,direct,0.8,0.08,ok,
+h2,b.example,direct,1.2,0.12,ok,
+h3,c.example,direct,1.6,0.16,ok,

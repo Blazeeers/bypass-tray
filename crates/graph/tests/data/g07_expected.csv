@@ -1,0 +1,3 @@
+id,group,path,rx_mbps,tx_mbps,state,note
+e1,a.example,direct,0.8,0.08,ok,desired vpn from profile-a is separate from actual
+e2,b.example,direct,0.4,0.04,ok,

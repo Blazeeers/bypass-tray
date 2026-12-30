@@ -1,0 +1,4 @@
+id,group,path,rx_mbps,tx_mbps,state,note
+f1,youtube,direct,3.2,0.4,ok,
+f2,youtube,direct,1.6,0.2,ok,
+f3,telegram,direct,0.8,0.1,ok,group sums must match table and graph

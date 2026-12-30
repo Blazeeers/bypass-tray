@@ -1,0 +1,4 @@
+id,group,path,rx_mbps,tx_mbps,state,note
+c1,mail.example,direct,1.6,0.16,ok,stable order by id
+c2,video.example,direct,0.8,0.08,ok,
+c3,chat.example,direct,2.4,0.24,ok,
