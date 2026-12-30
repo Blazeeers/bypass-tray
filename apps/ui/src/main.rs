@@ -556,6 +556,13 @@ pub fn apply_screen_16(ui: &AppShell, data: &model::Screen16Data) {
     ui.set_s16_scenarios(data.scenarios);
 }
 
+/// Данные экрана 17 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_17(ui: &AppShell, data: &model::Screen17Data) {
+    ui.set_s17_core_available(data.core_available.clone().into());
+    ui.set_s17_components_available(data.components_available.clone().into());
+    ui.set_s17_auto_check(data.auto_check);
+}
+
 /// Копирование строки в буфер обмена Windows (ТЗ R19 «Копировать»):
 /// CF_UNICODETEXT. `false` — буфер недоступен (вызывающий показывает тост
 /// «Скопировано»).
@@ -1461,6 +1468,36 @@ fn main() {
         shared_s16.lock().unwrap().toast = "Скоро".to_string();
     });
 
+    // Экран 17 (ТЗ R24): «Проверить обновления» шлёт `updater.check`
+    // (Intent::Call); «Подробнее»/«Выбрать»/«Обновить позже» — тост «Скоро»;
+    // тумблер «Проверять автоматически» — локальный (ключа в настройках ядра
+    // нет).
+    let shared_s17 = Arc::clone(&shared);
+    ui.on_s17_check(move || {
+        shared_s17
+            .lock()
+            .unwrap()
+            .queue
+            .push_back(QueuedIntent::UpdaterCheck);
+    });
+    let shared_s17 = Arc::clone(&shared);
+    ui.on_s17_more(move || {
+        shared_s17.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s17 = Arc::clone(&shared);
+    ui.on_s17_choose(move || {
+        shared_s17.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s17 = Arc::clone(&shared);
+    ui.on_s17_update_later(move || {
+        shared_s17.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s17 = Arc::clone(&shared);
+    ui.on_s17_toggle_auto(move || {
+        let mut shared = shared_s17.lock().unwrap();
+        shared.screen17_auto_check = !shared.screen17_auto_check;
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1778,6 +1815,9 @@ fn main() {
                 // Экран 16: вкладка «Перенос» без заглушки.
                 let show16 = stub.is_empty() && screen == "16";
                 ui.set_show_16(show16);
+                // Экран 17: вкладка «Обновления» без заглушки.
+                let show17 = stub.is_empty() && screen == "17";
+                ui.set_show_17(show17);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -2043,6 +2083,24 @@ fn main() {
                 // `transfer.export` без параметра разделов — кнопка-заглушка.
                 if show16 {
                     apply_screen_16(&ui, &model::screen_16_data(&shared.screen16_form));
+                }
+                // Данные экрана 17: подписи строк 2–3 — из кэша `updater.check`
+                // (REAL) с текущей версией ядра из `core.hello`, без кэша —
+                // эталонные (FIXTURE); тумблер — локальный.
+                if show17 {
+                    let hello = shared.data.get("core.hello");
+                    let core_version = hello
+                        .as_ref()
+                        .and_then(|value| value["core_version"].as_str())
+                        .unwrap_or_default();
+                    apply_screen_17(
+                        &ui,
+                        &model::screen_17_data(
+                            shared.screen17_check.as_ref(),
+                            core_version,
+                            shared.screen17_auto_check,
+                        ),
+                    );
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

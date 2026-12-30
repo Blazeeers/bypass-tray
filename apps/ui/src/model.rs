@@ -2121,6 +2121,45 @@ pub fn screen_16_payload(form: &Screen16Form) -> Value {
     })
 }
 
+/// Подписи строк 2–3 панели «Доступные версии» экрана 17 (эталон 17.png):
+/// FIXTURE-тексты, пока `updater.check` не вернул кандидата.
+pub const SCREEN17_CORE_DEFAULT: &str = "Доступна новая версия ядра";
+pub const SCREEN17_COMPONENTS_DEFAULT: &str = "Два доступных обновления";
+
+/// Данные экрана 17 для Slint (ТЗ R24): версия приложения, подписи строк
+/// 2–3 панели «Доступные версии» и тумблер «Проверять автоматически»
+/// (локальный: ключа авто-проверки в настройках ядра нет).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen17Data {
+    pub client_version: String,
+    pub core_available: String,
+    pub components_available: String,
+    pub auto_check: bool,
+}
+
+/// Построение данных экрана 17: если `updater.check` вернул кандидата
+/// (`checked: true` и `version`), подпись строки 2 — пара версий
+/// «Версия {текущая} → {кандидат}»; иначе и всегда для строки 3 —
+/// эталонные подписи (FIXTURE: контрактный ответ проверки не содержит
+/// версий сетевых компонентов).
+pub fn screen_17_data(check: Option<&Value>, core_version: &str, auto_check: bool) -> Screen17Data {
+    let candidate = check
+        .filter(|value| value["checked"].as_bool() == Some(true))
+        .and_then(|value| value["version"].as_str());
+    let core_available = match candidate {
+        Some(version) if !core_version.is_empty() => {
+            format!("Версия {core_version} → {version}")
+        }
+        _ => SCREEN17_CORE_DEFAULT.to_string(),
+    };
+    Screen17Data {
+        client_version: env!("CARGO_PKG_VERSION").to_string(),
+        core_available,
+        components_available: SCREEN17_COMPONENTS_DEFAULT.to_string(),
+        auto_check,
+    }
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -2183,6 +2222,7 @@ pub fn ack_toast(kind: &str, outcome: &Outcome) -> String {
         Outcome::StaleRevision { .. } => "STALE_REVISION — перечитано".to_string(),
         Outcome::Applied { .. } if kind == "ApplyProfile" => "Профиль применён".to_string(),
         Outcome::Applied { .. } if settings => "Сохранено".to_string(),
+        Outcome::Applied { .. } if kind == "UpdaterCheck" => "Проверено".to_string(),
         Outcome::Applied { .. } => "Команда выполнена".to_string(),
         Outcome::OutcomeUnknown { reconciled } => {
             format!("Исход неизвестен, сеанс: {reconciled}")
@@ -3412,6 +3452,51 @@ mod tests {
         let payload = screen_16_payload(&all);
         assert_eq!(payload["include_secrets"], false);
         assert_eq!(payload["sections"]["scenarios"], true);
+    }
+
+    /// Экран 17: без ответа проверки подписи строк 2–3 — эталонные
+    /// (FIXTURE), тумблер проходит насквозь, версия приложения не пуста.
+    #[test]
+    fn screen_17_defaults_match_atlas() {
+        let data = screen_17_data(None, "2.4.1", true);
+        assert_eq!(data.core_available, SCREEN17_CORE_DEFAULT);
+        assert_eq!(data.components_available, SCREEN17_COMPONENTS_DEFAULT);
+        assert!(data.auto_check);
+        assert!(!data.client_version.is_empty());
+        assert!(!screen_17_data(None, "2.4.1", false).auto_check);
+    }
+
+    /// Экран 17: кандидат из `updater.check` (`checked: true`, `version`) —
+    /// пара версий в подписи строки 2; строка 3 остаётся эталонной.
+    #[test]
+    fn screen_17_check_candidate_replaces_core_caption() {
+        let check = json!({"checked": true, "version": "2.5.0", "release_id": "r-1"});
+        let data = screen_17_data(Some(&check), "2.4.1", true);
+        assert_eq!(data.core_available, "Версия 2.4.1 → 2.5.0");
+        assert_eq!(data.components_available, SCREEN17_COMPONENTS_DEFAULT);
+        // Отказ источника (`checked: false`) — подписи эталона.
+        let failed = json!({"checked": false, "reason": "нет метаданных"});
+        assert_eq!(
+            screen_17_data(Some(&failed), "2.4.1", true).core_available,
+            SCREEN17_CORE_DEFAULT
+        );
+        // Кандидат без текущей версии ядра — подпись эталона.
+        let no_current = screen_17_data(Some(&check), "", true);
+        assert_eq!(no_current.core_available, SCREEN17_CORE_DEFAULT);
+    }
+
+    /// Тост экрана 17: Applied проверки — «Проверено», ошибка — текст ядра.
+    #[test]
+    fn screen_17_ack_toast() {
+        let applied = Outcome::Applied {
+            value: json!({"checked": true}),
+        };
+        assert_eq!(ack_toast("UpdaterCheck", &applied), "Проверено");
+        let failed = Outcome::Failed {
+            kind: "timeout".into(),
+            message: "нет ответа".into(),
+        };
+        assert_eq!(ack_toast("UpdaterCheck", &failed), "Ошибка: нет ответа");
     }
 
     fn dict_get<'a>(pairs: &[(&str, &'a MethodRow13)], method: &str) -> &'a MethodRow13 {

@@ -47,6 +47,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "13"
             | "15"
             | "16"
+            | "17"
             | "40"
             | "14"
             | "18"
@@ -403,6 +404,17 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_16(&ui, &model::screen_16_data(&model::Screen16Form::default()));
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "17" => {
+            nav.set_section(4);
+            nav.set_tab(3);
+            ui.set_show_17(true);
+            // Подписи строк 2–3 — эталонные (FIXTURE): в capture-режиме
+            // `updater.check` не вызывается; тумблер — как в эталоне (ВКЛ).
+            let hello = fixtures::data()["core.hello"].clone();
+            let core_version = hello["core_version"].as_str().unwrap_or_default();
+            crate::apply_screen_17(&ui, &model::screen_17_data(None, core_version, true));
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         _ => {
             nav.set_section(4);
             nav.set_tab(4);
@@ -448,7 +460,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
             });
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
-        | "13" | "15" | "16" | "40" | "14" | "18" => {
+        | "13" | "15" | "16" | "17" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

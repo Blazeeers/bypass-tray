@@ -73,6 +73,8 @@ pub enum QueuedIntent {
     },
     /// Перечитывание read-метода после сохранения (ТЗ R12/A6).
     Query(String),
+    /// `updater.check` экрана 17 (ТЗ R24): ручная проверка обновлений.
+    UpdaterCheck,
 }
 
 /// Общее состояние потока pipe и потока Slint.
@@ -131,6 +133,10 @@ pub struct Shared {
     pub screen15_stale: bool,
     /// Экран 16 (ТЗ R23): локальная форма — переключатели разделов копии.
     pub screen16_form: model::Screen16Form,
+    /// Экран 17 (ТЗ R24): локальный тумблер «Проверять автоматически» и
+    /// кэш ответа `updater.check` (подписи строк 2–3; None — эталон).
+    pub screen17_auto_check: bool,
+    pub screen17_check: Option<Value>,
     /// Экран 05 (ТЗ R13): строки сервисов, фильтр поиска, выбранная строка,
     /// индекс строки в мини-меню действия (None — закрыто) и переключатель
     /// «Показывать на схеме».
@@ -199,6 +205,7 @@ impl Shared {
                 .collect(),
             screen11_selected: Some(model::SCREEN11_DEFAULT_SELECTED.to_string()),
             screen12_rows: model::screen_12_rows(),
+            screen17_auto_check: true,
             ..Default::default()
         }
     }
@@ -263,6 +270,13 @@ async fn client_peek(
                         // на экране 03 (успех или отказ — команда закрыта).
                         if kind == "ApplyProfile" {
                             shared.lock().unwrap().screen03_apply_pending = None;
+                        }
+                        // Ack `updater.check` экрана 17 (ТЗ R24): кандидат
+                        // сохраняется в кэш подписей; при ошибке кэш прежний.
+                        if kind == "UpdaterCheck"
+                            && let Outcome::Applied { value } = &result
+                        {
+                            shared.lock().unwrap().screen17_check = Some(value.clone());
                         }
                         // Ack settings.patch экранов 04 и 15 (ТЗ R12/A6, R22):
                         // Applied — форма становится сохранённой, StaleRevision
@@ -436,6 +450,7 @@ async fn drain_intents(
             QueuedIntent::ApplyProfile(_) => "ApplyProfile",
             QueuedIntent::SettingsPatch { .. } => "SettingsPatch",
             QueuedIntent::SettingsPatch15 { .. } => "SettingsPatch15",
+            QueuedIntent::UpdaterCheck => "UpdaterCheck",
             QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
@@ -475,6 +490,14 @@ async fn drain_intents(
                     expected_config_rev: Some(expected_rev),
                 }
             }
+            // Контракт `updater.check`: params пустые (operation_id необязателен),
+            // operation_id и ревизия — на уровне намерения (ТЗ R24).
+            QueuedIntent::UpdaterCheck => Intent::Call {
+                operation_id: id.clone(),
+                method: "updater.check".to_string(),
+                params: serde_json::json!({}),
+                expected_config_rev: Some(expected_rev),
+            },
             QueuedIntent::Query(_) => unreachable!("Query обработан выше"),
         };
         shared

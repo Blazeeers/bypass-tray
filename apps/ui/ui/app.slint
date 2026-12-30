@@ -1080,6 +1080,204 @@ component Screen16 inherits Rectangle {
     }
 }
 
+// Экран 17 «Обновления» (Настройки → Обновления, ТЗ R24): заголовок с
+// «Проверить обновления», левая колонка — «Доступные версии» (три строки с
+// разделителями), правая — «Обновление ядра» и «Расписание».
+component Screen17 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> core-available;
+    in property <string> components-available;
+    in property <bool> auto-check;
+    callback check();
+    callback more();
+    callback choose();
+    callback update-later();
+    callback toggle-auto();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        HorizontalLayout {
+            spacing: 16px;
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Обновления";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Приложение и ядро обновляются независимо.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                ActionButton {
+                    text: "Проверить обновления";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.check(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Доступные версии";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    Row {
+                        dark: root.dark;
+                        title: "Bypass Tray";
+                        subtitle: "Установлена последняя версия";
+                        subtitle-size: 12px;
+                        Text {
+                            text: "Актуально";
+                            color: dark ? Palette.dark-accent : Palette.light-accent;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Bypass Manager";
+                        subtitle: root.core-available;
+                        subtitle-size: 12px;
+                        ActionButton {
+                            text: "Подробнее";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.more(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Сетевые компоненты";
+                        subtitle: root.components-available;
+                        subtitle-size: 12px;
+                        ActionButton {
+                            text: "Выбрать";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.choose(); }
+                        }
+                    }
+                    // Спейсер: остаток высоты колонки — сюда (правая колонка выше).
+                    Rectangle {
+                        vertical-stretch: 1;
+                        horizontal-stretch: 0;
+                    }
+                }
+            }
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Обновление ядра";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Перед заменой будет создана резервная копия.";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                        // Плашка-примечание: вложенный фон, рамка 1, радиус 10.
+                        Rectangle {
+                            border-radius: 10px;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            border-width: Palette.border-width;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            VerticalLayout {
+                                padding: 14px;
+                                Text {
+                                    text: "Сеанс может ненадолго прерваться. Подождите окончания трансляции.";
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        ActionButton {
+                            text: "Обновить позже";
+                            dark: root.dark;
+                            primary: true;
+                            clicked => { root.update-later(); }
+                        }
+                    }
+                }
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Расписание";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        Row {
+                            dark: root.dark;
+                            title: "Проверять автоматически";
+                            subtitle: "Только при доступной сети";
+                            subtitle-size: 12px;
+                            Toggle {
+                                dark: root.dark;
+                                on: root.auto-check;
+                                toggled => { root.toggle-auto(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 // Экран 18 «О программе» (Настройки → О программе).
 component Screen18 inherits Rectangle {
     in property <bool> dark;
@@ -5280,6 +5478,11 @@ export component AppShell inherits Window {
     in property <bool> s16-appearance: true;
     in property <bool> s16-profiles: true;
     in property <bool> s16-scenarios: false;
+    // Экран 17 «Обновления».
+    in property <bool> show-17: false;
+    in property <string> s17-core-available: "";
+    in property <string> s17-components-available: "";
+    in property <bool> s17-auto-check: true;
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -5372,6 +5575,11 @@ export component AppShell inherits Window {
     callback s16-toggle-scenarios();
     callback s16-create();
     callback s16-pick-file();
+    callback s17-check();
+    callback s17-more();
+    callback s17-choose();
+    callback s17-update-later();
+    callback s17-toggle-auto();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -5514,7 +5722,7 @@ export component AppShell inherits Window {
                     open-stub(title) => { root.open-stub(title); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && root.show-18 : Screen18 {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-17 && root.show-18 : Screen18 {
                     dark: root.dark;
                     client-version: root.client-version;
                     core-version: root.core-version;
@@ -5716,7 +5924,18 @@ export component AppShell inherits Window {
                     create => { root.s16-create(); }
                     pick-file => { root.s16-pick-file(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && root.show-17 : Screen17 {
+                    dark: root.dark;
+                    core-available: root.s17-core-available;
+                    components-available: root.s17-components-available;
+                    auto-check: root.s17-auto-check;
+                    check => { root.s17-check(); }
+                    more => { root.s17-more(); }
+                    choose => { root.s17-choose(); }
+                    update-later => { root.s17-update-later(); }
+                    toggle-auto => { root.s17-toggle-auto(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
