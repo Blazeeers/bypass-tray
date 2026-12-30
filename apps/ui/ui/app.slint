@@ -2092,6 +2092,15 @@ export struct WizardServiceItem {
     action: string,
 }
 
+// Строка «Порядок правил» экрана 23 (ТЗ R26); selected — выбранное правило.
+export struct Rule23Item {
+    num-text: string,
+    name: string,
+    subtitle: string,
+    action: string,
+    selected: bool,
+}
+
 // Строка экрана 02: заголовок Semibold 15 + подпись 13 вторичным, справа слот.
 component Row02 inherits Rectangle {
     in property <bool> dark;
@@ -2823,6 +2832,7 @@ component ScreenWizard inherits Rectangle {
     callback next();
     callback back();
     callback soon();
+    callback advanced();
     callback pick-template(int);
     callback service-menu(int);
     callback fallback-picked(int);
@@ -3069,7 +3079,7 @@ component ScreenWizard inherits Rectangle {
                     dark: root.dark;
                     outlined: true;
                     width: 100%;
-                    clicked => { root.soon(); }
+                    clicked => { root.advanced(); }
                 }
             }
         }
@@ -3343,6 +3353,332 @@ component ScreenWizard inherits Rectangle {
         }
         // Спейсер: остаток высоты — сюда (как в Screen03/04), иначе панели
         // шагов растягиваются на пустое место.
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
+// Чип действия правила экрана 23 (ТЗ R26): outlined 34; у выбранного
+// правила — accent-рамка и accent-текст.
+component RuleChip inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> selected;
+    in property <string> text;
+    callback clicked();
+    height: 34px;
+    border-radius: Palette.radius-control;
+    border-width: Palette.border-width;
+    border-color: root.selected
+        ? (dark ? Palette.dark-accent : Palette.light-accent)
+        : (dark ? Palette.dark-border : Palette.light-border);
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: LayoutAlignment.center;
+        Text {
+            text: root.text;
+            color: root.selected
+                ? (dark ? Palette.dark-accent : Palette.light-accent)
+                : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+            font-family: "Segoe UI";
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Экран 23 «Расширенные правила» (ТЗ R26): открывается из шага 20 мастера
+// («Расширенные настройки →»), работает на том же черновике; левая панель —
+// порядок правил, правая — пути и параметры выбранного.
+component Screen23 inherits Rectangle {
+    in property <bool> dark;
+    in property <[Rule23Item]> rules: [];
+    in property <[string]> paths: [];
+    in property <string> title: "";
+    in property <string> fail: "";
+    in property <string> pause: "";
+    in property <bool> return-on: true;
+    in property <string> issue: "";
+    in property <bool> menu-open: false;
+    in property <string> menu-title: "";
+    in property <[string]> menu-actions: [];
+    callback simple();
+    callback done();
+    callback select(int);
+    callback menu(int);
+    callback add();
+    callback move(int, int, bool);
+    callback cycle-threshold();
+    callback cycle-pause();
+    callback toggle-return();
+    callback show-issue();
+    callback menu-chosen(int);
+    callback menu-close();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        // Шапка: заголовок и подпись слева, «К простому виду»/«Готово» справа.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Расширенные правила";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Тот же черновик · Игры с друзьями";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                ActionButton {
+                    text: "К простому виду";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.simple(); }
+                }
+                ActionButton {
+                    text: "Готово";
+                    dark: root.dark;
+                    primary: true;
+                    clicked => { root.done(); }
+                }
+            }
+        }
+        // Баннер проверки: первая ошибка с подсказкой и переход к правилу.
+        if root.issue != "": HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 12px;
+            StateBanner {
+                horizontal-stretch: 1;
+                text: root.issue;
+                tone: 2;
+                dark: root.dark;
+            }
+            ActionButton {
+                text: "Показать правило";
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.show-issue(); }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 20px;
+            alignment: LayoutAlignment.start;
+            // Левая панель: порядок правил; строка выбирается кликом, чип —
+            // меню действия; «Другие назначения» всегда последняя.
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Порядок правил";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 12px; }
+                    for r[idx] in root.rules : VerticalLayout {
+                        spacing: 0;
+                        Rectangle {
+                            // Клик по строке выбирает правило; чип ниже по
+                            // слою не перекрывает TouchArea строки.
+                            TouchArea {
+                                clicked => { root.select(idx); }
+                            }
+                            HorizontalLayout {
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 16px;
+                                alignment: LayoutAlignment.space-between;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: LayoutAlignment.start;
+                                    Text {
+                                        text: r.num-text;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        alignment: LayoutAlignment.center;
+                                        Text {
+                                            text: r.name;
+                                            color: dark ? Palette.dark-text : Palette.light-text;
+                                            font-family: "Segoe UI";
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                        }
+                                        Text {
+                                            text: r.subtitle;
+                                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                            font-family: "Segoe UI";
+                                            font-size: 12px;
+                                        }
+                                    }
+                                }
+                                RuleChip {
+                                    text: r.action;
+                                    selected: r.selected;
+                                    dark: root.dark;
+                                    clicked => { root.menu(idx); }
+                                }
+                            }
+                        }
+                        if idx < root.rules.length - 1 : Divider { dark: root.dark; }
+                    }
+                    Rectangle { height: 12px; }
+                    HorizontalLayout {
+                        alignment: LayoutAlignment.end;
+                        ActionButton {
+                            text: "+ Правило";
+                            dark: root.dark;
+                            outlined: true;
+                            clicked => { root.add(); }
+                        }
+                    }
+                }
+            }
+            // Правая панель: пути выбранного правила и его параметры.
+            VerticalLayout {
+                width: root.width - 100px - (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: root.title;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 12px; }
+                        for p[idx] in root.paths : VerticalLayout {
+                            spacing: 0;
+                            Rectangle {
+                                height: 56px;
+                                HorizontalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 12px;
+                                    alignment: LayoutAlignment.space-between;
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        alignment: LayoutAlignment.start;
+                                        Text {
+                                            text: "" + (idx + 1);
+                                            color: dark ? Palette.dark-text : Palette.light-text;
+                                            font-family: "Segoe UI";
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: p;
+                                            color: dark ? Palette.dark-text : Palette.light-text;
+                                            font-family: "Segoe UI";
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    // Квадратная кнопка «↑ ↓» 24×24: левая
+                                    // половина — вверх, правая — вниз.
+                                    Rectangle {
+                                        width: 24px;
+                                        height: 24px;
+                                        border-radius: Palette.radius-control;
+                                        border-width: Palette.border-width;
+                                        border-color: dark ? Palette.dark-border : Palette.light-border;
+                                        Text {
+                                            text: "↑ ↓";
+                                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                            font-family: "Segoe UI";
+                                            font-size: 10px;
+                                            width: 100%;
+                                            height: 100%;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        TouchArea {
+                                            clicked => { root.move(idx, 0, true); }
+                                        }
+                                        TouchArea {
+                                            x: 12px;
+                                            width: 12px;
+                                            clicked => { root.move(idx, 0, false); }
+                                        }
+                                    }
+                                }
+                            }
+                            if idx < root.paths.length - 1 : Divider { dark: root.dark; }
+                        }
+                        Rectangle { height: 12px; }
+                        Row {
+                            dark: root.dark;
+                            title: "Порог ошибок";
+                            ActionButton {
+                                text: root.fail + " ▼";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 34px;
+                                clicked => { root.cycle-threshold(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Пауза перед повтором";
+                            ActionButton {
+                                text: root.pause + " ▼";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 34px;
+                                clicked => { root.cycle-pause(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Вернуться при восстановлении";
+                            Toggle {
+                                dark: root.dark;
+                                on: root.return-on;
+                                toggled => { root.toggle-return(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (как в Screen03/04).
         Rectangle {
             vertical-stretch: 1;
             horizontal-stretch: 0;
@@ -6071,6 +6407,18 @@ export component AppShell inherits Window {
     in property <int> wz-menu-index: 0;
     in property <string> wz-menu-title: "";
     in property <[string]> wz-menu-actions: [];
+    // Экран 23 «Расширенные правила» (ТЗ R26): правила, выбранное и меню.
+    in property <bool> show-23: false;
+    in property <[Rule23Item]> s23-rules: [];
+    in property <[string]> s23-paths: [];
+    in property <string> s23-title: "";
+    in property <string> s23-fail: "";
+    in property <string> s23-pause: "";
+    in property <bool> s23-return: true;
+    in property <string> s23-issue: "";
+    in property <bool> s23-menu-open: false;
+    in property <string> s23-menu-title: "";
+    in property <[string]> s23-menu-actions: [];
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -6234,6 +6582,19 @@ export component AppShell inherits Window {
     callback wizard-toggle-start();
     callback wizard-save();
     callback wizard-menu-close();
+    callback wizard-advanced();
+    callback s23-simple();
+    callback s23-done();
+    callback s23-select(int);
+    callback s23-menu(int);
+    callback s23-add();
+    callback s23-move(int, int, bool);
+    callback s23-cycle-threshold();
+    callback s23-cycle-pause();
+    callback s23-toggle-return();
+    callback s23-show-issue();
+    callback s23-menu-chosen(int);
+    callback s23-menu-close();
     callback s04-chose-picked(int);
     callback s04-fallback-toggled();
     callback s04-ask-toggled();
@@ -6466,8 +6827,9 @@ export component AppShell inherits Window {
                     restart-session => { root.restart-session(); }
                     soon => { root.soon(); }
                 }
-                // Мастер «Создать профиль» (ТЗ R25) — поверх экрана 03.
-                if root.show-wizard : ScreenWizard {
+                // Мастер «Создать профиль» (ТЗ R25) — поверх экрана 03;
+                // экран 23 перекрывает мастер (ТЗ R26).
+                if root.show-wizard && !root.show-23 : ScreenWizard {
                     dark: root.dark;
                     step: root.wz-step;
                     row1: root.wz-row1;
@@ -6484,6 +6846,7 @@ export component AppShell inherits Window {
                     next => { root.wizard-next(); }
                     back => { root.wizard-back(); }
                     soon => { root.wizard-soon(); }
+                    advanced => { root.wizard-advanced(); }
                     pick-template(idx) => { root.wizard-pick-template(idx); }
                     service-menu(idx) => { root.wizard-service-menu(idx); }
                     fallback-picked(idx) => { root.wizard-fallback(idx); }
@@ -6493,6 +6856,32 @@ export component AppShell inherits Window {
                     toggle-start => { root.wizard-toggle-start(); }
                     save => { root.wizard-save(); }
                     save-apply => { root.wizard-save(); }
+                }
+                // Экран 23 «Расширенные правила» (ТЗ R26) — поверх мастера.
+                if root.show-23 : Screen23 {
+                    dark: root.dark;
+                    rules: root.s23-rules;
+                    paths: root.s23-paths;
+                    title: root.s23-title;
+                    fail: root.s23-fail;
+                    pause: root.s23-pause;
+                    return-on: root.s23-return;
+                    issue: root.s23-issue;
+                    menu-open: root.s23-menu-open;
+                    menu-title: root.s23-menu-title;
+                    menu-actions: root.s23-menu-actions;
+                    simple => { root.s23-simple(); }
+                    done => { root.s23-done(); }
+                    select(idx) => { root.s23-select(idx); }
+                    menu(idx) => { root.s23-menu(idx); }
+                    add => { root.s23-add(); }
+                    move(rule, path, up) => { root.s23-move(rule, path, up); }
+                    cycle-threshold => { root.s23-cycle-threshold(); }
+                    cycle-pause => { root.s23-cycle-pause(); }
+                    toggle-return => { root.s23-toggle-return(); }
+                    show-issue => { root.s23-show-issue(); }
+                    menu-chosen(idx) => { root.s23-menu-chosen(idx); }
+                    menu-close => { root.s23-menu-close(); }
                 }
                 if !root.show-wizard && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && root.show-03 : Screen03 {
                     dark: root.dark;
@@ -6682,7 +7071,7 @@ export component AppShell inherits Window {
                     update-later => { root.s17-update-later(); }
                     toggle-auto => { root.s17-toggle-auto(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
+                if !root.show-wizard && !root.show-23 && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
@@ -6831,6 +7220,22 @@ export component AppShell inherits Window {
         }
         action(idx) => { root.wizard-service-action(idx); }
         close-requested => { root.wizard-menu-close(); }
+    }
+    // Action menu for rules on screen 23 (TZ R26): buttons — variants.
+    Modal {
+        title: root.s23-menu-title;
+        button-texts: root.s23-menu-actions;
+        open: root.s23-menu-open;
+        dark: root.dark;
+        Text {
+            text: "Select an action for the rule.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.s23-menu-chosen(idx); }
+        close-requested => { root.s23-menu-close(); }
     }
     // Чип-выпадашка «Все источники» (экран 10).
     Modal {

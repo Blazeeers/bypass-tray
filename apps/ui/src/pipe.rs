@@ -186,6 +186,12 @@ pub struct Shared {
     pub wizard_open: bool,
     pub wizard_draft: model::WizardDraft,
     pub wizard_menu: Option<usize>,
+    /// Экран 23 «Расширенные правила» (ТЗ R26): флаг открытия, правила и
+    /// выбранное (на том же черновике) и индекс строки с открытым меню
+    /// действия (None — меню закрыто).
+    pub adv_open: bool,
+    pub adv_data: model::Screen23Data,
+    pub adv_menu: Option<usize>,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).

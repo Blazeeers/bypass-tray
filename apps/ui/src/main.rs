@@ -253,6 +253,64 @@ pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usiz
     ui.set_wz_menu_actions(actions.as_slice().into());
 }
 
+/// Данные экрана 23 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_23(ui: &AppShell, data: &model::Screen23Data, menu: Option<usize>) {
+    let rules: Vec<crate::Rule23Item> = data
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(index, rule)| crate::Rule23Item {
+            num_text: format!("{:02}", rule.num).into(),
+            name: rule.name.clone().into(),
+            subtitle: rule.subtitle.clone().into(),
+            action: rule.action.clone().into(),
+            selected: index == data.selected,
+        })
+        .collect();
+    ui.set_s23_rules(slint::ModelRc::from(rules.as_slice()));
+    let paths: Vec<slint::SharedString> = data
+        .rules
+        .get(data.selected)
+        .map(|rule| rule.paths.iter().map(|path| path.clone().into()).collect())
+        .unwrap_or_default();
+    ui.set_s23_paths(slint::ModelRc::from(paths.as_slice()));
+    ui.set_s23_title(model::rule_panel_title(&data.rules, data.selected).into());
+    let selected = data.rules.get(data.selected);
+    ui.set_s23_fail(
+        selected
+            .map(|rule| rule.fail_threshold.to_string())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s23_pause(
+        selected
+            .map(|rule| format!("{} с", rule.retry_pause_sec))
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s23_return(selected.is_some_and(|rule| rule.return_on_recovery));
+    let issue = model::validate_rules(&data.rules)
+        .first()
+        .map(model::rule_issue_banner)
+        .unwrap_or_default();
+    ui.set_s23_issue(issue.into());
+    let menu_open = menu.is_some();
+    ui.set_s23_menu_open(menu_open);
+    if let Some(index) = menu {
+        let title = data
+            .rules
+            .get(index)
+            .map(model::rule_label)
+            .unwrap_or_default();
+        ui.set_s23_menu_title(title.into());
+    }
+    let actions: Vec<slint::SharedString> = model::RULE_ACTIONS
+        .iter()
+        .map(|action| (*action).into())
+        .collect();
+    ui.set_s23_menu_actions(actions.as_slice().into());
+}
+
 /// Данные экрана 04 из модели в свойства Slint (capture и опрос).
 pub fn apply_screen_04(ui: &AppShell, data: &model::Screen04Data) {
     ui.set_s04_chose(data.chose as i32);
@@ -1095,6 +1153,101 @@ fn main() {
     let shared_wizard = Arc::clone(&shared);
     ui.on_wizard_menu_close(move || {
         shared_wizard.lock().unwrap().wizard_menu = None;
+    });
+    // Экран 23 «Расширенные правила» (ТЗ R26): вход из шага 20 мастера;
+    // правила — FIXTURE на том же черновике, связь с ядром — будущий этап.
+    let shared_adv = Arc::clone(&shared);
+    ui.on_wizard_advanced(move || {
+        let mut shared = shared_adv.lock().unwrap();
+        if shared.adv_data.rules.is_empty() {
+            shared.adv_data = model::screen_23_fixture();
+        }
+        shared.adv_open = true;
+        shared.adv_menu = None;
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_simple(move || {
+        shared_adv.lock().unwrap().adv_open = false;
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_done(move || {
+        let mut shared = shared_adv.lock().unwrap();
+        shared.adv_open = false;
+        shared.wizard_open = false;
+        shared.toast = "Сохранено (локально)".to_string();
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_select(move |index| {
+        let mut shared = shared_adv.lock().unwrap();
+        let last = shared.adv_data.rules.len().saturating_sub(1);
+        shared.adv_data.selected = (index.max(0) as usize).min(last);
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_menu(move |index| {
+        shared_adv.lock().unwrap().adv_menu = Some(index.max(0) as usize);
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_menu_chosen(move |index| {
+        let mut shared = shared_adv.lock().unwrap();
+        if let Some(row) = shared.adv_menu.take() {
+            model::rule_cycle_action(&mut shared.adv_data.rules, row, index.max(0) as usize);
+        }
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_add(move || {
+        let mut shared = shared_adv.lock().unwrap();
+        model::add_rule(&mut shared.adv_data.rules);
+        shared.toast = "Правило добавлено".to_string();
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_move(move |rule, path, up| {
+        model::move_path(
+            &mut shared_adv.lock().unwrap().adv_data.rules,
+            rule.max(0) as usize,
+            path.max(0) as usize,
+            up,
+        );
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_cycle_threshold(move || {
+        let mut shared = shared_adv.lock().unwrap();
+        let selected = shared.adv_data.selected;
+        if let Some(rule) = shared.adv_data.rules.get_mut(selected) {
+            model::cycle_fail_threshold(rule);
+        }
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_cycle_pause(move || {
+        let mut shared = shared_adv.lock().unwrap();
+        let selected = shared.adv_data.selected;
+        if let Some(rule) = shared.adv_data.rules.get_mut(selected) {
+            model::cycle_retry_pause_sec(rule);
+        }
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_toggle_return(move || {
+        let mut shared = shared_adv.lock().unwrap();
+        let selected = shared.adv_data.selected;
+        if let Some(rule) = shared.adv_data.rules.get_mut(selected) {
+            model::toggle_return_on_recovery(rule);
+        }
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_show_issue(move || {
+        let mut shared = shared_adv.lock().unwrap();
+        if let Some(issue) = model::validate_rules(&shared.adv_data.rules).first()
+            && let Some(position) = shared
+                .adv_data
+                .rules
+                .iter()
+                .position(|rule| model::rule_label(rule) == issue.rule)
+        {
+            shared.adv_data.selected = position;
+        }
+    });
+    let shared_adv = Arc::clone(&shared);
+    ui.on_s23_menu_close(move || {
+        shared_adv.lock().unwrap().adv_menu = None;
     });
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
@@ -1940,7 +2093,8 @@ fn main() {
                 ui.set_show_14(show14);
                 ui.set_show_18(show18);
                 ui.set_show_02(show02);
-                ui.set_show_03(show03);
+                // Экран 23 перекрывает мастер и экран 03 (ТЗ R26).
+                ui.set_show_03(show03 && !shared.adv_open);
                 ui.set_show_04(show04);
                 ui.set_show_05(show05);
                 ui.set_show_06(show06);
@@ -1974,8 +2128,13 @@ fn main() {
                 ui.set_show_17(show17);
                 ui.set_stub_title(stub.into());
                 // Мастер «Создать профиль» (ТЗ R25): поверх экрана 03;
-                // черновик и меню — в памяти процесса.
-                ui.set_show_wizard(shared.wizard_open);
+                // черновик и меню — в памяти процесса. Экран 23 (ТЗ R26)
+                // перекрывает мастер; «К простому виду» возвращает к шагу 20.
+                ui.set_show_wizard(shared.wizard_open && !shared.adv_open);
+                ui.set_show_23(shared.adv_open);
+                if shared.adv_open {
+                    apply_screen_23(&ui, &shared.adv_data, shared.adv_menu);
+                }
                 if shared.wizard_open {
                     apply_wizard(&ui, &shared.wizard_draft, shared.wizard_menu);
                 }

@@ -2451,6 +2451,267 @@ impl WizardDraft {
     }
 }
 
+// ---- Экран 23 «Расширенные правила» (ТЗ R26) ----
+// Редактор единой модели правил на том же черновике мастера; данные —
+// FIXTURE, связь с ядром — будущий этап (в registry нет контракта правил).
+
+/// Правило экрана 23: номер — позиция в списке (1-based), порядок строк —
+/// приоритет; «Другие назначения» всегда последняя.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleItem {
+    pub num: usize,
+    pub name: String,
+    pub subtitle: String,
+    pub action: String,
+    pub paths: Vec<String>,
+    pub fail_threshold: u8,
+    pub retry_pause_sec: u32,
+    pub return_on_recovery: bool,
+}
+
+/// Замечание проверки: метка правила (для перехода к правилу), сообщение и
+/// подсказка «как исправить».
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleIssue {
+    pub rule: String,
+    pub message: String,
+    pub how_to_fix: String,
+}
+
+/// Данные экрана 23: список правил и индекс выбранного (правая панель).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Screen23Data {
+    pub rules: Vec<RuleItem>,
+    pub selected: usize,
+}
+
+/// Варианты действия правила — кнопки меню чипа (как на экране 05).
+pub const RULE_ACTIONS: [&str; 4] = ["Автоматически", "Напрямую", "Только VPN", "Авто"];
+
+/// Варианты чипов «Порог ошибок» и «Пауза перед повтором».
+pub const RULE_FAIL_THRESHOLDS: [u8; 4] = [1, 2, 3, 5];
+pub const RULE_RETRY_PAUSES: [u32; 4] = [15, 30, 60, 120];
+
+fn rule(num: usize, name: &str, subtitle: &str, action: &str, paths: &[&str]) -> RuleItem {
+    RuleItem {
+        num,
+        name: name.to_string(),
+        subtitle: subtitle.to_string(),
+        action: action.to_string(),
+        paths: paths.iter().map(|path| path.to_string()).collect(),
+        fail_threshold: 3,
+        retry_pause_sec: 60,
+        return_on_recovery: true,
+    }
+}
+
+/// Эталонное состояние 23.png: четыре правила, выбрано «Discord» (03).
+pub fn screen_23_fixture() -> Screen23Data {
+    Screen23Data {
+        rules: vec![
+            rule(
+                1,
+                "Рабочий портал",
+                "Домен · portal.example.org",
+                "Только VPN",
+                &["VPN"],
+            ),
+            rule(2, "Steam", "Сервис · каталог", "Напрямую", &["Прямой путь"]),
+            rule(
+                3,
+                "Discord",
+                "Сервис · каталог",
+                "Авто",
+                &["Обход DPI", "VPN"],
+            ),
+            rule(
+                4,
+                "Другие назначения",
+                "Общее правило",
+                "Авто",
+                &["Обход DPI", "VPN"],
+            ),
+        ],
+        selected: 2,
+    }
+}
+
+/// Список путей по умолчанию для действия правила.
+pub fn rule_default_paths(action: &str) -> Vec<String> {
+    match action {
+        "Напрямую" => vec!["Прямой путь".to_string()],
+        "Только VPN" => vec!["VPN".to_string()],
+        _ => vec!["Обход DPI".to_string(), "VPN".to_string()],
+    }
+}
+
+/// Смена действия правила по индексу меню чипа: пути — по умолчанию для
+/// нового действия, порог/пауза/возврат сохраняются.
+pub fn rule_cycle_action(rules: &mut [RuleItem], index: usize, action_index: usize) {
+    let Some(action) = RULE_ACTIONS.get(action_index) else {
+        return;
+    };
+    let Some(rule) = rules.get_mut(index) else {
+        return;
+    };
+    rule.action = (*action).to_string();
+    rule.paths = rule_default_paths(&rule.action);
+}
+
+/// Перемещение пути правила вверх/вниз; на границе — без изменений.
+pub fn move_path(rules: &mut [RuleItem], index: usize, path: usize, up: bool) {
+    let Some(rule) = rules.get_mut(index) else {
+        return;
+    };
+    if up && path > 0 {
+        rule.paths.swap(path, path - 1);
+    } else if !up && path + 1 < rule.paths.len() {
+        rule.paths.swap(path, path + 1);
+    }
+}
+
+/// Циклическая смена чипа «Порог ошибок» (1 → 2 → 3 → 5 → 1).
+pub fn cycle_fail_threshold(rule: &mut RuleItem) {
+    let position = RULE_FAIL_THRESHOLDS
+        .iter()
+        .position(|value| *value == rule.fail_threshold)
+        .unwrap_or(0);
+    rule.fail_threshold = RULE_FAIL_THRESHOLDS[(position + 1) % RULE_FAIL_THRESHOLDS.len()];
+}
+
+/// Циклическая смена чипа «Пауза перед повтором» (15 → 30 → 60 → 120 → 15).
+pub fn cycle_retry_pause_sec(rule: &mut RuleItem) {
+    let position = RULE_RETRY_PAUSES
+        .iter()
+        .position(|value| *value == rule.retry_pause_sec)
+        .unwrap_or(0);
+    rule.retry_pause_sec = RULE_RETRY_PAUSES[(position + 1) % RULE_RETRY_PAUSES.len()];
+}
+
+/// Переключатель «Вернуться при восстановлении» выбранного правила.
+pub fn toggle_return_on_recovery(rule: &mut RuleItem) {
+    rule.return_on_recovery = !rule.return_on_recovery;
+}
+
+/// «+ Правило»: новое правило в конец; если «Другие назначения» последняя —
+/// вставка перед ней. Номера пересчитываются.
+pub fn add_rule(rules: &mut Vec<RuleItem>) {
+    let fresh = RuleItem {
+        num: 0,
+        name: "Новое правило".to_string(),
+        subtitle: "Общее правило".to_string(),
+        action: "Авто".to_string(),
+        paths: rule_default_paths("Авто"),
+        fail_threshold: 3,
+        retry_pause_sec: 60,
+        return_on_recovery: true,
+    };
+    let position = if rules
+        .last()
+        .is_some_and(|last| last.name.trim() == "Другие назначения")
+    {
+        rules.len() - 1
+    } else {
+        rules.len()
+    };
+    rules.insert(position, fresh);
+    renumber(rules);
+}
+
+/// Номера правил — позиции в списке (1-based).
+pub fn renumber(rules: &mut [RuleItem]) {
+    for (index, rule) in rules.iter_mut().enumerate() {
+        rule.num = index + 1;
+    }
+}
+
+/// Метка правила: имя либо «Правило NN» при пустом имени.
+pub fn rule_label(rule: &RuleItem) -> String {
+    if rule.name.trim().is_empty() {
+        format!("Правило {:02}", rule.num)
+    } else {
+        rule.name.clone()
+    }
+}
+
+/// Заголовок правой панели: «{Имя} · порядок путей».
+pub fn rule_panel_title(rules: &[RuleItem], selected: usize) -> String {
+    match rules.get(selected) {
+        Some(rule) => format!("{} · порядок путей", rule_label(rule)),
+        None => "Порядок путей".to_string(),
+    }
+}
+
+/// Текст баннера проверки: сообщение + подсказка «как исправить».
+pub fn rule_issue_banner(issue: &RuleIssue) -> String {
+    format!("{}. {}", issue.message, issue.how_to_fix)
+}
+
+/// Домен правила из подписи («Домен · …»); у прочих подписей домена нет.
+fn rule_domain(rule: &RuleItem) -> Option<&str> {
+    rule.subtitle
+        .strip_prefix("Домен · ")
+        .map(str::trim)
+        .filter(|domain| !domain.is_empty())
+}
+
+/// Проверка черновика (START.md A4): пустое имя, дубликат имени/домена,
+/// отсутствие путей (в том числе у «Авто»), «Другие назначения» не последняя.
+pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
+    let mut issues = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut domains: Vec<String> = Vec::new();
+    for rule in rules {
+        let name = rule.name.trim();
+        let label = rule_label(rule);
+        if name.is_empty() {
+            issues.push(RuleIssue {
+                rule: label.clone(),
+                message: format!("Правило {:02}: пустое имя", rule.num),
+                how_to_fix: "Задайте имя правила.".to_string(),
+            });
+        } else if names.iter().any(|seen| seen == name) {
+            issues.push(RuleIssue {
+                rule: label.clone(),
+                message: format!("Правило «{name}»: дубликат имени"),
+                how_to_fix: "Переименуйте правило.".to_string(),
+            });
+        } else {
+            names.push(name.to_string());
+        }
+        if let Some(domain) = rule_domain(rule) {
+            if domains.iter().any(|seen| seen == domain) {
+                issues.push(RuleIssue {
+                    rule: label.clone(),
+                    message: format!("Правило «{label}»: дубликат домена {domain}"),
+                    how_to_fix: "Укажите другой домен.".to_string(),
+                });
+            } else {
+                domains.push(domain.to_string());
+            }
+        }
+        if rule.paths.is_empty() {
+            issues.push(RuleIssue {
+                rule: label.clone(),
+                message: format!("Правило «{label}»: нет доступных путей"),
+                how_to_fix: "Добавьте путь или выберите «Напрямую».".to_string(),
+            });
+        }
+    }
+    if rules
+        .iter()
+        .position(|rule| rule.name.trim() == "Другие назначения")
+        .is_some_and(|position| position != rules.len() - 1)
+    {
+        issues.push(RuleIssue {
+            rule: "Другие назначения".to_string(),
+            message: "Правило «Другие назначения»: не последнее в списке".to_string(),
+            how_to_fix: "Переместите правило в конец.".to_string(),
+        });
+    }
+    issues
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3848,5 +4109,192 @@ mod tests {
         assert_ne!(draft.fallback, reset.fallback);
         assert_ne!(draft.name, reset.name);
         assert_ne!(draft.pin_home, reset.pin_home);
+    }
+
+    /// Эталон 23.png: четыре правила, выбран «Discord» (03), параметров
+    /// нет — порог 3, пауза 60 с, возврат ВКЛ; проверка пуста.
+    #[test]
+    fn screen_23_fixture_matches_atlas() {
+        let data = screen_23_fixture();
+        assert_eq!(data.selected, 2);
+        let nums: Vec<usize> = data.rules.iter().map(|rule| rule.num).collect();
+        assert_eq!(nums, vec![1, 2, 3, 4]);
+        let names: Vec<&str> = data.rules.iter().map(|rule| rule.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Рабочий портал", "Steam", "Discord", "Другие назначения"]
+        );
+        let actions: Vec<&str> = data.rules.iter().map(|rule| rule.action.as_str()).collect();
+        assert_eq!(actions, ["Только VPN", "Напрямую", "Авто", "Авто"]);
+        assert_eq!(data.rules[2].paths, ["Обход DPI", "VPN"]);
+        for rule in &data.rules {
+            assert_eq!(rule.fail_threshold, 3);
+            assert_eq!(rule.retry_pause_sec, 60);
+            assert!(rule.return_on_recovery);
+        }
+        assert!(validate_rules(&data.rules).is_empty(), "эталон без ошибок");
+        assert_eq!(
+            rule_panel_title(&data.rules, data.selected),
+            "Discord · порядок путей"
+        );
+    }
+
+    /// Выбор правила меняет заголовок правой панели.
+    #[test]
+    fn screen_23_select_rule() {
+        let mut data = screen_23_fixture();
+        data.selected = 0;
+        assert_eq!(
+            rule_panel_title(&data.rules, data.selected),
+            "Рабочий портал · порядок путей"
+        );
+        data.selected = 3;
+        assert_eq!(
+            rule_panel_title(&data.rules, data.selected),
+            "Другие назначения · порядок путей"
+        );
+        assert_eq!(
+            rule_panel_title(&data.rules, 9),
+            "Порядок путей",
+            "выход за границы"
+        );
+    }
+
+    /// Смена действия заменяет пути по умолчанию и сохраняет параметры.
+    #[test]
+    fn screen_23_action_change_replaces_paths() {
+        let mut data = screen_23_fixture();
+        rule_cycle_action(&mut data.rules, 2, 1); // «Напрямую»
+        assert_eq!(data.rules[2].action, "Напрямую");
+        assert_eq!(data.rules[2].paths, ["Прямой путь"]);
+        assert_eq!(data.rules[2].fail_threshold, 3, "параметры сохранены");
+        rule_cycle_action(&mut data.rules, 2, 2); // «Только VPN»
+        assert_eq!(data.rules[2].paths, ["VPN"]);
+        rule_cycle_action(&mut data.rules, 2, 3); // «Авто»
+        assert_eq!(data.rules[2].paths, ["Обход DPI", "VPN"]);
+        rule_cycle_action(&mut data.rules, 9, 0);
+        rule_cycle_action(&mut data.rules, 0, 9);
+        assert_eq!(
+            data.rules[0].action, "Только VPN",
+            "неверные индексы — без изменений"
+        );
+    }
+
+    /// Перемещение пути вверх/вниз; на границе список не меняется.
+    #[test]
+    fn screen_23_move_path_bounds() {
+        let mut data = screen_23_fixture();
+        move_path(&mut data.rules, 2, 1, true);
+        assert_eq!(data.rules[2].paths, ["VPN", "Обход DPI"]);
+        move_path(&mut data.rules, 2, 0, true);
+        assert_eq!(data.rules[2].paths, ["VPN", "Обход DPI"], "верхняя граница");
+        move_path(&mut data.rules, 2, 0, false);
+        assert_eq!(data.rules[2].paths, ["Обход DPI", "VPN"]);
+        move_path(&mut data.rules, 2, 1, false);
+        assert_eq!(data.rules[2].paths, ["Обход DPI", "VPN"], "нижняя граница");
+        move_path(&mut data.rules, 9, 0, true);
+    }
+
+    /// Чипы порога и паузы цикличны по вариантам.
+    #[test]
+    fn screen_23_chip_cycles() {
+        let mut data = screen_23_fixture();
+        cycle_fail_threshold(&mut data.rules[0]);
+        assert_eq!(data.rules[0].fail_threshold, 5);
+        cycle_fail_threshold(&mut data.rules[0]);
+        assert_eq!(data.rules[0].fail_threshold, 1);
+        cycle_retry_pause_sec(&mut data.rules[0]);
+        assert_eq!(data.rules[0].retry_pause_sec, 120);
+        cycle_retry_pause_sec(&mut data.rules[0]);
+        assert_eq!(data.rules[0].retry_pause_sec, 15);
+        toggle_return_on_recovery(&mut data.rules[0]);
+        assert!(!data.rules[0].return_on_recovery);
+    }
+
+    /// Проверка ловит дубликат имени и дубликат домена.
+    #[test]
+    fn screen_23_validate_duplicates() {
+        let mut data = screen_23_fixture();
+        data.rules
+            .push(rule(5, "Steam", "Сервис · каталог", "Авто", &["VPN"]));
+        renumber(&mut data.rules);
+        data.rules.push(rule(
+            6,
+            "Копия",
+            "Домен · portal.example.org",
+            "Авто",
+            &["VPN"],
+        ));
+        renumber(&mut data.rules);
+        let issues = validate_rules(&data.rules);
+        assert!(
+            issues.iter().any(|issue| issue.rule == "Steam"),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|issue| issue.rule == "Копия"),
+            "{issues:?}"
+        );
+        assert!(validate_rules(&screen_23_fixture().rules).is_empty());
+    }
+
+    /// Проверка ловит пустой список путей (в том числе у «Авто») и пустое имя.
+    #[test]
+    fn screen_23_validate_empty_paths_and_name() {
+        let mut data = screen_23_fixture();
+        data.rules[2].paths.clear();
+        let issues = validate_rules(&data.rules);
+        let issue = issues
+            .iter()
+            .find(|issue| issue.rule == "Discord")
+            .expect("issue");
+        assert_eq!(issue.message, "Правило «Discord»: нет доступных путей");
+        assert_eq!(issue.how_to_fix, "Добавьте путь или выберите «Напрямую».");
+        assert_eq!(
+            rule_issue_banner(issue),
+            "Правило «Discord»: нет доступных путей. Добавьте путь или выберите «Напрямую»."
+        );
+        data.rules[1].name = "  ".to_string();
+        let issues = validate_rules(&data.rules);
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.message.contains("пустое имя")),
+            "{issues:?}"
+        );
+    }
+
+    /// «Другие назначения» обязана быть последней.
+    #[test]
+    fn screen_23_validate_other_destinations_last() {
+        let mut data = screen_23_fixture();
+        data.rules.swap(2, 3);
+        renumber(&mut data.rules);
+        let issues = validate_rules(&data.rules);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].rule, "Другие назначения");
+    }
+
+    /// «+ Правило» вставляется перед «Другие назначения», номера пересчитаны.
+    #[test]
+    fn screen_23_add_rule_before_other_destinations() {
+        let mut data = screen_23_fixture();
+        add_rule(&mut data.rules);
+        assert_eq!(data.rules.len(), 5);
+        let names: Vec<&str> = data.rules.iter().map(|rule| rule.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Рабочий портал",
+                "Steam",
+                "Discord",
+                "Новое правило",
+                "Другие назначения"
+            ]
+        );
+        let nums: Vec<usize> = data.rules.iter().map(|rule| rule.num).collect();
+        assert_eq!(nums, vec![1, 2, 3, 4, 5]);
+        assert_eq!(data.rules[3].action, "Авто");
+        assert_eq!(data.rules[3].paths, ["Обход DPI", "VPN"]);
     }
 }

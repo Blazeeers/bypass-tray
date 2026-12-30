@@ -30,6 +30,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R23 | c9d7172 | Qwen Code CLI | DONE | apps/ui/src/{model,pipe,main,capture}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 16 (dark+light), 01/02/03/04/05/06/07/40/14/18 | fmt: 0; clippy: 0; test: 219 passed (96 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=16508 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 16` (dark+light) и регрессия 01/02/03/04/05/06/07/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R24 | 8812157 | Qwen Code CLI | DONE | apps/ui/src/{model,pipe,main,capture}.rs, apps/ui/ui/app.slint, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 17 (dark+light), 01/02/03/04/05/06/07/40/14/15/16/18 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint); test: 222 passed (99 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=20396 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 17` (dark+light) и регрессия 01/02/03/04/05/06/07/40/14/15/16/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R25 | 139db5c | Qwen Code CLI | DONE | apps/ui/src/{model,pipe,main,capture}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 19/20/21/22 (dark) + 22 (light), регрессия 01/02/03/04/05/14/18/40 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint); test: 231 passed (108 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=40164 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 19`–`22` (dark), `22` (light) и регрессия: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; контракты ядра на сохранение/применение профиля |
+| R26 | e4aaaa7 | Qwen Code CLI | DONE | apps/ui/src/{model,pipe,main,capture}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 23 (dark+light), регрессия 03/19/20/21/22 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint); test: 240 passed (117 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=18056 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 23` (dark+light) и регрессия: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; контракты ядра на сохранение правил |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -454,3 +455,24 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   шагов 20–22 — 0.655/0.345 контента (эталон ≈830/430 при 1360 DIP, ТЗ —
   ≈630/330), как на экранах 02/04/05/…/15; поле имени — LineEdit std-widgets
   с внутренним фоном fluent (паттерн поиска экрана 05).
+
+Примечания к R26:
+
+- Экран 23 «Расширенные правила» — FIXTURE: правила в памяти процесса
+  (`pipe::Shared::adv_data`, при первом открытии — `model::screen_23_fixture()`),
+  сетевых вызовов нет; связь с ядром — будущий этап. Вход только из шага 20
+  мастера («Расширенные настройки →»); «К простому виду» возвращает в мастер на
+  шаг 20 с сохранением черновика, «Готово» — тост «Сохранено (локально)» и
+  возврат на 03. С экрана 03 вне мастера экран не открывается.
+- Меню чипа действия — модалка как на экране 05 (`Modal`); смена действия
+  заменяет список путей по умолчанию (`rule_default_paths`), порог/пауза/возврат
+  сохраняются. Проверка (`validate_rules`) показывает баннер `StateBanner`
+  (tone error) с первой ошибкой и кнопкой «Показать правило» (выбор правила по
+  метке); в эталонном состоянии баннер скрыт.
+- Отклонения от ТЗ/эталона 23.png: ширины колонок 0.655/0.345 контента
+  (эталон ≈830/430 при 1360 DIP, ТЗ — ≈630/330), как на экранах 02/04/05/…/22;
+  номер правила — 14 Semibold основным цветом (эталон), ТЗ говорит secondary;
+  строка пути 56 DIP (эталон ≈75 с разделителем); кнопка «↑ ↓» 24×24 (ТЗ) —
+  эталон показывает ≈40, левая половина кликает вверх, правая вниз (эталонная
+  одна кнопка с двумя стрелками не различает направление); у `RuleIssue` нет
+  поля tone — баннер всегда error (2).
