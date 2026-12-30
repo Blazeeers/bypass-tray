@@ -191,6 +191,17 @@ pub fn apply_add_site_dialog(
     ui.set_as_can_check(model::add_site_can_check(dialog, rows));
 }
 
+/// Данные диалога 48 «Уведомления» из модели в свойства Slint (capture и
+/// опрос): четыре тумблера и флаг изменений (кнопка «Сохранить»).
+pub fn apply_notifications_dialog(ui: &AppShell, dialog: &model::NotificationsDialog) {
+    ui.set_notif_open(dialog.open);
+    ui.set_notif_on_disconnect(dialog.form.on_disconnect);
+    ui.set_notif_need_decision(dialog.form.need_decision);
+    ui.set_notif_success_checks(dialog.form.success_checks);
+    ui.set_notif_during_stream(dialog.form.during_stream);
+    ui.set_notif_save_enabled(dialog.dirty);
+}
+
 /// «Сохранить»/«Сохранить и применить»: тост «Сохранено (локально)» и
 /// возврат на 03. В registry нет `profiles.save` (есть `profiles.list`/
 /// `apply`) — сохранение профиля ждёт контракта ядра (ТЗ R25).
@@ -1512,6 +1523,53 @@ fn main() {
     let shared_motion = Arc::clone(&shared);
     ui.on_motion_chosen(move |index| {
         shared_motion.lock().unwrap().settings.motion_idx = index.max(0) as usize;
+    });
+
+    // Экран 48 (ТЗ R48): «Уведомления → Настроить» открывает диалог;
+    // значения — из локального файла ui-settings.json; «Сохранить» пишет
+    // файл атомарно и тост «Сохранено (локально)» (ключей notifications.*
+    // в registry.json нет — сетевых команд нет).
+    let shared_notif = Arc::clone(&shared);
+    ui.on_notifications_open(move || {
+        let mut shared = shared_notif.lock().unwrap();
+        model::notifications_open(&mut shared.notifications, &model::ui_settings_path());
+    });
+    let shared_notif = Arc::clone(&shared);
+    ui.on_notif_cancel(move || {
+        model::notifications_cancel(&mut shared_notif.lock().unwrap().notifications);
+    });
+    let shared_notif = Arc::clone(&shared);
+    ui.on_notif_save(move || {
+        let mut shared = shared_notif.lock().unwrap();
+        model::notifications_save_flow(&mut shared, &model::ui_settings_path());
+    });
+    let shared_notif = Arc::clone(&shared);
+    ui.on_notif_toggle_disconnect(move || {
+        model::notifications_toggle(
+            &mut shared_notif.lock().unwrap().notifications,
+            model::NotificationField::OnDisconnect,
+        );
+    });
+    let shared_notif = Arc::clone(&shared);
+    ui.on_notif_toggle_decision(move || {
+        model::notifications_toggle(
+            &mut shared_notif.lock().unwrap().notifications,
+            model::NotificationField::NeedDecision,
+        );
+    });
+    let shared_notif = Arc::clone(&shared);
+    ui.on_notif_toggle_success(move || {
+        model::notifications_toggle(
+            &mut shared_notif.lock().unwrap().notifications,
+            model::NotificationField::SuccessChecks,
+        );
+    });
+    let shared_notif = Arc::clone(&shared);
+    ui.on_notif_toggle_stream(move || {
+        model::notifications_toggle(
+            &mut shared_notif.lock().unwrap().notifications,
+            model::NotificationField::DuringStream,
+        );
     });
 
     // Выбор темы (экран 14): применяется сразу.
@@ -3878,6 +3936,8 @@ fn main() {
                 apply_exception_dialog(&ui, &shared.exc_dialog, shared.exc_menu);
                 apply_add_site_dialog(&ui, &shared.add_site, &shared.screen05_rows);
                 ui.set_as_path_menu_open(shared.as_path_menu);
+                // Диалог 48 (ТЗ R48): «Уведомления» поверх экрана 14.
+                apply_notifications_dialog(&ui, &shared.notifications);
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
                 let data01 = if show01 {

@@ -2021,6 +2021,224 @@ pub fn add_site_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
     }
 }
 
+// ---- Экран 48 «Уведомления» (ТЗ R48) ----
+// Модалка поверх экрана 14 «Общие настройки»: четыре тумблера с подписями
+// (эталон 48.png). В registry.json (79 методов) ключей notifications.* в
+// settings.get/settings.patch нет — сохранение локальное:
+// `%LOCALAPPDATA%\BypassTray\ui-settings.json` (схема
+// `{notifications: {...}}`, запись атомарная `.tmp` → rename); сетевых
+// команд нет (тест `notifications_is_zero_network`).
+
+/// Тост успешного локального сохранения (ТЗ R48).
+pub const NOTIFICATIONS_DONE_TOAST: &str = "Сохранено (локально)";
+
+/// Какой тумблер переведён (порядок строк эталона 48.png).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotificationField {
+    OnDisconnect,
+    NeedDecision,
+    SuccessChecks,
+    DuringStream,
+}
+
+/// Настройки уведомлений (модель локального файла). Значения по
+/// умолчанию — эталон 48.png: вкл, вкл, выкл, вкл.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotificationsSettings {
+    pub on_disconnect: bool,
+    pub need_decision: bool,
+    pub success_checks: bool,
+    pub during_stream: bool,
+}
+
+impl Default for NotificationsSettings {
+    fn default() -> Self {
+        Self {
+            on_disconnect: true,
+            need_decision: true,
+            success_checks: false,
+            during_stream: true,
+        }
+    }
+}
+
+/// Форма диалога: рабочая копия тумблеров относительно сохранённой.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NotificationsForm {
+    pub on_disconnect: bool,
+    pub need_decision: bool,
+    pub success_checks: bool,
+    pub during_stream: bool,
+}
+
+impl From<&NotificationsSettings> for NotificationsForm {
+    fn from(value: &NotificationsSettings) -> Self {
+        Self {
+            on_disconnect: value.on_disconnect,
+            need_decision: value.need_decision,
+            success_checks: value.success_checks,
+            during_stream: value.during_stream,
+        }
+    }
+}
+
+impl From<NotificationsForm> for NotificationsSettings {
+    fn from(value: NotificationsForm) -> Self {
+        Self {
+            on_disconnect: value.on_disconnect,
+            need_decision: value.need_decision,
+            success_checks: value.success_checks,
+            during_stream: value.during_stream,
+        }
+    }
+}
+
+/// Состояние диалога 48: флаг открытия, форма, сохранённая форма, флаг
+/// изменений и баннер (сетевых итогов нет — пуст).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NotificationsDialog {
+    pub open: bool,
+    pub form: NotificationsForm,
+    pub saved: NotificationsForm,
+    pub dirty: bool,
+    pub banner: String,
+}
+
+/// Путь файла настроек UI: `%LOCALAPPDATA%\BypassTray\ui-settings.json`.
+pub fn ui_settings_path() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("BypassTray")
+        .join("ui-settings.json")
+}
+
+/// Чтение: файла нет, повреждён или ключи не те — значения по умолчанию.
+pub fn notifications_load(path: &std::path::Path) -> NotificationsSettings {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return NotificationsSettings::default();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return NotificationsSettings::default();
+    };
+    let Some(node) = value.get("notifications") else {
+        return NotificationsSettings::default();
+    };
+    NotificationsSettings {
+        on_disconnect: node["on_disconnect"].as_bool().unwrap_or(true),
+        need_decision: node["need_decision"].as_bool().unwrap_or(true),
+        success_checks: node["success_checks"].as_bool().unwrap_or(false),
+        during_stream: node["during_stream"].as_bool().unwrap_or(true),
+    }
+}
+
+/// Атомарная запись: временный файл `.tmp` → rename поверх целевого; при
+/// ошибке rename временный файл удаляется.
+pub fn notifications_save_atomic(
+    path: &std::path::Path,
+    settings: &NotificationsSettings,
+) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    let value = json!({
+        "notifications": {
+            "on_disconnect": settings.on_disconnect,
+            "need_decision": settings.need_decision,
+            "success_checks": settings.success_checks,
+            "during_stream": settings.during_stream,
+        }
+    });
+    std::fs::write(&tmp, value.to_string())?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(error)
+        }
+    }
+}
+
+/// Открыть: прочитать файл (или дефолт), форма = сохранённая, изменений нет.
+pub fn notifications_open(dialog: &mut NotificationsDialog, path: &std::path::Path) {
+    notifications_open_with(dialog, notifications_load(path));
+}
+
+/// Открыть заданными значениями (capture берёт значения фикстуры).
+pub fn notifications_open_with(dialog: &mut NotificationsDialog, settings: NotificationsSettings) {
+    let form = NotificationsForm::from(&settings);
+    *dialog = NotificationsDialog {
+        open: true,
+        form,
+        saved: form,
+        dirty: false,
+        banner: String::new(),
+    };
+}
+
+/// Значения фикстуры (эталон 48.png) — для `--capture 48`.
+pub fn notifications_fixture() -> NotificationsSettings {
+    let fixture = crate::fixtures::screen_48();
+    let rows = fixture["rows"].as_array().cloned().unwrap_or_default();
+    let pick = |index: usize| {
+        rows.get(index)
+            .and_then(|row| row["on"].as_bool())
+            .unwrap_or_default()
+    };
+    NotificationsSettings {
+        on_disconnect: pick(0),
+        need_decision: pick(1),
+        success_checks: pick(2),
+        during_stream: pick(3),
+    }
+}
+
+/// Тумблер: переключить поле; флаг изменений — форма отличается от
+/// сохранённой (кнопка «Сохранить» активна только при изменениях).
+pub fn notifications_toggle(dialog: &mut NotificationsDialog, field: NotificationField) {
+    match field {
+        NotificationField::OnDisconnect => dialog.form.on_disconnect = !dialog.form.on_disconnect,
+        NotificationField::NeedDecision => dialog.form.need_decision = !dialog.form.need_decision,
+        NotificationField::SuccessChecks => {
+            dialog.form.success_checks = !dialog.form.success_checks
+        }
+        NotificationField::DuringStream => dialog.form.during_stream = !dialog.form.during_stream,
+    }
+    dialog.dirty = dialog.form != dialog.saved;
+}
+
+/// «Отмена»/Esc/фон: закрыть без сохранения (форма отбрасывается при
+/// следующем открытии).
+pub fn notifications_cancel(dialog: &mut NotificationsDialog) {
+    *dialog = NotificationsDialog::default();
+}
+
+/// «Сохранить»: запись файла атомарно; успех — сохранённая = форма,
+/// изменений нет, окно закрыто; ошибка — окно открыто, баннер с ошибкой.
+pub fn notifications_save(
+    dialog: &mut NotificationsDialog,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    notifications_save_atomic(path, &NotificationsSettings::from(dialog.form))?;
+    dialog.saved = dialog.form;
+    dialog.dirty = false;
+    dialog.open = false;
+    Ok(())
+}
+
+/// «Сохранить» из диалога (поток): запись файла, тост «Сохранено
+/// (локально)», закрытие. Сетевых команд нет: ключей notifications.* в
+/// registry.json нет (пробел контракта — docs/migration/status.md).
+pub fn notifications_save_flow(shared: &mut crate::pipe::Shared, path: &std::path::Path) {
+    match notifications_save(&mut shared.notifications, path) {
+        Ok(()) => shared.toast = NOTIFICATIONS_DONE_TOAST.to_string(),
+        Err(error) => shared.notifications.banner = format!("Не удалось сохранить: {error}"),
+    }
+}
+
 /// Модалка «Подробнее» шаблона экрана 03: заголовок, описание и текст
 /// «Что изменится» из каталога; индекс вне каталога — пустые строки.
 pub fn template_modal_03(index: usize) -> (String, String, String) {
@@ -10429,5 +10647,154 @@ mod tests {
         let (now, after) = add_site_preview_lines(&dialog);
         assert_eq!(now, "portal.example.org → автоматически");
         assert_eq!(after, "Рабочий портал → Только VPN");
+    }
+
+    // ---- Экран 48 «Уведомления» (ТЗ R48) ----
+
+    fn notif_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-notifications-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Дефолт — эталон 48.png: вкл, вкл, выкл, вкл; совпадает с фикстурой.
+    #[test]
+    fn notifications_defaults_match_fixture() {
+        let default = NotificationsSettings::default();
+        assert_eq!(default, notifications_fixture(), "дефолт = эталон 48.png");
+        assert!(default.on_disconnect && default.need_decision && default.during_stream);
+        assert!(!default.success_checks);
+    }
+
+    /// Сохранение → перечитывание: load отдаёт записанные значения.
+    #[test]
+    fn notifications_save_then_load() {
+        let dir = notif_dir();
+        let path = dir.join("ui-settings.json");
+        let settings = NotificationsSettings {
+            on_disconnect: false,
+            need_decision: true,
+            success_checks: true,
+            during_stream: false,
+        };
+        notifications_save_atomic(&path, &settings).unwrap();
+        assert_eq!(notifications_load(&path), settings);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Повреждённый файл, чужие ключи и отсутствие файла — дефолт.
+    #[test]
+    fn notifications_corrupt_file_defaults() {
+        let dir = notif_dir();
+        let path = dir.join("ui-settings.json");
+        std::fs::write(&path, "{ не json").unwrap();
+        assert_eq!(notifications_load(&path), NotificationsSettings::default());
+        std::fs::write(&path, r#"{"notifications": "не объект"}"#).unwrap();
+        assert_eq!(notifications_load(&path), NotificationsSettings::default());
+        std::fs::write(&path, r#"{"other": 1}"#).unwrap();
+        assert_eq!(notifications_load(&path), NotificationsSettings::default());
+        assert_eq!(
+            notifications_load(&dir.join("absent.json")),
+            NotificationsSettings::default()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Флаг изменений: тумблер → изменения есть; возврат → нет; «Сохранить»
+    /// фиксирует сохранённую копию и закрывает окно.
+    #[test]
+    fn notifications_dirty_and_save_button() {
+        let mut dialog = NotificationsDialog::default();
+        notifications_open_with(&mut dialog, NotificationsSettings::default());
+        assert!(!dialog.dirty);
+        notifications_toggle(&mut dialog, NotificationField::SuccessChecks);
+        assert!(dialog.dirty);
+        notifications_toggle(&mut dialog, NotificationField::SuccessChecks);
+        assert!(!dialog.dirty);
+        let dir = notif_dir();
+        let path = dir.join("ui-settings.json");
+        notifications_toggle(&mut dialog, NotificationField::OnDisconnect);
+        notifications_save(&mut dialog, &path).unwrap();
+        assert!(!dialog.open && !dialog.dirty);
+        assert_eq!(dialog.saved, dialog.form);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// «Отмена» без сохранения: файл не пишется; повторное открытие —
+    /// дефолтные значения.
+    #[test]
+    fn notifications_cancel_discards() {
+        let dir = notif_dir();
+        let path = dir.join("ui-settings.json");
+        let mut dialog = NotificationsDialog::default();
+        notifications_open_with(&mut dialog, NotificationsSettings::default());
+        notifications_toggle(&mut dialog, NotificationField::NeedDecision);
+        notifications_cancel(&mut dialog);
+        assert!(!dialog.open);
+        assert!(!path.exists());
+        notifications_open(&mut dialog, &path);
+        assert_eq!(
+            dialog.form,
+            NotificationsForm::from(&NotificationsSettings::default())
+        );
+        assert!(!dialog.dirty);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Повторное открытие показывает сохранённые значения (переживает
+    /// перезапуск UI).
+    #[test]
+    fn notifications_reopen_shows_saved() {
+        let dir = notif_dir();
+        let path = dir.join("ui-settings.json");
+        let mut dialog = NotificationsDialog::default();
+        notifications_open_with(&mut dialog, NotificationsSettings::default());
+        notifications_toggle(&mut dialog, NotificationField::DuringStream);
+        notifications_save(&mut dialog, &path).unwrap();
+        let mut reopened = NotificationsDialog::default();
+        notifications_open(&mut reopened, &path);
+        assert_eq!(reopened.form, reopened.saved);
+        assert!(!reopened.form.during_stream);
+        assert!(reopened.form.on_disconnect);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Zero network: открытие/тумблер/сохранение не кладут намерений —
+    /// ключей notifications.* в registry.json нет, ядру ничего не шлётся.
+    #[test]
+    fn notifications_is_zero_network() {
+        let dir = notif_dir();
+        let path = dir.join("ui-settings.json");
+        let mut shared = crate::pipe::Shared::new();
+        notifications_open(&mut shared.notifications, &path);
+        notifications_toggle(&mut shared.notifications, NotificationField::SuccessChecks);
+        notifications_save_flow(&mut shared, &path);
+        assert_eq!(shared.toast, NOTIFICATIONS_DONE_TOAST);
+        assert!(shared.queue.is_empty(), "экран 48 не шлёт намерений");
+        assert!(shared.pending.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Атомарность: остатка `.tmp` рядом с файлом нет.
+    #[test]
+    fn notifications_atomic_save_leaves_no_tmp() {
+        let dir = notif_dir();
+        let path = dir.join("ui-settings.json");
+        notifications_save_atomic(&path, &NotificationsSettings::default()).unwrap();
+        let leftovers: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|entry| entry.extension().is_some_and(|ext| ext == "tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -223,6 +223,9 @@ pub struct Shared {
     /// открытое меню выбора пути.
     pub add_site: model::AddSiteDialog,
     pub as_path_menu: bool,
+    /// Диалог 48 «Уведомления» (ТЗ R48): форма поверх экрана 14; хранение
+    /// локальное (ui-settings.json); сетевых команд нет.
+    pub notifications: model::NotificationsDialog,
     /// Экран 06 (ТЗ R14): локальный переключатель «Автоматически».
     pub screen06_auto: bool,
     /// Экран 07 (ТЗ R15): локально выбранный компонент (None — дефолт).

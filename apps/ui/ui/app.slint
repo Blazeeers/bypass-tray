@@ -558,6 +558,7 @@ component Screen14 inherits Rectangle {
     callback theme-pick();
     callback motion-pick();
     callback open-stub(string);
+    callback notifications-open();
     callback soon();
     VerticalLayout {
         padding-top: 28px;
@@ -654,7 +655,7 @@ component Screen14 inherits Rectangle {
                             dark: root.dark;
                             outlined: true;
                             btn-height: 36px;
-                            clicked => { root.open-stub("Уведомления"); }
+                            clicked => { root.notifications-open(); }
                         }
                     }
                     Divider { dark: root.dark; }
@@ -9317,6 +9318,143 @@ component AddSiteDialog inherits FocusScope {
     }
 }
 
+// Экран 48 «Уведомления» (ТЗ R48, эталон 48.png): модалка поверх
+// затемнённого экрана 14 «Общие настройки» (~55%): четыре строки
+// (заголовок 15 Semibold + подпись 13 вторичным) с тумблерами справа,
+// разделители 1 DIP; низ справа outlined «Отмена» и primary «Сохранить»
+// (заблокирована, пока изменений нет). Esc и клик по фону — отмена без
+// сохранения.
+component NotificationsDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <bool> on-disconnect: true;
+    in property <bool> need-decision: true;
+    in property <bool> success-checks: false;
+    in property <bool> during-stream: true;
+    in property <bool> save-enabled: false;
+    callback cancel();
+    callback toggle-disconnect();
+    callback toggle-decision();
+    callback toggle-success();
+    callback toggle-stream();
+    callback save();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.cancel();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону — отмена.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+        TouchArea {
+            clicked => { root.cancel(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 48.png (~545 DIP); в ТЗ R48 указано
+                // ~420 — расхождение в пользу эталона (как в R29–R47).
+                width: 545px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Уведомления";
+                VerticalLayout {
+                    spacing: 0;
+                    // Заголовок 19 Semibold.
+                    Text {
+                        text: "Уведомления";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 19px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 10px; }
+                    Row {
+                        dark: root.dark;
+                        title: "Потеря подключения";
+                        subtitle: "Только при изменении состояния";
+                        subtitle-size: 13px;
+                        Toggle {
+                            dark: root.dark;
+                            on: root.on-disconnect;
+                            toggled => { root.toggle-disconnect(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Нужно решение";
+                        subtitle: "Запрос выбора маршрута";
+                        subtitle-size: 13px;
+                        Toggle {
+                            dark: root.dark;
+                            on: root.need-decision;
+                            toggled => { root.toggle-decision(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Успешные проверки";
+                        subtitle: "Не показывать каждый результат";
+                        subtitle-size: 13px;
+                        Toggle {
+                            dark: root.dark;
+                            on: root.success-checks;
+                            toggled => { root.toggle-success(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Во время эфира";
+                        subtitle: "Отложить необязательные уведомления";
+                        subtitle-size: 13px;
+                        Toggle {
+                            dark: root.dark;
+                            on: root.during-stream;
+                            toggled => { root.toggle-stream(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    // Низ: справа outlined «Отмена» и primary «Сохранить».
+                    HorizontalLayout {
+                        padding-top: 14px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Отмена";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.cancel(); }
+                        }
+                        ActionButton {
+                            text: "Сохранить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: !root.save-enabled;
+                            clicked => { root.save(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Переключатель вида экрана «Главная → Схема» (ТЗ R35): четыре сегмента;
 // выбранный — accent-рамка и accent-текст.
 component ViewSwitch inherits Rectangle {
@@ -10787,6 +10925,13 @@ export component AppShell inherits Window {
     in property <bool> theme-modal-open: false;
     in property <bool> motion-modal-open: false;
     in property <bool> client-modal-open: false;
+    // Диалог 48 «Уведомления» (ТЗ R48): тумблеры и флаг изменений.
+    in property <bool> notif-open: false;
+    in property <bool> notif-on-disconnect: true;
+    in property <bool> notif-need-decision: true;
+    in property <bool> notif-success-checks: false;
+    in property <bool> notif-during-stream: true;
+    in property <bool> notif-save-enabled: false;
     callback section-changed(int);
     callback tab-changed(int);
     callback mode-changed(int);
@@ -10811,6 +10956,13 @@ export component AppShell inherits Window {
     callback theme-chosen(int);
     callback motion-chosen(int);
     callback open-stub(string);
+    callback notifications-open();
+    callback notif-cancel();
+    callback notif-save();
+    callback notif-toggle-disconnect();
+    callback notif-toggle-decision();
+    callback notif-toggle-success();
+    callback notif-toggle-stream();
     callback soon();
     callback s03-card-picked(int);
     callback s03-more(int);
@@ -11135,6 +11287,7 @@ export component AppShell inherits Window {
                     theme-pick => { root.theme-pick(); }
                     motion-pick => { root.motion-pick(); }
                     open-stub(title) => { root.open-stub(title); }
+                    notifications-open => { root.notifications-open(); }
                     soon => { root.soon(); }
                 }
                 if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-17 && root.show-18 : Screen18 {
@@ -12168,5 +12321,22 @@ export component AppShell inherits Window {
         preview-back => { root.as-preview-back(); }
         apply => { root.as-apply(); }
         go-rule => { root.as-go-rule(); }
+    }
+    // Экран 48 (ТЗ R48): поверх всех слоёв — «Уведомления» поверх экрана
+    // 14; Esc и клик по фону — отмена без сохранения.
+    NotificationsDialog {
+        dark: root.dark;
+        open: root.notif-open;
+        on-disconnect: root.notif-on-disconnect;
+        need-decision: root.notif-need-decision;
+        success-checks: root.notif-success-checks;
+        during-stream: root.notif-during-stream;
+        save-enabled: root.notif-save-enabled;
+        cancel => { root.notif-cancel(); }
+        toggle-disconnect => { root.notif-toggle-disconnect(); }
+        toggle-decision => { root.notif-toggle-decision(); }
+        toggle-success => { root.notif-toggle-success(); }
+        toggle-stream => { root.notif-toggle-stream(); }
+        save => { root.notif-save(); }
     }
 }
