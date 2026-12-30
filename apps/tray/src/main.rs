@@ -91,7 +91,13 @@ fn run(args: args::Args) -> std::io::Result<ExitCode> {
         let server = Arc::clone(&server);
         let app = Arc::clone(&app);
         runtime.spawn(async move {
-            let _ = server.serve(snapshots_rx, app::intent_handler(app)).await;
+            let _ = server
+                .serve(
+                    snapshots_rx,
+                    app::intent_handler(Arc::clone(&app)),
+                    app::query_handler(app),
+                )
+                .await;
         });
     }
 

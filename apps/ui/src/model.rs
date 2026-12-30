@@ -4,6 +4,8 @@
 use ipc_bridge::protocol::Outcome;
 use serde_json::Value;
 
+use crate::data::UiData;
+
 /// Профиль для списка на «Главной» (источник имён — `profiles.list`, будущий
 /// этап; пока `id`/`name` из снимка `state.get`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,8 +86,9 @@ pub fn banner(pipe_connected: bool, snapshot: Option<&Value>) -> (String, u8) {
     (String::new(), 0)
 }
 
-/// Снимок + состояние pipe → модель экрана.
-pub fn map_snapshot(snapshot: Option<&Value>, pipe_connected: bool) -> UiModel {
+/// Снимок + состояние pipe + данные чтений → модель экрана.
+/// `core_version` — из `core.hello` в кэше, если есть; иначе пусто (как раньше).
+pub fn map_snapshot(snapshot: Option<&Value>, pipe_connected: bool, data: &UiData) -> UiModel {
     let (banner_text, banner_tone) = banner(pipe_connected, snapshot);
     let Some(snapshot) = snapshot else {
         return UiModel {
@@ -97,7 +100,7 @@ pub fn map_snapshot(snapshot: Option<&Value>, pipe_connected: bool) -> UiModel {
             snapshot_stale: false,
             profiles: Vec::new(),
             core_state: "Ядро недоступно".to_string(),
-            core_version: String::new(),
+            core_version: core_version(data),
             session_running: false,
         };
     };
@@ -124,10 +127,17 @@ pub fn map_snapshot(snapshot: Option<&Value>, pipe_connected: bool) -> UiModel {
         snapshot_stale: snapshot["stale"].as_bool().unwrap_or(false),
         profiles,
         core_state: link_chip(link),
-        // Версии ядра в снимке `state.get` нет — поле остаётся пустым.
-        core_version: String::new(),
+        core_version: core_version(data),
         session_running: variant_key(session) == "running",
     }
+}
+
+/// Версия ядра: из `core.hello` в кэше чтений, если есть; иначе пусто
+/// (в снимке `state.get` версии нет — как и раньше).
+fn core_version(data: &UiData) -> String {
+    data.get("core.hello")
+        .and_then(|hello| hello["core_version"].as_str().map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// Тост по итогу команды (`ack`): текст без секретов.
@@ -248,7 +258,7 @@ mod tests {
     #[test]
     fn map_snapshot_profiles_and_flags() {
         let value = snapshot(json!("connected"), json!("running"), true);
-        let model = map_snapshot(Some(&value), true);
+        let model = map_snapshot(Some(&value), true, &UiData::default());
         assert_eq!(model.session_chip, "Сеанс работает");
         assert!(model.session_running);
         assert!(model.snapshot_stale);
@@ -257,9 +267,24 @@ mod tests {
         assert_eq!(model.profiles[0].name, "Повседневный");
         assert!(model.profiles[0].active);
         // Без снимка — пустая модель, «Нет данных».
-        let empty = map_snapshot(None, true);
+        let empty = map_snapshot(None, true, &UiData::default());
         assert_eq!(empty.session_chip, "Нет данных");
         assert!(empty.profiles.is_empty());
+    }
+
+    /// Версия ядра: из `core.hello` в кэше, если есть; иначе пусто.
+    #[test]
+    fn core_version_from_data_or_empty() {
+        let value = snapshot(json!("connected"), json!("stopped"), false);
+        let empty = map_snapshot(Some(&value), true, &UiData::default());
+        assert_eq!(empty.core_version, "");
+        let mut data = UiData::default();
+        data.set("core.hello", Ok(json!({"core_version": "1.0.0-fixture"})));
+        let model = map_snapshot(Some(&value), true, &data);
+        assert_eq!(model.core_version, "1.0.0-fixture");
+        // Ошибка core.hello не даёт версии.
+        data.set("core.hello", Err("timeout".into()));
+        assert_eq!(map_snapshot(Some(&value), true, &data).core_version, "");
     }
 
     #[test]

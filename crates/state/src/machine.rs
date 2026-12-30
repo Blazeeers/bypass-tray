@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::api::{ApiProvider, CoreApi, CoreCallError, Event};
-use crate::commands::{CommandKind, CommandOutcome, Intent};
+use crate::commands::{CommandKind, CommandOutcome, Intent, ReadOutcome};
 use crate::gateway::{self, Access, DenyReason};
 use crate::model::{
     CoreViewError, LinkState, ProfileInfo, SessionState, StateSnapshot, semantic_changed,
@@ -394,6 +394,46 @@ impl<P: ApiProvider> AppState<P> {
                 self.call_command(operation_id, &method, params, expected_config_rev)
                     .await
             }
+        }
+    }
+
+    /// Канал чтения (ТЗ R7): метод → значение. Через [`gateway::classify`]:
+    /// Read → `validate_params` → `api.request`; Command/неизвестный метод →
+    /// `Denied("method_not_allowed")`. Чтение не трогает снимок и guard'ы
+    /// команд; ошибки ядра — [`ReadOutcome::Failed`] по правилам R5.
+    pub async fn read(&self, method: &str, params: Value) -> ReadOutcome {
+        match gateway::classify(method) {
+            Some(Access::Read) => {}
+            _ => {
+                return ReadOutcome::Denied {
+                    reason: DenyReason::MethodNotAllowed.as_str().to_string(),
+                };
+            }
+        }
+        if let Err(reason) = gateway::validate_params(&params) {
+            return ReadOutcome::Denied {
+                reason: reason.as_str().to_string(),
+            };
+        }
+        let api = {
+            let st = self.core.state.lock().await;
+            st.api.clone()
+        };
+        let Some(api) = api else {
+            return ReadOutcome::Failed {
+                kind: "disconnected".to_string(),
+                message: CoreCallError::Disconnected.to_string(),
+            };
+        };
+        match api
+            .request(method, params, self.core.config.request_timeout)
+            .await
+        {
+            Ok(value) => ReadOutcome::Ok(value),
+            Err(error) => ReadOutcome::Failed {
+                kind: read_error_kind(&error),
+                message: error.to_string(),
+            },
         }
     }
 
@@ -863,15 +903,20 @@ fn disconnected_failure() -> CommandOutcome {
     }
 }
 
-/// Ошибка чтения: тайм-аут/обрыв — стабильные коды ТЗ R5, прочее — вид ошибки.
-fn read_failure(error: &CoreCallError) -> CommandOutcome {
-    let kind = match error {
+/// Стабильный вид ошибки чтения (ТЗ R5/R7): тайм-аут/обрыв — стабильные коды,
+/// прочее — вид ошибки (RPC — имя кода).
+fn read_error_kind(error: &CoreCallError) -> String {
+    match error {
         CoreCallError::Timeout => "timeout".to_string(),
         CoreCallError::Disconnected => "disconnected".to_string(),
         other => other.kind().to_string(),
-    };
+    }
+}
+
+/// Ошибка чтения: тайм-аут/обрыв — стабильные коды ТЗ R5, прочее — вид ошибки.
+fn read_failure(error: &CoreCallError) -> CommandOutcome {
     CommandOutcome::Failed {
-        kind,
+        kind: read_error_kind(error),
         message: error.to_string(),
     }
 }

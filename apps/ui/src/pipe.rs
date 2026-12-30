@@ -3,16 +3,22 @@
 //! [`Shared`] под мьютексом (Slint-поток опрашивает его таймером).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ipc_bridge::bridge::PipeClient;
-use ipc_bridge::protocol::{Intent, ServerMessage};
+use ipc_bridge::protocol::{Intent, QueryOutcome, ServerMessage};
 use ipc_bridge::session::current_session_id;
 use serde_json::Value;
+use tokio::time::Instant;
 
+use crate::data::UiData;
 use crate::log::UiLog;
 use crate::model;
+
+/// Тайм-аут запроса чтения в полёте (ТЗ R7): нет ответа за 5 с — ошибка в [`UiData`].
+pub const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Backoff реконнекта: 500, 1000, 2000, 4000, 5000 мс (далее — потолок 5 с).
 pub fn backoff(attempt: u32) -> Duration {
@@ -20,6 +26,17 @@ pub fn backoff(attempt: u32) -> Duration {
         0..=3 => Duration::from_millis(500u64 << attempt),
         _ => Duration::from_millis(5000),
     }
+}
+
+/// Id запроса чтения (ТЗ R7): счётчик процесса + время (мс от эпохи).
+/// Счётчик различает запросы в пределах одной миллисекунды, время —
+/// переподключения.
+pub fn query_id(counter: &AtomicU64) -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    format!("q-{}-{millis}", counter.fetch_add(1, Ordering::SeqCst))
 }
 
 /// Сеанс из аргумента `--pipe`: хвостовые цифры имени канала; без аргумента —
@@ -59,6 +76,14 @@ pub struct Shared {
     pub queue: VecDeque<QueuedIntent>,
     /// «Загрузка…» показывать только первые 180 мс (таймер в main).
     pub loading: bool,
+    /// Кэш данных чтений (ТЗ R7): последний ответ по методу.
+    pub data: UiData,
+}
+
+/// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
+struct PendingQuery {
+    method: String,
+    sent_at: Instant,
 }
 
 impl Shared {
@@ -71,7 +96,7 @@ impl Shared {
 
     /// Модель экрана для Slint-потока.
     pub fn ui_model(&self) -> model::UiModel {
-        model::map_snapshot(self.snapshot.as_ref(), self.pipe_connected)
+        model::map_snapshot(self.snapshot.as_ref(), self.pipe_connected, &self.data)
     }
 }
 
@@ -99,7 +124,8 @@ pub async fn run(shared: Arc<Mutex<Shared>>, session: u32, log: Arc<UiLog>) {
     }
 }
 
-/// Сессия одного подключения: `hello`, затем чтение кадров и отправка намерений.
+/// Сессия одного подключения: `hello`, затем чтение кадров, отправка намерений
+/// и запросы данных (ТЗ R7): один refresh на изменение снимка.
 async fn client_peek(
     mut client: PipeClient,
     shared: &Arc<Mutex<Shared>>,
@@ -109,17 +135,37 @@ async fn client_peek(
         .send_hello("BypassTrayUI", env!("CARGO_PKG_VERSION"))
         .await?;
     let mut tick = tokio::time::interval(Duration::from_millis(50));
+    let mut last_seq: Option<u64> = None;
+    let mut pending: HashMap<String, PendingQuery> = HashMap::new();
+    let counter = AtomicU64::new(0);
     loop {
         tokio::select! {
             message = client.recv() => {
                 match message? {
                     ServerMessage::Welcome { snapshot, .. } | ServerMessage::Snapshot { snapshot, .. } => {
-                        shared.lock().unwrap().snapshot = Some(snapshot);
+                        shared.lock().unwrap().snapshot = Some(snapshot.clone());
+                        refresh_data(&mut client, &mut last_seq, &mut pending, &counter, &snapshot).await?;
                     }
                     ServerMessage::Ack { id, result } => {
                         let kind = shared.lock().unwrap().pending.remove(&id)
                             .unwrap_or_default();
                         shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
+                    }
+                    ServerMessage::QueryResult { id, result } => {
+                        // Ответ на запрос чтения: метод из реестра полёта.
+                        if let Some(query) = pending.remove(&id) {
+                            match result {
+                                QueryOutcome::Ok { value } => {
+                                    shared.lock().unwrap().data.set(&query.method, Ok(value));
+                                }
+                                QueryOutcome::Denied { reason } => {
+                                    shared.lock().unwrap().data.set(&query.method, Err(reason));
+                                }
+                                QueryOutcome::Failed { message, .. } => {
+                                    shared.lock().unwrap().data.set(&query.method, Err(message));
+                                }
+                            }
+                        }
                     }
                     ServerMessage::Error { code, message } => {
                         log.warn(&format!("ошибка сервера {code}: {message}"));
@@ -127,10 +173,52 @@ async fn client_peek(
                 }
             }
             _ = tick.tick() => {
+                // Тайм-аут запросов в полёте: 5 с без ответа — ошибка в UiData.
+                let expired: Vec<(String, String)> = pending
+                    .iter()
+                    .filter(|(_, query)| query.sent_at.elapsed() >= QUERY_TIMEOUT)
+                    .map(|(id, query)| (id.clone(), query.method.clone()))
+                    .collect();
+                for (id, method) in expired {
+                    pending.remove(&id);
+                    shared.lock().unwrap().data.set(&method, Err("timeout".to_string()));
+                }
                 drain_intents(&mut client, shared).await?;
             }
         }
     }
+}
+
+/// Один refresh на изменение снимка (смысловой `seq` — config_rev/session/
+/// link): при link connected запрашиваются `core.hello` и `routing.state` (ТЗ R7).
+/// Без таймера-опроса: следующий запрос — на следующем изменении снимка.
+async fn refresh_data(
+    client: &mut PipeClient,
+    last_seq: &mut Option<u64>,
+    pending: &mut HashMap<String, PendingQuery>,
+    counter: &AtomicU64,
+    snapshot: &Value,
+) -> Result<(), ipc_bridge::bridge::PipeError> {
+    let seq = snapshot.get("seq").and_then(Value::as_u64).unwrap_or(0);
+    if *last_seq == Some(seq) {
+        return Ok(()); // снимок не изменился — refresh не нужен.
+    }
+    *last_seq = Some(seq);
+    if snapshot.get("link").and_then(Value::as_str) != Some("connected") {
+        return Ok(()); // ядро не подключено — читать нечего.
+    }
+    for method in ["core.hello", "routing.state"] {
+        let id = query_id(counter);
+        pending.insert(
+            id.clone(),
+            PendingQuery {
+                method: method.to_string(),
+                sent_at: Instant::now(),
+            },
+        );
+        client.send_query(&id, method, &Value::Null).await?;
+    }
+    Ok(())
 }
 
 /// Отправить накопленные намерения (id — счётчик процесса + вид).
@@ -211,5 +299,45 @@ mod tests {
         assert_eq!(ui_model.banner_text, "Нет связи с треем");
         assert_eq!(ui_model.session_chip, "Нет данных");
         assert!(ui_model.profiles.is_empty());
+    }
+
+    /// Id запроса: счётчик + время; уникальны даже в пределах одной миллисекунды.
+    #[test]
+    fn query_ids_unique_and_formatted() {
+        let counter = AtomicU64::new(0);
+        let mut ids: Vec<String> = Vec::new();
+        for _ in 0..1000 {
+            ids.push(query_id(&counter));
+        }
+        let unique: Vec<&String> = ids.iter().collect();
+        let mut dedup = unique.clone();
+        dedup.dedup();
+        assert_eq!(dedup.len(), 1000, "id уникальны");
+        for id in &ids {
+            assert!(id.starts_with("q-"), "формат id: {id}");
+            let parts: Vec<&str> = id.split('-').collect();
+            assert_eq!(parts.len(), 3, "три части: {id}");
+            assert!(parts[2].parse::<u128>().is_ok(), "время в мс: {id}");
+        }
+    }
+
+    /// Кэш данных в Shared: модель берёт core_version из core.hello.
+    #[test]
+    fn shared_data_flows_into_model() {
+        let mut shared = Shared::new();
+        shared.snapshot = Some(serde_json::json!({
+            "seq": 1, "link": "connected", "session": "stopped", "stale": false,
+            "config_rev": 3, "profile": {"id": null, "name": null, "active": false},
+        }));
+        shared.data.set(
+            "core.hello",
+            Ok(serde_json::json!({"core_version": "1.2.3"})),
+        );
+        let ui_model = shared.ui_model();
+        assert_eq!(ui_model.core_version, "1.2.3");
+        // Без данных — как раньше: версия пуста.
+        let mut empty = Shared::new();
+        empty.snapshot = shared.snapshot.clone();
+        assert_eq!(empty.ui_model().core_version, "");
     }
 }

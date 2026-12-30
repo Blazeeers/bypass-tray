@@ -72,6 +72,23 @@ pub enum RespondAction {
     Ignore,
 }
 
+/// Максимальная длина `id` кадра `query` в байтах (строгое поле).
+pub const MAX_QUERY_ID_BYTES: usize = 64;
+
+/// Итог запроса чтения (ТЗ R7): зеркало `state::ReadOutcome`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum QueryOutcome {
+    /// Метод вернул значение.
+    Ok { value: Value },
+    /// Отклонено шлюзом: `reason` — стабильный код ("method_not_allowed",
+    /// "invalid_params").
+    Denied { reason: String },
+    /// Ошибка ядра: `kind` ("timeout", "disconnected" или код RPC-ошибки)
+    /// + текст (без секретов).
+    Failed { kind: String, message: String },
+}
+
 /// Итог команды: зеркало `state::CommandOutcome`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -95,12 +112,13 @@ pub enum Outcome {
     Denied { reason: String },
 }
 
-/// Сообщение сервера UI (welcome/snapshot/ack/error).
+/// Сообщение сервера UI (welcome/snapshot/ack/query_result/error).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerMessage {
     Welcome { seq: u64, snapshot: Value },
     Snapshot { seq: u64, snapshot: Value },
     Ack { id: String, result: Outcome },
+    QueryResult { id: String, result: QueryOutcome },
     Error { code: String, message: String },
 }
 
@@ -123,6 +141,12 @@ impl ServerMessage {
             Self::Ack { id, result } => json!({
                 "v": PROTOCOL_VERSION,
                 "type": "ack",
+                "id": id,
+                "result": serde_json::to_value(result).unwrap_or(Value::Null),
+            }),
+            Self::QueryResult { id, result } => json!({
+                "v": PROTOCOL_VERSION,
+                "type": "query_result",
                 "id": id,
                 "result": serde_json::to_value(result).unwrap_or(Value::Null),
             }),
@@ -153,6 +177,11 @@ impl ServerMessage {
                 let result = serde_json::from_value(value.get("result")?.clone()).ok()?;
                 Some(Self::Ack { id, result })
             }
+            "query_result" => {
+                let id = value.get("id")?.as_str()?.to_string();
+                let result = serde_json::from_value(value.get("result")?.clone()).ok()?;
+                Some(Self::QueryResult { id, result })
+            }
             "error" => {
                 let code = value.get("code")?.as_str()?.to_string();
                 let message = value.get("message")?.as_str()?.to_string();
@@ -163,11 +192,22 @@ impl ServerMessage {
     }
 }
 
-/// Кадр клиента: приветствие или намерение.
+/// Кадр клиента: приветствие, намерение или запрос чтения (ТЗ R7).
 #[derive(Debug, Clone, PartialEq)]
 pub enum FrameKind {
-    Hello { client: String, version: String },
-    Intent { id: String, intent: Intent },
+    Hello {
+        client: String,
+        version: String,
+    },
+    Intent {
+        id: String,
+        intent: Intent,
+    },
+    Query {
+        id: String,
+        method: String,
+        params: Value,
+    },
 }
 
 /// Причина отклонения кадра клиента.
@@ -236,6 +276,24 @@ pub fn parse_client_frame(value: &Value) -> Result<FrameKind, FrameError> {
                 serde_json::from_value(value.get("intent").cloned().unwrap_or(Value::Null))
                     .map_err(|_| FrameError::Malformed)?;
             Ok(FrameKind::Intent { id, intent })
+        }
+        "query" => {
+            // Строгий `id`: непустая строка ≤ MAX_QUERY_ID_BYTES байт.
+            let id = value
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty() && id.len() <= MAX_QUERY_ID_BYTES)
+                .ok_or(FrameError::Malformed)?
+                .to_string();
+            let method = value
+                .get("method")
+                .and_then(Value::as_str)
+                .ok_or(FrameError::Malformed)?
+                .to_string();
+            // `params` по умолчанию Null (может отсутствовать); белый список —
+            // забота слоя состояния, протокол перевозит как есть.
+            let params = value.get("params").cloned().unwrap_or(Value::Null);
+            Ok(FrameKind::Query { id, method, params })
         }
         _ => Err(FrameError::UnknownType),
     }

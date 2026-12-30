@@ -6,6 +6,8 @@
 //! Сервер (`PipeServer`) владеет тре, клиент (`PipeClient`) — UI. Типы намерений
 //! [`protocol::Intent`] повторяют `state::Intent` 1:1 (serde tag = имя варианта);
 //! результат команды [`protocol::Outcome`] повторяет `state::CommandOutcome`.
+//! Канал чтения (ТЗ R7): кадры `query` → [`protocol::QueryOutcome`] (зеркало
+//! `state::ReadOutcome`), обработчик — [`bridge::QueryHandler`].
 //!
 //! Неизвестные поля в известных объектах игнорируются (forward-compat).
 
@@ -17,8 +19,8 @@ pub mod bridge;
 
 pub use protocol::{
     FrameError, FrameKind, Intent, MAX_CLIENTS, MAX_LINE_BYTES, Outcome, PROTOCOL_VERSION,
-    RespondAction, ServerMessage, parse_client_frame,
+    QueryOutcome, RespondAction, ServerMessage, parse_client_frame,
 };
 
 #[cfg(windows)]
-pub use bridge::{IntentHandler, OutcomeFuture, PipeClient, PipeError, PipeServer};
+pub use bridge::{IntentHandler, OutcomeFuture, PipeClient, PipeError, PipeServer, QueryHandler};

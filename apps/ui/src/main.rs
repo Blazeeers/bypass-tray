@@ -1,9 +1,11 @@
 //! apps/ui — Slint-оболочка (R4): подключение к трею по pipe, снимки
 //! [`StateSnapshot`], намерения кнопок. Логика — в Rust-модулях; разметка
-//! `ui/app.slint` только из свойств и колбэков.
+//! `ui/app.slint` только из свойств и колбэков. Канал чтения (R7): запросы
+//! `core.hello`/`routing.state` и кэш [`data::UiData`].
 
 mod args;
 mod capture;
+mod data;
 mod fixtures;
 mod log;
 mod model;

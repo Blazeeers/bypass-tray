@@ -25,7 +25,7 @@ use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 
 use crate::protocol::{
     FrameError, FrameKind, Intent, MAX_CLIENTS, MAX_LINE_BYTES, Outcome, PROTOCOL_VERSION,
-    ServerMessage, parse_client_frame,
+    QueryOutcome, ServerMessage, parse_client_frame,
 };
 use crate::session::pipe_name;
 
@@ -34,6 +34,13 @@ pub type OutcomeFuture = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 
 /// Обработчик намерений клиента: намерение → итог команды.
 pub type IntentHandler = Arc<dyn Fn(Intent) -> OutcomeFuture + Send + Sync>;
+
+/// Будущее обработчика запроса чтения (трей-обработчик асинхронный).
+pub type QueryOutcomeFuture = Pin<Box<dyn Future<Output = QueryOutcome> + Send>>;
+
+/// Обработчик запросов чтения (ТЗ R7): метод и параметры → итог запроса.
+/// `id` запроса обработчик не видит: кадр `query_result` сервер собирает сам.
+pub type QueryHandler = Arc<dyn Fn(String, Value) -> QueryOutcomeFuture + Send + Sync>;
 
 /// Ошибка канала.
 #[derive(Debug)]
@@ -91,12 +98,14 @@ impl PipeServer {
 
     /// Цикл accept: до [`MAX_CLIENTS`] клиентов одновременно; каждый получает
     /// текущий снимок (в `welcome`) и затем изменения; намерения клиента идут
-    /// через [`IntentHandler`]. Подписка снимков освобождается при разрыве
-    /// клиента (Drop приёмника в задаче клиента). Работает, пока жив runtime.
+    /// через [`IntentHandler`], запросы чтения (ТЗ R7) — через [`QueryHandler`].
+    /// Подписка снимков освобождается при разрыве клиента (Drop приёмника в
+    /// задаче клиента). Работает, пока жив runtime.
     pub async fn serve(
         &self,
         snapshots: watch::Receiver<Value>,
         handler: IntentHandler,
+        queries: QueryHandler,
     ) -> Result<(), PipeError> {
         let mut active: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         let (done_tx, mut done_rx) = mpsc::channel::<()>(MAX_CLIENTS);
@@ -110,6 +119,7 @@ impl PipeServer {
                     server,
                     rx,
                     Arc::clone(&handler),
+                    Arc::clone(&queries),
                     done_tx.clone(),
                 ));
                 active.push(handle);
@@ -127,17 +137,21 @@ async fn client_loop(
     mut pipe: NamedPipeServer,
     mut snapshots: watch::Receiver<Value>,
     handler: IntentHandler,
+    queries: QueryHandler,
     done: mpsc::Sender<()>,
 ) {
-    let _ = run_client(&mut pipe, &mut snapshots, &handler).await;
+    let _ = run_client(&mut pipe, &mut snapshots, &handler, &queries).await;
     let _ = done.send(()).await;
 }
 
 /// Один клиентский поток: select чтения кадров и изменений снимка.
+/// Запросы и намерения обрабатываются обычным await: тайм-аут ядра (layer
+/// состояния) ограничивает ожидание, опрос ядра при этом не блокируется.
 async fn run_client(
     pipe: &mut NamedPipeServer,
     snapshots: &mut watch::Receiver<Value>,
     handler: &IntentHandler,
+    queries: &QueryHandler,
 ) -> Result<(), PipeError> {
     loop {
         tokio::select! {
@@ -160,6 +174,10 @@ async fn run_client(
                     Ok(FrameKind::Intent { id, intent }) => {
                         let result = handler(intent).await;
                         write_frame(pipe, &ServerMessage::Ack { id, result }).await?;
+                    }
+                    Ok(FrameKind::Query { id, method, params }) => {
+                        let result = queries(method, params).await;
+                        write_frame(pipe, &ServerMessage::QueryResult { id, result }).await?;
                     }
                     Err(FrameError::UnsupportedVersion) => {
                         // Несовпадающая версия: ответ и закрытие соединения.
@@ -272,6 +290,23 @@ impl PipeClient {
             "type": "intent",
             "id": id,
             "intent": serde_json::to_value(intent).unwrap_or(Value::Null),
+        });
+        self.write_value(&frame).await
+    }
+
+    /// Кадр `query` (ТЗ R7): `id` запроса, метод чтения и параметры.
+    pub async fn send_query(
+        &mut self,
+        id: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<(), PipeError> {
+        let frame = json!({
+            "v": PROTOCOL_VERSION,
+            "type": "query",
+            "id": id,
+            "method": method,
+            "params": params,
         });
         self.write_value(&frame).await
     }

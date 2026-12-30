@@ -15,7 +15,9 @@ pub mod model;
 pub mod live;
 
 pub use api::{ApiProvider, CoreApi, CoreCallError, Event};
-pub use commands::{CommandKind, CommandOutcome, Intent, RespondActionKind, new_operation_id};
+pub use commands::{
+    CommandKind, CommandOutcome, Intent, ReadOutcome, RespondActionKind, new_operation_id,
+};
 pub use gateway::{Access, DenyReason};
 pub use machine::{AppState, Backoff, Config, Subscription};
 pub use model::{CoreViewError, LinkState, ProfileInfo, SessionState, StateSnapshot};

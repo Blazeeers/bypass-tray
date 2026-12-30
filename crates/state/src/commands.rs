@@ -178,6 +178,18 @@ pub enum CommandOutcome {
     Denied { reason: String },
 }
 
+/// Итог запроса чтения (ТЗ R7): значение, отказ шлюза или ошибка ядра.
+/// Чтение не трогает guard'ы и снимок — в отличие от [`CommandOutcome`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadOutcome {
+    /// Метод вернул значение.
+    Ok(Value),
+    /// Отклонено шлюзом: `reason` — стабильный код [`crate::gateway::DenyReason::as_str`].
+    Denied { reason: String },
+    /// Ошибка ядра: стабильный вид + текст (без секретов).
+    Failed { kind: String, message: String },
+}
+
 /// Единое место генерации `operation_id` мутаций (UUID v4).
 pub fn new_operation_id() -> String {
     uuid::Uuid::new_v4().to_string()

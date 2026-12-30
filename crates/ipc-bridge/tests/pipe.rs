@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ipc_bridge::bridge::{IntentHandler, PipeClient, PipeServer};
-use ipc_bridge::protocol::{Intent, Outcome, ServerMessage};
+use ipc_bridge::bridge::{IntentHandler, PipeClient, PipeServer, QueryHandler};
+use ipc_bridge::protocol::{Intent, Outcome, QueryOutcome, ServerMessage};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -22,24 +22,42 @@ fn handler() -> IntentHandler {
     })
 }
 
+/// Обработчик чтения по умолчанию: `profiles.list` — значение, прочее — отказ.
+fn query_handler() -> QueryHandler {
+    Arc::new(|method: String, _params: Value| {
+        Box::pin(async move {
+            if method == "profiles.list" {
+                QueryOutcome::Ok {
+                    value: json!({"profiles": []}),
+                }
+            } else {
+                QueryOutcome::Denied {
+                    reason: "method_not_allowed".to_string(),
+                }
+            }
+        })
+    })
+}
+
 /// Сервер + watch-канал снимков; возвращает отправитель снимков и JoinHandle.
 async fn setup(
     session_id: u32,
     snapshot: Value,
 ) -> (watch::Sender<Value>, tokio::task::JoinHandle<()>) {
-    setup_with_handler(session_id, snapshot, handler()).await
+    setup_with_handlers(session_id, snapshot, handler(), query_handler()).await
 }
 
-/// Сервер с заданным обработчиком намерений.
-async fn setup_with_handler(
+/// Сервер с заданными обработчиками намерений и чтения.
+async fn setup_with_handlers(
     session_id: u32,
     snapshot: Value,
     handler: IntentHandler,
+    queries: QueryHandler,
 ) -> (watch::Sender<Value>, tokio::task::JoinHandle<()>) {
     let (tx, rx) = watch::channel(snapshot);
     let server = PipeServer::bind(session_id).await.unwrap();
     let handle = tokio::spawn(async move {
-        let _ = server.serve(rx, handler).await;
+        let _ = server.serve(rx, handler, queries).await;
     });
     (tx, handle)
 }
@@ -231,7 +249,8 @@ async fn call_intent_acked_with_value() {
             }
         })
     });
-    let (_tx, _h) = setup_with_handler(900010, json!({"seq": 0}), echo_handler).await;
+    let (_tx, _h) =
+        setup_with_handlers(900010, json!({"seq": 0}), echo_handler, query_handler()).await;
     let mut client = PipeClient::connect(900010, TIMEOUT).await.unwrap();
     client
         .send_intent(
@@ -269,7 +288,8 @@ async fn denied_outcome_serialized_in_ack() {
             }
         })
     });
-    let (_tx, _h) = setup_with_handler(900011, json!({"seq": 0}), deny_handler).await;
+    let (_tx, _h) =
+        setup_with_handlers(900011, json!({"seq": 0}), deny_handler, query_handler()).await;
     let mut client = PipeClient::connect(900011, TIMEOUT).await.unwrap();
     client
         .send_intent(
@@ -294,5 +314,71 @@ async fn denied_outcome_serialized_in_ack() {
             );
         }
         other => panic!("ожидался ack, получен {other:?}"),
+    }
+}
+
+/// 12) query (ТЗ R7) → query_result через обработчик чтения: id сохраняется,
+/// итог — Ok со значением метода.
+#[tokio::test]
+async fn query_acked_via_handler() {
+    let (_tx, _h) = setup(900012, json!({"seq": 0})).await;
+    let mut client = PipeClient::connect(900012, TIMEOUT).await.unwrap();
+    client.send_hello("BypassTrayUI", "0.1.0").await.unwrap();
+    assert!(matches!(
+        recv(&mut client).await,
+        ServerMessage::Welcome { .. }
+    ));
+    client
+        .send_query("q-1", "profiles.list", &json!({"x": 1}))
+        .await
+        .unwrap();
+    match recv(&mut client).await {
+        ServerMessage::QueryResult { id, result } => {
+            assert_eq!(id, "q-1");
+            assert_eq!(
+                result,
+                QueryOutcome::Ok {
+                    value: json!({"profiles": []})
+                }
+            );
+        }
+        other => panic!("ожидался query_result, получен {other:?}"),
+    }
+}
+
+/// 13) query неизвестного метода → Denied("method_not_allowed"); соединение живо.
+#[tokio::test]
+async fn query_unknown_method_denied_and_connection_alive() {
+    let (_tx, _h) = setup(900013, json!({"seq": 0})).await;
+    let mut client = PipeClient::connect(900013, TIMEOUT).await.unwrap();
+    client.send_hello("BypassTrayUI", "0.1.0").await.unwrap();
+    assert!(matches!(
+        recv(&mut client).await,
+        ServerMessage::Welcome { .. }
+    ));
+    client
+        .send_query("q-2", "events.subscribe", &Value::Null)
+        .await
+        .unwrap();
+    match recv(&mut client).await {
+        ServerMessage::QueryResult { id, result } => {
+            assert_eq!(id, "q-2");
+            assert_eq!(
+                result,
+                QueryOutcome::Denied {
+                    reason: "method_not_allowed".to_string()
+                }
+            );
+        }
+        other => panic!("ожидался query_result, получен {other:?}"),
+    }
+    // Соединение живо: следующий query отвечает.
+    client
+        .send_query("q-3", "profiles.list", &Value::Null)
+        .await
+        .unwrap();
+    match recv(&mut client).await {
+        ServerMessage::QueryResult { id, .. } => assert_eq!(id, "q-3"),
+        other => panic!("ожидался query_result, получен {other:?}"),
     }
 }

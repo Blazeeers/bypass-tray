@@ -10,15 +10,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use core_client::{ClientConfig, read_endpoint};
-use ipc_bridge::bridge::IntentHandler;
+use ipc_bridge::bridge::{IntentHandler, QueryHandler};
 use ipc_bridge::protocol::{
-    Intent as WireIntent, Outcome as WireOutcome, RespondAction as WireRespondAction,
+    Intent as WireIntent, Outcome as WireOutcome, QueryOutcome as WireQueryOutcome,
+    RespondAction as WireRespondAction,
 };
 use serde_json::Value;
 use state::live::LiveProvider;
 use state::{
-    AppState, CommandOutcome, Config, CoreCallError, Intent, RespondActionKind, StateSnapshot,
-    new_operation_id,
+    AppState, CommandOutcome, Config, CoreCallError, Intent, ReadOutcome, RespondActionKind,
+    StateSnapshot, new_operation_id,
 };
 use tokio::sync::watch;
 use windows_sys::Win32::Foundation::HWND;
@@ -133,6 +134,26 @@ impl AppShared {
         outcome
     }
 
+    /// Канал чтения (ТЗ R7): метод → значение. В журнал идут только метод и
+    /// итог/время — значения чтений могут содержать данные пользователя.
+    pub async fn read(&self, method: &str, params: Value) -> ReadOutcome {
+        let Some(state) = self.ensure_state().await else {
+            return ReadOutcome::Failed {
+                kind: "disconnected".to_string(),
+                message: CoreCallError::Disconnected.to_string(),
+            };
+        };
+        let started = std::time::Instant::now();
+        let outcome = state.read(method, params).await;
+        self.log.info(&format!(
+            "чтение {}: {} ({} мс)",
+            method,
+            read_outcome_summary(&outcome),
+            started.elapsed().as_millis()
+        ));
+        outcome
+    }
+
     /// Остановить сеанс (выход «Остановить и выйти»).
     pub async fn stop_session(&self) -> CommandOutcome {
         self.command(Intent::StopSession {
@@ -162,6 +183,19 @@ pub fn intent_handler(app: Arc<AppShared>) -> IntentHandler {
         Box::pin(async move {
             let outcome = app.command(to_state_intent(intent)).await;
             to_wire_outcome(outcome)
+        })
+    })
+}
+
+/// Обработчик запросов чтения pipe-сервера (ТЗ R7): метод → [`AppShared::read`]
+/// → итог. `id` запроса обработчик не получает: кадр `query_result` сервер
+/// собирает из кадра клиента.
+pub fn query_handler(app: Arc<AppShared>) -> QueryHandler {
+    Arc::new(move |method: String, params: Value| {
+        let app = Arc::clone(&app);
+        Box::pin(async move {
+            let outcome = app.read(&method, params).await;
+            to_wire_query_outcome(outcome)
         })
     })
 }
@@ -211,6 +245,20 @@ pub fn outcome_summary(outcome: &CommandOutcome) -> String {
         }
         CommandOutcome::Denied { reason } => {
             format!("отклонено шлюзом: {reason}")
+        }
+    }
+}
+
+/// Краткое описание итога чтения для журнала: без значения (могут быть данные
+/// пользователя) — только метод, итог и время (время добавляет [`AppShared::read`]).
+pub fn read_outcome_summary(outcome: &ReadOutcome) -> String {
+    match outcome {
+        ReadOutcome::Ok(_) => "ок".to_string(),
+        ReadOutcome::Denied { reason } => {
+            format!("отклонено шлюзом: {reason}")
+        }
+        ReadOutcome::Failed { kind, message } => {
+            format!("ошибка {kind}: {message}")
         }
     }
 }
@@ -271,6 +319,14 @@ fn to_wire_outcome(outcome: CommandOutcome) -> WireOutcome {
         },
         CommandOutcome::Failed { kind, message } => WireOutcome::Failed { kind, message },
         CommandOutcome::Denied { reason } => WireOutcome::Denied { reason },
+    }
+}
+
+fn to_wire_query_outcome(outcome: ReadOutcome) -> WireQueryOutcome {
+    match outcome {
+        ReadOutcome::Ok(value) => WireQueryOutcome::Ok { value },
+        ReadOutcome::Denied { reason } => WireQueryOutcome::Denied { reason },
+        ReadOutcome::Failed { kind, message } => WireQueryOutcome::Failed { kind, message },
     }
 }
 
@@ -375,5 +431,85 @@ mod tests {
         } else {
             assert!(dir.ends_with(Path::new("BypassTray").join("data")));
         }
+    }
+
+    /// Кадр query → FrameKind::Query; итог чтения → wire QueryOutcome (frames → wire).
+    #[test]
+    fn query_frame_parses_and_outcome_maps_to_wire() {
+        let frame = serde_json::json!({
+            "v": 1,
+            "type": "query",
+            "id": "q-1",
+            "method": "profiles.list",
+        });
+        match ipc_bridge::protocol::parse_client_frame(&frame).unwrap() {
+            ipc_bridge::protocol::FrameKind::Query { id, method, params } => {
+                assert_eq!(id, "q-1");
+                assert_eq!(method, "profiles.list");
+                assert_eq!(params, Value::Null, "params по умолчанию Null");
+            }
+            other => panic!("ожидался query, получен {other:?}"),
+        }
+        assert_eq!(
+            to_wire_query_outcome(ReadOutcome::Ok(serde_json::json!({"x": 1}))),
+            WireQueryOutcome::Ok {
+                value: serde_json::json!({"x": 1})
+            }
+        );
+        assert_eq!(
+            to_wire_query_outcome(ReadOutcome::Denied {
+                reason: "invalid_params".into()
+            }),
+            WireQueryOutcome::Denied {
+                reason: "invalid_params".into()
+            }
+        );
+        assert_eq!(
+            to_wire_query_outcome(ReadOutcome::Failed {
+                kind: "timeout".into(),
+                message: "тайм-аут ожидания ответа ядра".into()
+            }),
+            WireQueryOutcome::Failed {
+                kind: "timeout".into(),
+                message: "тайм-аут ожидания ответа ядра".into()
+            }
+        );
+    }
+
+    /// Сводка чтения не содержит значения (могут быть данные пользователя).
+    #[test]
+    fn read_summary_has_no_value() {
+        let summary = read_outcome_summary(&ReadOutcome::Ok(
+            serde_json::json!({"password": "secret-value"}),
+        ));
+        assert_eq!(summary, "ок");
+        assert!(!summary.contains("secret-value"));
+        let summary = read_outcome_summary(&ReadOutcome::Failed {
+            kind: "rpc".into(),
+            message: "ядро вернуло ошибку".into(),
+        });
+        assert!(summary.contains("rpc"));
+    }
+
+    /// Чтение без ядра (endpoint.json нет) → Failed disconnected.
+    #[tokio::test]
+    async fn read_without_core_fails_disconnected() {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-tray-read-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = Arc::new(TrayLog::open(&dir).unwrap());
+        let app = AppShared::new(dir.clone(), log, "pipe".into(), "ui.exe".into());
+        let outcome = app.read("profiles.list", serde_json::json!({})).await;
+        assert!(
+            matches!(outcome, ReadOutcome::Failed { ref kind, .. } if kind == "disconnected"),
+            "{outcome:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -10,7 +10,7 @@ use serde_json::json;
 use state::fake::{CallOutcome, FakeProvider, FakeShared};
 use state::{
     AppState, Backoff, CommandOutcome, Config, CoreCallError, CoreViewError, Event, Intent,
-    LinkState, ProfileInfo, SessionState, StateSnapshot, new_operation_id,
+    LinkState, ProfileInfo, ReadOutcome, SessionState, StateSnapshot, new_operation_id,
 };
 
 fn cfg(poll_ms: u64, backoff_base_ms: u64, backoff_max_ms: u64) -> Config {
@@ -636,4 +636,153 @@ async fn call_command_applied_with_fresh_revision_refreshes_snapshot() {
         shared.call_count("state.get").await > before,
         "снимок обновлён после команды"
     );
+}
+
+/// 21) Канал чтения (ТЗ R7): чтение отслеживаемого метода возвращает значение;
+/// снимок не меняется.
+#[tokio::test]
+async fn read_returns_core_value_without_touching_snapshot() {
+    let shared = FakeShared::new();
+    shared
+        .set_outcome(
+            "profiles.list",
+            CallOutcome::Ok(json!({"profiles": [{"id": "default"}]})),
+        )
+        .await;
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+    let before = app.snapshot().await;
+
+    let outcome = app.read("profiles.list", json!({})).await;
+    assert_eq!(
+        outcome,
+        ReadOutcome::Ok(json!({"profiles": [{"id": "default"}]}))
+    );
+    assert_eq!(shared.call_count("profiles.list").await, 1);
+    // Чтение не трогает снимок (ни seq, ни поля).
+    let after = app.snapshot().await;
+    assert_eq!(after.seq, before.seq);
+    assert_eq!(after.config_rev, before.config_rev);
+    assert_eq!(after.session, before.session);
+}
+
+/// 22) Канал чтения: команда через read → Denied("method_not_allowed"),
+/// ядро не вызывалось.
+#[tokio::test]
+async fn read_command_method_denied() {
+    let shared = FakeShared::new();
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+
+    let outcome = app.read("connection.start", json!({})).await;
+    assert_eq!(
+        outcome,
+        ReadOutcome::Denied {
+            reason: "method_not_allowed".to_string()
+        }
+    );
+    assert_eq!(shared.call_count("connection.start").await, 0);
+}
+
+/// 23) Канал чтения: `events.subscribe` и `modules.credentials.get` не читаются.
+#[tokio::test]
+async fn read_events_and_secrets_denied() {
+    let shared = FakeShared::new();
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+
+    for method in [
+        "events.subscribe",
+        "modules.credentials.get",
+        "bogus.method",
+    ] {
+        let outcome = app.read(method, json!({})).await;
+        assert_eq!(
+            outcome,
+            ReadOutcome::Denied {
+                reason: "method_not_allowed".to_string()
+            },
+            "{method}"
+        );
+        assert_eq!(shared.call_count(method).await, 0);
+    }
+}
+
+/// 24) Канал чтения: невалидные параметры → Denied("invalid_params").
+#[tokio::test]
+async fn read_invalid_params_denied() {
+    let shared = FakeShared::new();
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+
+    let outcome = app.read("settings.get", json!(5)).await;
+    assert_eq!(
+        outcome,
+        ReadOutcome::Denied {
+            reason: "invalid_params".to_string()
+        }
+    );
+    assert_eq!(shared.call_count("settings.get").await, 0);
+}
+
+/// 25) Канал чтения: тайм-аут → Failed { kind: "timeout" }.
+#[tokio::test]
+async fn read_timeout_fails() {
+    let shared = FakeShared::new();
+    shared
+        .set_delay("settings.get", Duration::from_millis(300))
+        .await;
+    let config = Config {
+        request_timeout: Duration::from_millis(50),
+        ..cfg(20, 10, 40)
+    };
+    let app = AppState::new(FakeProvider::new(shared.clone()), config);
+    app.start().await.unwrap();
+
+    let outcome = app.read("settings.get", json!({})).await;
+    assert!(
+        matches!(outcome, ReadOutcome::Failed { ref kind, .. } if kind == "timeout"),
+        "{outcome:?}"
+    );
+}
+
+/// 26) Канал чтения: нет соединения (api нет) → Failed { kind: "disconnected" }.
+#[tokio::test]
+async fn read_without_connection_fails_disconnected() {
+    let shared = FakeShared::new();
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    // start не вызывался: api нет.
+
+    let outcome = app.read("profiles.list", json!({})).await;
+    assert!(
+        matches!(outcome, ReadOutcome::Failed { ref kind, .. } if kind == "disconnected"),
+        "{outcome:?}"
+    );
+    assert_eq!(shared.call_count("profiles.list").await, 0);
+}
+
+/// 27) Канал чтения: RPC-ошибка → Failed с видом из кода (правила R5).
+#[tokio::test]
+async fn read_rpc_error_fails_with_code_kind() {
+    let shared = FakeShared::new();
+    shared
+        .set_outcome(
+            "settings.get",
+            CallOutcome::Err(CoreCallError::Rpc {
+                code: protocol::rpc::CODE_INVALID_PARAMS,
+                message: "неверные параметры".to_string(),
+            }),
+        )
+        .await;
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+
+    let outcome = app.read("settings.get", json!({})).await;
+    match outcome {
+        ReadOutcome::Failed { kind, message } => {
+            assert_eq!(kind, protocol::ErrorCode::InvalidParams.name());
+            assert!(message.contains("неверные параметры"), "{message}");
+        }
+        other => panic!("ожидался Failed, получен {other:?}"),
+    }
 }
