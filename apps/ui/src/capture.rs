@@ -60,6 +60,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "35"
             | "36"
             | "37"
+            | "38"
             | "40"
             | "14"
             | "18"
@@ -330,6 +331,32 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_compare(&ui, &drawer);
             ui.set_compare_open(true);
             ui.set_compare_animate(false);
+        }
+        "38" => {
+            // Экран 38 «Добавить исключение» (ТЗ R34): мастер шаг 20 в
+            // фикстуре + модалка поверх (эталон 38.png); конфликт — правило
+            // экрана 23 «Рабочий портал» («Только VPN»).
+            nav.set_section(1);
+            nav.set_tab(0);
+            let fixture = fixtures::screen_38();
+            let draft = model::WizardDraft {
+                step: model::WizardStep::Exceptions,
+                ..Default::default()
+            };
+            let rules = model::screen_23_fixture();
+            ui.set_show_03(true);
+            ui.set_show_wizard(true);
+            crate::apply_wizard(&ui, &draft, None);
+            let mut dialog = model::ExceptionDialog {
+                open: true,
+                kind: fixture["kind"].as_u64().unwrap_or(0) as usize,
+                target: fixture["target"].as_str().unwrap_or_default().to_string(),
+                connection: fixture["connection"].as_u64().unwrap_or(0) as usize,
+                ..Default::default()
+            };
+            model::exc_refresh(&mut dialog, &draft, &rules.rules);
+            crate::apply_exception_dialog(&ui, &dialog, None);
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
         "02" => {
             nav.set_section(0);
@@ -613,7 +640,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "28" | "33"
-        | "34" | "35" | "36" | "37" | "40" | "14" | "18" => {
+        | "34" | "35" | "36" | "37" | "38" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

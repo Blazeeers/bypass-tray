@@ -2873,6 +2873,7 @@ component ScreenWizard inherits Rectangle {
     callback toggle-start();
     callback save();
     callback save-apply();
+    callback add-exception(int);
     VerticalLayout {
         padding-top: 28px;
         padding-left: 40px;
@@ -3076,7 +3077,7 @@ component ScreenWizard inherits Rectangle {
                                 dark: root.dark;
                                 outlined: true;
                                 btn-height: 34px;
-                                clicked => { root.soon(); }
+                                clicked => { root.add-exception(0); }
                             }
                         }
                         Divider { dark: root.dark; }
@@ -3088,7 +3089,7 @@ component ScreenWizard inherits Rectangle {
                                 dark: root.dark;
                                 outlined: true;
                                 btn-height: 34px;
-                                clicked => { root.soon(); }
+                                clicked => { root.add-exception(1); }
                             }
                         }
                         Divider { dark: root.dark; }
@@ -3100,7 +3101,7 @@ component ScreenWizard inherits Rectangle {
                                 dark: root.dark;
                                 outlined: true;
                                 btn-height: 34px;
-                                clicked => { root.soon(); }
+                                clicked => { root.add-exception(2); }
                             }
                         }
                     }
@@ -7574,6 +7575,193 @@ component VpnPromptDialog inherits FocusScope {
     }
 }
 
+// Поле-выбор модалки 38: вложенная панель 40 DIP, рамка 1, скругление 10,
+// справа треугольник «▼».
+component ExcSelect inherits Rectangle {
+    in property <bool> dark;
+    in property <string> value;
+    callback clicked();
+    height: Palette.field-height;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        alignment: LayoutAlignment.start;
+        Text {
+            text: root.value;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "▼";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Модалка 38 «Добавить исключение» (ТЗ R34, эталон 38.png): поверх
+// затемнённого шага 20 мастера; валидация до записи (A4/P4), конфликт с
+// существующим правилом — warn-подсказка и primary «Открыть правило».
+// Клик по фону не подтверждает и не закрывает; Esc = «Отмена».
+component ExceptionDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> kind-label;
+    in property <string> target: "";
+    in property <string> conn-label;
+    in property <string> warn: "";
+    in property <string> error: "";
+    in property <bool> can-submit: false;
+    callback cancel();
+    callback add();
+    callback open-rule();
+    callback kind-menu();
+    callback conn-menu();
+    callback target-edited(string);
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc закрывает модалку без изменений (A2).
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.cancel();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону не закрывает.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 38.png (~550 DIP); в ТЗ R34 указано
+                // ~410–430 — расхождение в пользу эталона (как в R29–R32).
+                width: 550px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Добавить исключение";
+                VerticalLayout {
+                    spacing: 12px;
+                    // Заголовок 19 Semibold.
+                    Text {
+                        text: "Добавить исключение";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 19px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Тип";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    ExcSelect {
+                        dark: root.dark;
+                        value: root.kind-label;
+                        clicked => { root.kind-menu(); }
+                    }
+                    Text {
+                        text: root.kind-label == "Сайт" ? "Домен" : "Программа";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    Rectangle {
+                        height: Palette.field-height;
+                        border-radius: Palette.radius-control;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-border : Palette.light-border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            alignment: LayoutAlignment.start;
+                            target-input := LineEdit {
+                                text: root.target;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                edited => { root.target-edited(target-input.text); }
+                            }
+                        }
+                    }
+                    if root.error != "": Text {
+                        text: root.error;
+                        color: dark ? Palette.dark-error : Palette.light-error;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Способ подключения";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                    }
+                    ExcSelect {
+                        dark: root.dark;
+                        value: root.conn-label;
+                        clicked => { root.conn-menu(); }
+                    }
+                    if root.warn != "": Text {
+                        text: root.warn;
+                        color: dark ? Palette.dark-warning : Palette.light-warning;
+                        font-family: "Segoe UI";
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
+                    // Низ справа: outlined «Отмена» и primary по конфликту.
+                    HorizontalLayout {
+                        padding-top: 4px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Отмена";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.cancel(); }
+                        }
+                        ActionButton {
+                            text: root.warn != "" ? "Открыть правило" : "Добавить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.warn == "" && !root.can-submit;
+                            clicked => {
+                                if (root.warn != "") {
+                                    root.open-rule();
+                                } else {
+                                    root.add();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -7735,6 +7923,16 @@ export component AppShell inherits Window {
     in property <bool> vpn-change-visible: false;
     in property <bool> vpn-skip-visible: false;
     in property <bool> vpn-sending: false;
+    // Модалка 38 «Добавить исключение» (ТЗ R34).
+    in property <bool> exc-visible: false;
+    in property <string> exc-kind-label: "Сайт";
+    in property <string> exc-target: "";
+    in property <string> exc-conn-label: "Автоматически";
+    in property <string> exc-warn: "";
+    in property <string> exc-error: "";
+    in property <bool> exc-can-submit: false;
+    in property <bool> exc-kind-menu-open: false;
+    in property <bool> exc-conn-menu-open: false;
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -7899,6 +8097,16 @@ export component AppShell inherits Window {
     callback wizard-save();
     callback wizard-menu-close();
     callback wizard-advanced();
+    callback exc-open(int);
+    callback exc-cancel();
+    callback exc-add();
+    callback exc-open-rule();
+    callback exc-kind-menu();
+    callback exc-conn-menu();
+    callback exc-kind-pick(int);
+    callback exc-conn-pick(int);
+    callback exc-target-edited(string);
+    callback exc-menu-close();
     callback s23-simple();
     callback s23-done();
     callback s23-select(int);
@@ -8210,6 +8418,7 @@ export component AppShell inherits Window {
                     toggle-start => { root.wizard-toggle-start(); }
                     save => { root.wizard-save(); }
                     save-apply => { root.wizard-save(); }
+                    add-exception(kind) => { root.exc-open(kind); }
                 }
                 // Экран 23 «Расширенные правила» (ТЗ R26) — поверх мастера.
                 if root.show-23 : Screen23 {
@@ -8792,5 +9001,54 @@ export component AppShell inherits Window {
         change-profile => { root.vpn-change(); }
         skip => { root.vpn-skip(); }
         escape => { root.vpn-escape(); }
+    }
+    // Экран 38 (ТЗ R34): поверх всех слоёв — модалка «Добавить исключение».
+    ExceptionDialog {
+        dark: root.dark;
+        open: root.exc-visible;
+        kind-label: root.exc-kind-label;
+        target: root.exc-target;
+        conn-label: root.exc-conn-label;
+        warn: root.exc-warn;
+        error: root.exc-error;
+        can-submit: root.exc-can-submit;
+        cancel => { root.exc-cancel(); }
+        add => { root.exc-add(); }
+        open-rule => { root.exc-open-rule(); }
+        kind-menu => { root.exc-kind-menu(); }
+        conn-menu => { root.exc-conn-menu(); }
+        target-edited(text) => { root.exc-target-edited(text); }
+    }
+    // Меню «Тип» модалки 38 (ТЗ R34).
+    Modal {
+        title: "Тип";
+        button-texts: ["Сайт", "Программа", "Игра"];
+        open: root.exc-kind-menu-open;
+        dark: root.dark;
+        Text {
+            text: "Что добавляем в исключения.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.exc-kind-pick(idx); }
+        close-requested => { root.exc-menu-close(); }
+    }
+    // Меню «Способ подключения» модалки 38 (ТЗ R34).
+    Modal {
+        title: "Способ подключения";
+        button-texts: ["Автоматически", "Напрямую", "Без VPN", "Только VPN", "Мост Telegram"];
+        open: root.exc-conn-menu-open;
+        dark: root.dark;
+        Text {
+            text: "Как подключать исключение.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.exc-conn-pick(idx); }
+        close-requested => { root.exc-menu-close(); }
     }
 }

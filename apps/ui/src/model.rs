@@ -2426,6 +2426,9 @@ pub const WIZARD_ACTIONS: [&str; 4] = ["Автоматически", "Напря
 pub struct WizardDraft {
     pub template: String,
     pub service_actions: BTreeMap<String, String>,
+    /// Исключения из модалки 38 «Добавить исключение»: строки «Сервисы и
+    /// приложения» шага 20 после четырёх каталожных (метка «Моё правило»).
+    pub exceptions: Vec<ExceptionRule>,
     /// 0 — исправлять автоматически, 1 — сначала спросить, 2 — ничего не менять.
     pub fallback: u8,
     pub name: String,
@@ -2443,6 +2446,7 @@ impl Default for WizardDraft {
                 .iter()
                 .map(|service| (service.name.to_string(), service.action.to_string()))
                 .collect(),
+            exceptions: Vec::new(),
             fallback: 0,
             name: "Игры с друзьями".to_string(),
             pin_home: true,
@@ -2478,6 +2482,17 @@ impl WizardDraft {
         self.fallback = value.min(2);
     }
 
+    /// Смена способа подключения исключения из модалки 38 (индекс — позиция
+    /// после [`WIZARD_SERVICES`]).
+    pub fn set_exception_action(&mut self, index: usize, action: &str) {
+        if !WIZARD_ACTIONS.contains(&action) {
+            return;
+        }
+        if let Some(exception) = self.exceptions.get_mut(index) {
+            exception.action = action.to_string();
+        }
+    }
+
     /// Абзац «Как будет работать» (шаг 22): зависит от шаблона шага 19.
     pub fn summary_text(&self) -> String {
         match self.template.as_str() {
@@ -2501,6 +2516,168 @@ impl WizardDraft {
             _ => "При сбое возможен переход на разрешённый резерв.".to_string(),
         }
     }
+}
+
+// ---- Экран 38 «Добавить исключение» (ТЗ R34) ----
+// Модалка мастера поверх шага 20: валидация до имени правила в черновике
+// (A4/P4), конфликт с существующим правилом — подсказка и переход к правилу.
+// Сетевых вызовов нет: черновик живёт в памяти процесса.
+
+/// Типы исключения (поле «Тип» модалки 38).
+pub const EXC_KINDS: [&str; 3] = ["Сайт", "Программа", "Игра"];
+
+/// Способы подключения (поле «Способ подключения» модалки 38).
+pub const EXC_CONNECTIONS: [&str; 5] = [
+    "Автоматически",
+    "Напрямую",
+    "Без VPN",
+    "Только VPN",
+    "Мост Telegram",
+];
+
+/// Исключение в черновике мастера: строка «Сервисы и приложения» шага 20.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExceptionRule {
+    pub kind: String,
+    pub target: String,
+    pub action: String,
+}
+
+/// Состояние модалки 38: `warn` — конфликт с существующим правилом,
+/// `error` — проверка формата, `can_submit` — primary доступен.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExceptionDialog {
+    pub open: bool,
+    pub kind: usize,
+    pub target: String,
+    pub connection: usize,
+    pub warn: Option<String>,
+    pub error: Option<String>,
+    pub can_submit: bool,
+}
+
+/// Нормализация ввода домена: trim, нижний регистр, отбрасывание схемы
+/// (`https://`) и пути (`/x`), точек по краям.
+pub fn normalize_domain(raw: &str) -> String {
+    let trimmed = raw.trim().to_lowercase();
+    let without_scheme = match trimmed.find("://") {
+        Some(position) => &trimmed[position + 3..],
+        None => &trimmed,
+    };
+    let host = without_scheme.split('/').next().unwrap_or_default();
+    host.trim_matches('.').to_string()
+}
+
+/// Проверка формата домена: метки через точку, латиница/punycode, без
+/// пробелов и пустых меток.
+pub fn domain_valid(domain: &str) -> bool {
+    if domain.is_empty() || !domain.contains('.') {
+        return false;
+    }
+    domain.split('.').all(|label| {
+        !label.is_empty()
+            && label
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
+}
+
+/// Проверка имени программы/игры: непустое, без пробелов, с расширением
+/// `.exe` (регистр не важен).
+pub fn program_valid(target: &str) -> bool {
+    !target.is_empty()
+        && !target.chars().any(char::is_whitespace)
+        && target.to_lowercase().ends_with(".exe")
+}
+
+/// Домены совпадают, если равны либо один — поддомен другого.
+fn domain_match(existing: &str, domain: &str) -> bool {
+    existing == domain
+        || existing.ends_with(&format!(".{domain}"))
+        || domain.ends_with(&format!(".{existing}"))
+}
+
+/// Конфликт: домен (или поддомен) уже есть в исключениях черновика или в
+/// правилах экрана 23 с другим способом; возвращает способ существующего.
+pub fn find_conflict(
+    draft: &WizardDraft,
+    rules: &[RuleItem],
+    domain: &str,
+    connection: &str,
+) -> Option<String> {
+    for exception in &draft.exceptions {
+        if exception.action != connection && domain_match(&exception.target, domain) {
+            return Some(exception.action.clone());
+        }
+    }
+    for rule in rules {
+        if rule.action == connection {
+            continue;
+        }
+        let text = format!("{} {}", rule.name, rule.subtitle);
+        if text.contains(domain) {
+            return Some(rule.action.clone());
+        }
+    }
+    None
+}
+
+/// Нормализованный target модалки: домен или имя программы/игры.
+pub fn exception_target(dialog: &ExceptionDialog) -> String {
+    if dialog.kind == 0 {
+        normalize_domain(&dialog.target)
+    } else {
+        dialog.target.trim().to_lowercase()
+    }
+}
+
+/// Пересчёт `error`/`warn`/`can_submit` после ввода или смены поля.
+pub fn exc_refresh(dialog: &mut ExceptionDialog, draft: &WizardDraft, rules: &[RuleItem]) {
+    let target = exception_target(dialog);
+    dialog.error = if dialog.kind == 0 {
+        if domain_valid(&target) {
+            None
+        } else {
+            Some("Проверьте домен: например, example.org".to_string())
+        }
+    } else if program_valid(&target) {
+        None
+    } else {
+        Some("Проверьте имя: например, game.exe".to_string())
+    };
+    let connection = EXC_CONNECTIONS
+        .get(dialog.connection)
+        .copied()
+        .unwrap_or_default();
+    let subject = match dialog.kind {
+        1 => "Для этой программы",
+        2 => "Для этой игры",
+        _ => "Для этого сайта",
+    };
+    dialog.warn = find_conflict(draft, rules, &target, connection).map(|action| {
+        format!("{subject} уже действует «{action}». Откройте правило и выберите один способ.")
+    });
+    dialog.can_submit = dialog.error.is_none();
+}
+
+/// «Добавить»: правило из модалки; при ошибке формата — None (запись нет).
+pub fn exc_take(dialog: &ExceptionDialog) -> Option<ExceptionRule> {
+    if !dialog.can_submit {
+        return None;
+    }
+    Some(ExceptionRule {
+        kind: EXC_KINDS
+            .get(dialog.kind)
+            .copied()
+            .unwrap_or_default()
+            .to_string(),
+        target: exception_target(dialog),
+        action: EXC_CONNECTIONS
+            .get(dialog.connection)
+            .copied()
+            .unwrap_or_default()
+            .to_string(),
+    })
 }
 
 // ---- Экран 23 «Расширенные правила» (ТЗ R26) ----
@@ -5353,6 +5530,153 @@ mod tests {
         assert_ne!(draft.fallback, reset.fallback);
         assert_ne!(draft.name, reset.name);
         assert_ne!(draft.pin_home, reset.pin_home);
+    }
+
+    // ---- Экран 38 «Добавить исключение» (ТЗ R34) ----
+
+    /// Нормализация URL: схема и путь отбрасываются, регистр и пробелы — нет.
+    #[test]
+    fn exception_domain_normalization() {
+        assert_eq!(
+            normalize_domain("https://portal.example.org/x"),
+            "portal.example.org"
+        );
+        assert_eq!(
+            normalize_domain("  PORTAL.Example.ORG "),
+            "portal.example.org"
+        );
+        assert_eq!(normalize_domain("example.org/path"), "example.org");
+        assert_eq!(
+            normalize_domain("portal.example.org."),
+            "portal.example.org"
+        );
+    }
+
+    /// Формат домена: метки через точку, латиница/punycode; пробелы, точка
+    /// без меток и кириллица отклоняются.
+    #[test]
+    fn exception_domain_validation() {
+        assert!(domain_valid("example.org"));
+        assert!(domain_valid("xn--80ak6aa92e.com"));
+        assert!(!domain_valid(""));
+        assert!(!domain_valid("portal"));
+        assert!(!domain_valid("bad domain"));
+        assert!(!domain_valid("a..b"));
+        assert!(!domain_valid("сайт.рф"));
+    }
+
+    /// Пустой домен: ошибка под полем, primary заблокирована, запись нет.
+    #[test]
+    fn exception_empty_target_blocks_submit() {
+        let mut dialog = ExceptionDialog::default();
+        let draft = WizardDraft::default();
+        exc_refresh(&mut dialog, &draft, &[]);
+        assert_eq!(
+            dialog.error.as_deref(),
+            Some("Проверьте домен: например, example.org")
+        );
+        assert!(!dialog.can_submit);
+        assert!(exc_take(&dialog).is_none());
+    }
+
+    /// Конфликт с правилом экрана 23 («Только VPN») — warn-подсказка как в
+    /// эталоне 38.png; primary доступен («Открыть правило»).
+    #[test]
+    fn exception_conflict_with_rule_opens_rule() {
+        let rules = screen_23_fixture().rules;
+        let mut dialog = ExceptionDialog {
+            open: true,
+            target: "portal.example.org".to_string(),
+            connection: 1,
+            ..Default::default()
+        };
+        exc_refresh(&mut dialog, &WizardDraft::default(), &rules);
+        assert!(
+            dialog
+                .warn
+                .as_deref()
+                .unwrap()
+                .starts_with("Для этого сайта уже действует «Только VPN»")
+        );
+        assert!(dialog.can_submit);
+    }
+
+    /// Поддомен существующего правила — конфликт; тот же способ — нет.
+    #[test]
+    fn exception_conflict_subdomain_and_same_method() {
+        let mut draft = WizardDraft::default();
+        draft.exceptions.push(ExceptionRule {
+            kind: "Сайт".to_string(),
+            target: "example.org".to_string(),
+            action: "Только VPN".to_string(),
+        });
+        let rules: Vec<RuleItem> = Vec::new();
+        assert_eq!(
+            find_conflict(&draft, &rules, "portal.example.org", "Напрямую"),
+            Some("Только VPN".to_string())
+        );
+        assert_eq!(
+            find_conflict(&draft, &rules, "portal.example.org", "Только VPN"),
+            None
+        );
+        assert_eq!(find_conflict(&draft, &rules, "other.org", "Напрямую"), None);
+    }
+
+    /// Без конфликта «Добавить» пишет правило в черновик и закрывает модалку.
+    #[test]
+    fn exception_submit_adds_to_draft() {
+        let mut dialog = ExceptionDialog {
+            open: true,
+            target: "https://portal.example.org/x".to_string(),
+            connection: 1,
+            ..Default::default()
+        };
+        let mut draft = WizardDraft::default();
+        exc_refresh(&mut dialog, &draft, &[]);
+        let rule = exc_take(&dialog).expect("валидный домен — правило есть");
+        draft.exceptions.push(rule);
+        dialog.open = false;
+        assert!(!dialog.open);
+        assert_eq!(draft.exceptions.len(), 1);
+        assert_eq!(draft.exceptions[0].target, "portal.example.org");
+        assert_eq!(draft.exceptions[0].action, "Напрямую");
+    }
+
+    /// Тип «Программа»: поле проверяется как имя .exe.
+    #[test]
+    fn exception_program_kind_validation() {
+        let mut dialog = ExceptionDialog {
+            open: true,
+            kind: 1,
+            target: "game".to_string(),
+            ..Default::default()
+        };
+        let draft = WizardDraft::default();
+        exc_refresh(&mut dialog, &draft, &[]);
+        assert_eq!(
+            dialog.error.as_deref(),
+            Some("Проверьте имя: например, game.exe")
+        );
+        dialog.target = "game.exe".to_string();
+        exc_refresh(&mut dialog, &draft, &[]);
+        assert!(dialog.error.is_none());
+        assert!(dialog.can_submit);
+    }
+
+    /// Смена способа добавленного исключения чипом шага 20; чужое значение
+    /// отклоняется.
+    #[test]
+    fn exception_action_change_on_step20() {
+        let mut draft = WizardDraft::default();
+        draft.exceptions.push(ExceptionRule {
+            kind: "Сайт".to_string(),
+            target: "portal.example.org".to_string(),
+            action: "Напрямую".to_string(),
+        });
+        draft.set_exception_action(0, "Мост Telegram");
+        assert_eq!(draft.exceptions[0].action, "Мост Telegram");
+        draft.set_exception_action(0, "Запрещено");
+        assert_eq!(draft.exceptions[0].action, "Мост Telegram");
     }
 
     /// Эталон 23.png: четыре правила, выбран «Discord» (03), параметров

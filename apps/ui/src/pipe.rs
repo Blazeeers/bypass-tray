@@ -199,6 +199,10 @@ pub struct Shared {
     pub wizard_open: bool,
     pub wizard_draft: model::WizardDraft,
     pub wizard_menu: Option<usize>,
+    /// Модалка 38 «Добавить исключение» (ТЗ R34): состояние диалога и индекс
+    /// открытого меню выбора (0 — «Тип», 1 — «Способ подключения»).
+    pub exc_dialog: model::ExceptionDialog,
+    pub exc_menu: Option<usize>,
     /// Экран 23 «Расширенные правила» (ТЗ R26): флаг открытия, правила и
     /// выбранное (на том же черновике) и индекс строки с открытым меню
     /// действия (None — меню закрыто).

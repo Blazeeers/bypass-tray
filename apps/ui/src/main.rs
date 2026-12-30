@@ -95,6 +95,8 @@ fn wizard_open(shared: &mut pipe::Shared) {
     shared.wizard_open = true;
     shared.wizard_draft = model::WizardDraft::default();
     shared.wizard_menu = None;
+    shared.exc_dialog = model::ExceptionDialog::default();
+    shared.exc_menu = None;
 }
 
 /// «Отмена»: возврат на 03, черновик сбрасывается, ничего не отправляется.
@@ -102,6 +104,43 @@ fn wizard_cancel(shared: &mut pipe::Shared) {
     shared.wizard_open = false;
     shared.wizard_draft = model::WizardDraft::default();
     shared.wizard_menu = None;
+    shared.exc_dialog = model::ExceptionDialog::default();
+    shared.exc_menu = None;
+}
+
+/// Модалка 38 «Добавить исключение» (ТЗ R34): пересчёт `error`/`warn`/
+/// `can_submit` по черновику и правилам экрана 23.
+fn exc_refresh(shared: &mut pipe::Shared) {
+    model::exc_refresh(
+        &mut shared.exc_dialog,
+        &shared.wizard_draft,
+        &shared.adv_data.rules,
+    );
+}
+
+/// Данные модалки 38 из модели в свойства Slint (capture и опрос).
+pub fn apply_exception_dialog(ui: &AppShell, dialog: &model::ExceptionDialog, menu: Option<usize>) {
+    ui.set_exc_visible(dialog.open);
+    ui.set_exc_kind_label(
+        model::EXC_KINDS
+            .get(dialog.kind)
+            .copied()
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_exc_target(dialog.target.clone().into());
+    ui.set_exc_conn_label(
+        model::EXC_CONNECTIONS
+            .get(dialog.connection)
+            .copied()
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_exc_warn(dialog.warn.clone().unwrap_or_default().into());
+    ui.set_exc_error(dialog.error.clone().unwrap_or_default().into());
+    ui.set_exc_can_submit(dialog.can_submit);
+    ui.set_exc_kind_menu_open(menu == Some(0));
+    ui.set_exc_conn_menu_open(menu == Some(1));
 }
 
 /// «Сохранить»/«Сохранить и применить»: тост «Сохранено (локально)» и
@@ -265,7 +304,7 @@ pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usiz
         .collect();
     ui.set_wz_row1(slint::ModelRc::from(&templates[..3]));
     ui.set_wz_row2(slint::ModelRc::from(&templates[3..]));
-    let services: Vec<crate::WizardServiceItem> = model::WIZARD_SERVICES
+    let mut services: Vec<crate::WizardServiceItem> = model::WIZARD_SERVICES
         .iter()
         .map(|service| crate::WizardServiceItem {
             name: service.name.into(),
@@ -273,6 +312,13 @@ pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usiz
             action: draft.service_action(service.name).into(),
         })
         .collect();
+    for exception in &draft.exceptions {
+        services.push(crate::WizardServiceItem {
+            name: exception.target.clone().into(),
+            subtitle: "Моё правило".into(),
+            action: exception.action.clone().into(),
+        });
+    }
     ui.set_wz_services(slint::ModelRc::from(services.as_slice()));
     ui.set_wz_fallback(draft.fallback as i32);
     ui.set_wz_name(draft.name.clone().into());
@@ -285,10 +331,15 @@ pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usiz
     ui.set_wz_menu_open(menu_open);
     ui.set_wz_menu_index(menu.map_or(-1, |index| index as i32));
     if let Some(index) = menu {
-        let title = model::WIZARD_SERVICES
-            .get(index)
-            .map(|service| service.name)
-            .unwrap_or_default();
+        let title = if index < model::WIZARD_SERVICES.len() {
+            model::WIZARD_SERVICES[index].name
+        } else {
+            draft
+                .exceptions
+                .get(index - model::WIZARD_SERVICES.len())
+                .map(|exception| exception.target.as_str())
+                .unwrap_or_default()
+        };
         ui.set_wz_menu_title(title.into());
     }
     let actions: Vec<slint::SharedString> = model::WIZARD_ACTIONS
@@ -1338,14 +1389,20 @@ fn main() {
     let shared_wizard = Arc::clone(&shared);
     ui.on_wizard_service_action(move |index| {
         let mut shared = shared_wizard.lock().unwrap();
-        if let Some(row) = shared.wizard_menu.take()
-            && let Some(service) = model::WIZARD_SERVICES.get(row)
-        {
+        if let Some(row) = shared.wizard_menu.take() {
             let action = model::WIZARD_ACTIONS
                 .get(index.max(0) as usize)
                 .copied()
                 .unwrap_or("Автоматически");
-            shared.wizard_draft.set_service_action(service.name, action);
+            if row < model::WIZARD_SERVICES.len() {
+                shared
+                    .wizard_draft
+                    .set_service_action(model::WIZARD_SERVICES[row].name, action);
+            } else {
+                shared
+                    .wizard_draft
+                    .set_exception_action(row - model::WIZARD_SERVICES.len(), action);
+            }
         }
     });
     let shared_wizard = Arc::clone(&shared);
@@ -1382,6 +1439,94 @@ fn main() {
     let shared_wizard = Arc::clone(&shared);
     ui.on_wizard_menu_close(move || {
         shared_wizard.lock().unwrap().wizard_menu = None;
+    });
+    // Модалка 38 «Добавить исключение» (ТЗ R34): вход — кнопки панели
+    // «Новое исключение» шага 20; «Открыть правило» ведёт на экран 23.
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_open(move |kind| {
+        let mut shared = shared_exc.lock().unwrap();
+        shared.exc_dialog.open = true;
+        shared.exc_dialog.kind = (kind.max(0) as usize).min(model::EXC_KINDS.len() - 1);
+        exc_refresh(&mut shared);
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_cancel(move || {
+        shared_exc.lock().unwrap().exc_dialog.open = false;
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_target_edited(move |text| {
+        let mut shared = shared_exc.lock().unwrap();
+        shared.exc_dialog.target = text.to_string();
+        exc_refresh(&mut shared);
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_kind_menu(move || {
+        shared_exc.lock().unwrap().exc_menu = Some(0);
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_conn_menu(move || {
+        shared_exc.lock().unwrap().exc_menu = Some(1);
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_kind_pick(move |index| {
+        let mut shared = shared_exc.lock().unwrap();
+        shared.exc_menu = None;
+        shared.exc_dialog.kind = (index.max(0) as usize).min(model::EXC_KINDS.len() - 1);
+        exc_refresh(&mut shared);
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_conn_pick(move |index| {
+        let mut shared = shared_exc.lock().unwrap();
+        shared.exc_menu = None;
+        shared.exc_dialog.connection =
+            (index.max(0) as usize).min(model::EXC_CONNECTIONS.len() - 1);
+        exc_refresh(&mut shared);
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_add(move || {
+        let mut guard = shared_exc.lock().unwrap();
+        if let Some(rule) = model::exc_take(&guard.exc_dialog) {
+            guard.wizard_draft.exceptions.push(rule);
+            guard.exc_dialog.open = false;
+        }
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_open_rule(move || {
+        let mut shared = shared_exc.lock().unwrap();
+        shared.exc_dialog.open = false;
+        let target = model::exception_target(&shared.exc_dialog);
+        let connection = model::EXC_CONNECTIONS
+            .get(shared.exc_dialog.connection)
+            .copied()
+            .unwrap_or_default();
+        if shared.adv_data.rules.is_empty() {
+            shared.adv_data = model::screen_23_fixture();
+        }
+        let conflict = model::find_conflict(
+            &shared.wizard_draft,
+            &shared.adv_data.rules,
+            &target,
+            connection,
+        );
+        shared.adv_open = true;
+        shared.adv_menu = None;
+        match conflict {
+            Some(_) => {
+                let selected =
+                    shared.adv_data.rules.iter().position(|rule| {
+                        format!("{} {}", rule.name, rule.subtitle).contains(&target)
+                    });
+                match selected {
+                    Some(index) => shared.adv_data.selected = index,
+                    None => shared.toast = "Правило открыто в редакторе".to_string(),
+                }
+            }
+            None => shared.toast = "Правило открыто в редакторе".to_string(),
+        }
+    });
+    let shared_exc = Arc::clone(&shared);
+    ui.on_exc_menu_close(move || {
+        shared_exc.lock().unwrap().exc_menu = None;
     });
     // Экран 23 «Расширенные правила» (ТЗ R26): вход из шага 20 мастера;
     // правила — FIXTURE на том же черновике, связь с ядром — будущий этап.
@@ -2770,6 +2915,7 @@ fn main() {
                 if shared.wizard_open {
                     apply_wizard(&ui, &shared.wizard_draft, shared.wizard_menu);
                 }
+                apply_exception_dialog(&ui, &shared.exc_dialog, shared.exc_menu);
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
                 let data01 = if show01 {
