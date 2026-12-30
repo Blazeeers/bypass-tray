@@ -1368,6 +1368,23 @@ export struct Change02 {
     right-ok: bool,
 }
 
+// Шаблон экрана 03 «Профили» (каталог; active/selected — признаки карточки).
+export struct Template03 {
+    id: string,
+    name: string,
+    icon: string,
+    description: string,
+    explain: string,
+    active: bool,
+    selected: bool,
+}
+
+// Свой профиль в полосе «Мои профили» экрана 03.
+export struct OwnProfile03 {
+    name: string,
+    note: string,
+}
+
 // Строка экрана 02: заголовок Semibold 15 + подпись 13 вторичным, справа слот.
 component Row02 inherits Rectangle {
     in property <bool> dark;
@@ -1665,6 +1682,239 @@ component Screen02 inherits Rectangle {
     }
 }
 
+// Карточка шаблона экрана 03: иконка 32 в вложенном фоне, имя Semibold 18,
+// описание 13 вторичным; у активного — точка и «Действует» акцентом, фон
+// зеленоватый и рамка акцентом; у остальных — outlined «Подробнее →».
+component TemplateCard inherits Rectangle {
+    in property <bool> dark;
+    in property <Template03> template;
+    callback picked();
+    callback more();
+    height: 160px;
+    border-radius: 16px;
+    background: root.template.active
+        ? (dark ? #14251F : #E5F1EC)
+        : (dark ? Palette.dark-panel : Palette.light-panel);
+    border-width: Palette.border-width;
+    border-color: root.template.active || root.template.selected
+        ? (dark ? Palette.dark-accent : Palette.light-accent)
+        : (dark ? Palette.dark-border : Palette.light-border);
+    // Область выбора карточки — под содержимым: кнопка «Подробнее» поверх.
+    TouchArea {
+        clicked => { root.picked(); }
+    }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: LayoutAlignment.start;
+            vertical-stretch: 0;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 8px;
+                background: dark ? Palette.dark-inset : Palette.light-inset;
+                Text {
+                    text: root.template.icon;
+                    color: dark ? Palette.dark-accent : Palette.light-accent;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.template.name;
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 18px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.template.description;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if root.template.active : HorizontalLayout {
+            spacing: 8px;
+            alignment: LayoutAlignment.start;
+            vertical-stretch: 0;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: dark ? Palette.dark-accent : Palette.light-accent;
+            }
+            Text {
+                text: "Действует";
+                color: dark ? Palette.dark-accent : Palette.light-accent;
+                font-family: "Segoe UI";
+                font-size: 14px;
+                vertical-alignment: center;
+            }
+        }
+        if !root.template.active : ActionButton {
+            text: "Подробнее →";
+            dark: root.dark;
+            outlined: true;
+            btn-height: 32px;
+            clicked => { root.more(); }
+        }
+    }
+}
+
+// Экран 03 «Профили» (ТЗ R11): заголовок с кнопками «Сравнить» и
+// «+ Создать профиль» (тост «Скоро»), сетка шаблонов 3×2 и полоса
+// «Мои профили» во всю ширину.
+component Screen03 inherits Rectangle {
+    in property <bool> dark;
+    in property <[Template03]> templates;
+    in property <[OwnProfile03]> own;
+    callback card-picked(int);
+    callback more(int);
+    callback soon();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Профили";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Выберите, что сейчас важнее. Профиль можно изменить в любой момент.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.center;
+                ActionButton {
+                    text: "Сравнить";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    clicked => { root.soon(); }
+                }
+                ActionButton {
+                    text: "+ Создать профиль";
+                    dark: root.dark;
+                    primary: true;
+                    btn-height: 36px;
+                    clicked => { root.soon(); }
+                }
+            }
+        }
+        // Сетка 3×2: строки по три карточки, промежуток 12.
+        VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 12px;
+            for start in [0, 3] : HorizontalLayout {
+                vertical-stretch: 0;
+                spacing: 12px;
+                for t[idx] in root.templates : TemplateCard {
+                    // Скрытые карточки держат нулевую ширину: в этой версии
+                    // Slint невидимый элемент остаётся в раскладке.
+                    visible: idx >= start && idx < start + 3;
+                    width: idx >= start && idx < start + 3
+                        ? (root.width - 80px - 24px) / 3
+                        : 0px;
+                    dark: root.dark;
+                    template: t;
+                    picked => { root.card-picked(idx); }
+                    more => { root.more(idx); }
+                }
+            }
+        }
+        // Полоса «Мои профили»: подпись, список, ссылка «Открыть профиль →».
+        Rectangle {
+            vertical-stretch: 0;
+            height: 44px;
+            border-radius: 12px;
+            background: dark ? Palette.dark-panel : Palette.light-panel;
+            border-width: Palette.border-width;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+                alignment: LayoutAlignment.start;
+                Text {
+                    text: "Мои профили";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                for o in root.own : HorizontalLayout {
+                    spacing: 8px;
+                    alignment: LayoutAlignment.start;
+                    Text {
+                        text: o.name;
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    if o.note != "" : Text {
+                        text: o.note;
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.own.length == 0 : Text {
+                    text: "Пока нет своих профилей";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "Открыть профиль →";
+                    color: dark ? Palette.dark-accent : Palette.light-accent;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    TouchArea {
+                        clicked => { root.soon(); }
+                    }
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -1729,6 +1979,14 @@ export component AppShell inherits Window {
     in property <[Change02]> s02-events: [];
     in property <bool> s02-stop-enabled: false;
     in property <bool> s02-restart-enabled: false;
+    // Экран 03 «Профили».
+    in property <bool> show-03: false;
+    in property <[Template03]> s03-templates: [];
+    in property <[OwnProfile03]> s03-own: [];
+    in property <bool> s03-modal-open: false;
+    in property <string> s03-modal-title: "";
+    in property <string> s03-modal-description: "";
+    in property <string> s03-modal-explain: "";
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -1758,6 +2016,10 @@ export component AppShell inherits Window {
     callback motion-chosen(int);
     callback open-stub(string);
     callback soon();
+    callback s03-card-picked(int);
+    callback s03-more(int);
+    callback s03-close-modal();
+    callback s03-apply();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -1921,7 +2183,15 @@ export component AppShell inherits Window {
                     restart-session => { root.restart-session(); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && root.show-03 : Screen03 {
+                    dark: root.dark;
+                    templates: root.s03-templates;
+                    own: root.s03-own;
+                    card-picked(idx) => { root.s03-card-picked(idx); }
+                    more(idx) => { root.s03-more(idx); }
+                    soon => { root.soon(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
@@ -1998,5 +2268,45 @@ export component AppShell inherits Window {
         }
         action(_) => { root.close-client-modal(); }
         close-requested => { root.close-client-modal(); }
+    }
+    // «Подробнее» шаблона экрана 03: объяснение из каталога, «Применить»
+    // для неактивного шаблона (intent ApplyProfile), «Закрыть».
+    Modal {
+        title: root.s03-modal-title;
+        button-texts: ["Закрыть", "Применить"];
+        open: root.s03-modal-open;
+        dark: root.dark;
+        VerticalLayout {
+            spacing: 12px;
+            Text {
+                text: root.s03-modal-description;
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+            Text {
+                text: "Что изменится";
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 15px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.s03-modal-explain;
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+        }
+        action(idx) => {
+            if (idx == 1) {
+                root.s03-apply();
+            } else {
+                root.s03-close-modal();
+            }
+        }
+        close-requested => { root.s03-close-modal(); }
     }
 }

@@ -424,6 +424,146 @@ pub fn screen_02(
     }
 }
 
+/// Шаблон экрана 03 «Профили»: запись каталога и признаки активного
+/// (по `profile.id` снимка) и локально выбранного пользователя.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Template03 {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub description: String,
+    pub explain: String,
+    pub active: bool,
+    pub selected: bool,
+}
+
+/// Свой профиль в полосе «Мои профили» экрана 03: имя и пометка
+/// («· На главной» у закреплённого).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnProfile03 {
+    pub name: String,
+    pub note: String,
+}
+
+/// Данные экрана 03 «Профили» (ТЗ R11): шаблоны — каталог
+/// (`fixtures::profiles03`), активный — по `profile.id` снимка; «Мои
+/// профили» — из `profiles.list` (не-builtin), без списка — фикстура.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen03Data {
+    pub templates: Vec<Template03>,
+    pub own: Vec<OwnProfile03>,
+}
+
+/// Свой профиль из фикстуры экрана 03 («Игры с друзьями», закреплён).
+fn own_from_fixture() -> Vec<OwnProfile03> {
+    crate::fixtures::profiles03()["own"]
+        .as_array()
+        .map(|own| {
+            own.iter()
+                .map(|profile| OwnProfile03 {
+                    name: profile["name"].as_str().unwrap_or_default().to_string(),
+                    note: if profile["pinned"].as_bool().unwrap_or(false) {
+                        "· На главной".to_string()
+                    } else {
+                        String::new()
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Свой профиль экрана 03: из `profiles.list` только не-builtin
+/// (`builtin == false` или `custom == true`); списка нет — фикстура.
+pub fn own_profiles_03(profiles_list: Option<&Value>) -> Vec<OwnProfile03> {
+    match profiles_list {
+        None => own_from_fixture(),
+        Some(list) => list["profiles"]
+            .as_array()
+            .map(|profiles| {
+                profiles
+                    .iter()
+                    .filter(|profile| {
+                        profile["builtin"].as_bool() == Some(false)
+                            || profile["custom"].as_bool() == Some(true)
+                    })
+                    .map(|profile| OwnProfile03 {
+                        name: profile["name"].as_str().unwrap_or_default().to_string(),
+                        note: if profile["pinned"].as_bool().unwrap_or(false) {
+                            "· На главной".to_string()
+                        } else {
+                            String::new()
+                        },
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// Экран 03 из снимка (активный шаблон по `profile.id`) и своих профилей;
+/// `selected` — локальный выбор карточки (None — без выделения).
+pub fn screen_03(
+    snapshot: Option<&Value>,
+    profiles_list: Option<&Value>,
+    selected: Option<usize>,
+) -> Screen03Data {
+    let active_id = snapshot
+        .map(|value| {
+            value["profile"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .unwrap_or_default();
+    let templates = crate::fixtures::profiles03()["templates"]
+        .as_array()
+        .map(|templates| {
+            templates
+                .iter()
+                .enumerate()
+                .map(|(idx, template)| Template03 {
+                    id: template["id"].as_str().unwrap_or_default().to_string(),
+                    name: template["name"].as_str().unwrap_or_default().to_string(),
+                    icon: template["icon"].as_str().unwrap_or_default().to_string(),
+                    description: template["description"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    explain: template["explain"].as_str().unwrap_or_default().to_string(),
+                    active: template["id"].as_str() == Some(active_id.as_str()),
+                    selected: selected == Some(idx),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Screen03Data {
+        templates,
+        own: own_profiles_03(profiles_list),
+    }
+}
+
+/// Модалка «Подробнее» шаблона экрана 03: заголовок, описание и текст
+/// «Что изменится» из каталога; индекс вне каталога — пустые строки.
+pub fn template_modal_03(index: usize) -> (String, String, String) {
+    let fixture = crate::fixtures::profiles03();
+    let template = fixture["templates"].get(index);
+    (
+        template
+            .and_then(|value| value["name"].as_str())
+            .unwrap_or_default()
+            .to_string(),
+        template
+            .and_then(|value| value["description"].as_str())
+            .unwrap_or_default()
+            .to_string(),
+        template
+            .and_then(|value| value["explain"].as_str())
+            .unwrap_or_default()
+            .to_string(),
+    )
+}
+
 /// Подпись режима маршрутизации на экране 40 (ТЗ R8): automatic/profile/manual.
 pub fn routing_mode_text(mode: &Value) -> String {
     match mode.as_str() {
@@ -744,6 +884,67 @@ mod tests {
         let data = screen_02(Some(&lost), &fixture, None, Some(5040));
         assert_eq!(data.state_text, "Связь потеряна");
         assert!(!data.core_ok);
+    }
+
+    /// Экран 03: активный шаблон по `profile.id` снимка, остальные не активны;
+    /// без списка профилей «Мои профили» — фикстура; из `profiles.list` —
+    /// только не-builtin, пустой список — пустая полоса; выбор локальный.
+    #[test]
+    fn screen_03_active_and_own() {
+        let snapshot = crate::fixtures::snapshot();
+        let data = screen_03(Some(&snapshot), None, None);
+        assert_eq!(data.templates.len(), 6);
+        assert!(data.templates[0].active);
+        assert!(!data.templates[1].active);
+        assert!(!data.templates[5].active);
+        assert_eq!(data.own.len(), 1);
+        assert_eq!(data.own[0].name, "Игры с друзьями");
+        assert_eq!(data.own[0].note, "· На главной");
+        // Из profiles.list — только не-builtin (builtin == false / custom == true).
+        let list = json!({"profiles": [
+            {"id": "povsednevny", "name": "Повседневный", "builtin": true},
+            {"id": "own-1", "name": "Свой", "custom": true, "pinned": false}
+        ]});
+        let data = screen_03(Some(&snapshot), Some(&list), None);
+        assert_eq!(data.own.len(), 1);
+        assert_eq!(data.own[0].name, "Свой");
+        assert_eq!(data.own[0].note, "");
+        assert!(
+            screen_03(Some(&snapshot), Some(&json!({"profiles": []})), None)
+                .own
+                .is_empty()
+        );
+        // Локальный выбор карточки (не активная).
+        let data = screen_03(Some(&snapshot), None, Some(2));
+        assert!(data.templates[2].selected);
+        assert!(!data.templates[0].selected);
+        // Без снимка активных нет.
+        assert!(
+            screen_03(None, None, None)
+                .templates
+                .iter()
+                .all(|t| !t.active)
+        );
+    }
+
+    /// Модалка «Подробнее»: заголовок, описание и «Что изменится» из каталога;
+    /// индекс вне каталога — пустые строки.
+    #[test]
+    fn screen_03_modal_texts() {
+        let (title, description, explain) = template_modal_03(1);
+        assert_eq!(title, "Игровой");
+        assert_eq!(
+            description,
+            "Предпочитает прямой путь к игре и сохраняет активный матч."
+        );
+        assert_eq!(
+            explain,
+            "Игровой трафик идёт напрямую, активный матч не перезапускается при изменениях; резерв — только при потере прямого пути."
+        );
+        let (title, description, explain) = template_modal_03(99);
+        assert_eq!(title, "");
+        assert_eq!(description, "");
+        assert_eq!(explain, "");
     }
 
     /// Формат uptime: 0 с → «< 1 мин», 84 мин → «01 ч 24 мин»,

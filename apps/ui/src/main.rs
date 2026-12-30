@@ -146,6 +146,33 @@ pub fn apply_screen_02(ui: &AppShell, data: &model::Screen02Data) {
     ui.set_s02_restart_enabled(data.restart_enabled);
 }
 
+/// Данные экрана 03 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_03(ui: &AppShell, data: &model::Screen03Data) {
+    let templates: Vec<crate::Template03> = data
+        .templates
+        .iter()
+        .map(|template| crate::Template03 {
+            id: template.id.clone().into(),
+            name: template.name.clone().into(),
+            icon: template.icon.clone().into(),
+            description: template.description.clone().into(),
+            explain: template.explain.clone().into(),
+            active: template.active,
+            selected: template.selected,
+        })
+        .collect();
+    ui.set_s03_templates(slint::ModelRc::from(templates.as_slice()));
+    let own: Vec<crate::OwnProfile03> = data
+        .own
+        .iter()
+        .map(|profile| crate::OwnProfile03 {
+            name: profile.name.clone().into(),
+            note: profile.note.clone().into(),
+        })
+        .collect();
+    ui.set_s03_own(slint::ModelRc::from(own.as_slice()));
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -390,6 +417,82 @@ fn main() {
             shared_soon.lock().unwrap().toast = "Скоро".to_string();
         }
     });
+    // Экран 03: выбор карточки — локальный; «Подробнее» открывает модалку
+    // из каталога; «Применить» шлёт ApplyProfile с блокировкой до ack.
+    let shared_card = Arc::clone(&shared);
+    ui.on_s03_card_picked(move |index| {
+        let mut shared = shared_card.lock().unwrap();
+        let idx = index.max(0) as usize;
+        let catalog = fixtures::profiles03();
+        let Some(id) = catalog["templates"]
+            .get(idx)
+            .and_then(|template| template["id"].as_str())
+        else {
+            return;
+        };
+        let active = shared
+            .snapshot
+            .as_ref()
+            .and_then(|value| value["profile"]["id"].as_str())
+            .unwrap_or_default();
+        if id != active {
+            shared.screen03_selected = Some(idx);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_modal = Arc::clone(&shared);
+    ui.on_s03_more(move |index| {
+        let idx = index.max(0) as usize;
+        shared_modal.lock().unwrap().screen03_modal = Some(idx);
+        let (title, description, explain) = model::template_modal_03(idx);
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s03_modal_title(title.into());
+            ui.set_s03_modal_description(description.into());
+            ui.set_s03_modal_explain(explain.into());
+            ui.set_s03_modal_open(true);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_close = Arc::clone(&shared);
+    ui.on_s03_close_modal(move || {
+        shared_close.lock().unwrap().screen03_modal = None;
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s03_modal_open(false);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_apply = Arc::clone(&shared);
+    ui.on_s03_apply(move || {
+        let mut shared = shared_apply.lock().unwrap();
+        if shared.screen03_apply_pending.is_some() {
+            return;
+        }
+        let Some(idx) = shared.screen03_modal else {
+            return;
+        };
+        let catalog = fixtures::profiles03();
+        let Some(id) = catalog["templates"]
+            .get(idx)
+            .and_then(|template| template["id"].as_str())
+        else {
+            return;
+        };
+        let active = shared
+            .snapshot
+            .as_ref()
+            .and_then(|value| value["profile"]["id"].as_str())
+            .unwrap_or_default();
+        if id == active {
+            return;
+        }
+        shared.screen03_apply_pending = Some(id.to_string());
+        shared
+            .queue
+            .push_back(QueuedIntent::ApplyProfile(id.to_string()));
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s03_modal_open(false);
+        }
+    });
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -464,21 +567,23 @@ fn main() {
                     .map(|value| model::screen_40(&value["link"], &value["session"]))
                     .unwrap_or(false);
                 let screen = nav.screen();
-                let (show40, show14, show18, show01, show02, stub) = match nav.stub.clone() {
-                    Some(stub) => (false, false, false, false, false, stub),
+                let (show40, show14, show18, show01, show02, show03, stub) = match nav.stub.clone()
+                {
+                    Some(stub) => (false, false, false, false, false, false, stub),
                     None => match screen {
-                        "40" => (show_40, false, false, false, false, String::new()),
+                        "40" => (show_40, false, false, false, false, false, String::new()),
                         "01" => {
                             let running = snapshot
                                 .as_ref()
                                 .map(|value| model::session_is_running(&value["session"]))
                                 .unwrap_or(false);
                             if running {
-                                (false, false, false, true, false, String::new())
+                                (false, false, false, true, false, false, String::new())
                             } else if show_40 {
-                                (true, false, false, false, false, String::new())
+                                (true, false, false, false, false, false, String::new())
                             } else {
                                 (
+                                    false,
                                     false,
                                     false,
                                     false,
@@ -490,10 +595,12 @@ fn main() {
                         }
                         // «Сеанс» показывается при любом состоянии сеанса:
                         // stopped — «Остановлено», «—», кнопки неактивны.
-                        "02" => (false, false, false, false, true, String::new()),
-                        "14" => (false, true, false, false, false, String::new()),
-                        "18" => (false, false, true, false, false, String::new()),
+                        "02" => (false, false, false, false, true, false, String::new()),
+                        "03" => (false, false, false, false, false, true, String::new()),
+                        "14" => (false, true, false, false, false, false, String::new()),
+                        "18" => (false, false, true, false, false, false, String::new()),
                         _ => (
+                            false,
                             false,
                             false,
                             false,
@@ -507,6 +614,7 @@ fn main() {
                 ui.set_show_14(show14);
                 ui.set_show_18(show18);
                 ui.set_show_02(show02);
+                ui.set_show_03(show03);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -600,6 +708,17 @@ fn main() {
                             .unwrap_or_else(|| "—".to_string())
                             .into(),
                     );
+                }
+                // Данные экрана 03: шаблоны — каталог, активный — по снимку,
+                // «Мои профили» — из кэша profiles.list (не-builtin).
+                if show03 {
+                    let profiles_list = shared.data.get("profiles.list");
+                    let data03 = model::screen_03(
+                        snapshot.as_ref(),
+                        profiles_list.as_ref(),
+                        shared.screen03_selected,
+                    );
+                    apply_screen_03(&ui, &data03);
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

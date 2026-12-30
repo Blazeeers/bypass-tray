@@ -54,7 +54,7 @@ pub fn session_id(pipe: Option<&str>) -> u32 {
 }
 
 /// Намерение из очереди UI (id операции генерируется при отправке).
-// StopSession/Refresh/ApplyProfile — кнопки других экранов, следующие этапы.
+// Refresh — кнопка других экранов, следующий этап.
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueuedIntent {
@@ -99,6 +99,12 @@ pub struct Shared {
     /// Экран 02: кэш uptime секунд и время последнего тика (раз в 30 с).
     pub s02_uptime: Option<u64>,
     pub uptime_shown_at: Option<SystemTime>,
+    /// Экран 03: локальный выбор карточки, индекс шаблона в модалке
+    /// «Подробнее» и ожидающий ApplyProfile (блокировка повторного клика;
+    /// снятие — по ack ApplyProfile).
+    pub screen03_selected: Option<usize>,
+    pub screen03_modal: Option<usize>,
+    pub screen03_apply_pending: Option<String>,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -168,6 +174,11 @@ async fn client_peek(
                     ServerMessage::Ack { id, result } => {
                         let kind = shared.lock().unwrap().pending.remove(&id)
                             .unwrap_or_default();
+                        // Ack ApplyProfile снимает блокировку «Применить»
+                        // на экране 03 (успех или отказ — команда закрыта).
+                        if kind == "ApplyProfile" {
+                            shared.lock().unwrap().screen03_apply_pending = None;
+                        }
                         shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                     }
                     ServerMessage::QueryResult { id, result } => {

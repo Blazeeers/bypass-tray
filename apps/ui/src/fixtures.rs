@@ -102,6 +102,38 @@ pub fn screen_02() -> Value {
     })
 }
 
+/// Данные экрана 03 «Профили» (FIXTURE, ТЗ R11): каталог неизменяемых
+/// шаблонов (шесть, порядок как на эталоне) и свой профиль «Игры с друзьями»
+/// (закреплён). Шаблоны — из каталога, не из ядра; объяснение «Подробнее»
+/// и «Что изменится» — текст каталога.
+pub fn profiles03() -> Value {
+    json!({
+        "templates": [
+            {"id": "povsednevny", "name": "Повседневный", "icon": "⌂",
+             "description": "Подбирает доступный путь для сайтов и приложений.",
+             "explain": "Ядро само выбирает путь для новых соединений: прямой, обход DPI, VPN или мост. Для сайтов, которым нужен VPN по правилам, путь не меняется."},
+            {"id": "igrovoy", "name": "Игровой", "icon": "G",
+             "description": "Предпочитает прямой путь к игре и сохраняет активный матч.",
+             "explain": "Игровой трафик идёт напрямую, активный матч не перезапускается при изменениях; резерв — только при потере прямого пути."},
+            {"id": "striming", "name": "Стриминг", "icon": "▶",
+             "description": "Сохраняет путь эфира и откладывает лишние перезапуски.",
+             "explain": "Путь эфира удерживается; при смене сети или профиля переключение откладывается до паузы в трафике."},
+            {"id": "rabochiy", "name": "Рабочий", "icon": "R",
+             "description": "Сохраняет доступ к локальным ресурсам и рабочим сервисам.",
+             "explain": "Локальные ресурсы и рабочие порталы идут по своим правилам (только VPN), остальное — по умолчанию профиля."},
+            {"id": "tolko-vpn", "name": "Только VPN", "icon": "V",
+             "description": "Если VPN недоступен, охваченный трафик блокируется.",
+             "explain": "Прямой путь и обходы не используются. При недоступности VPN охваченный трафик не уходит в обход."},
+            {"id": "bez-vpn", "name": "Без VPN", "icon": "⚡",
+             "description": "Использует прямой путь и доступные обходы без VPN.",
+             "explain": "VPN отключён; используются прямой путь и доступные обходы DPI. Сервисы, которым нужен только VPN, недоступны."}
+        ],
+        "own": [
+            {"id": "own-igry", "name": "Игры с друзьями", "pinned": true}
+        ]
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -340,6 +372,41 @@ mod tests {
         assert_eq!(snapshot(), snapshot());
         assert_eq!(data(), data());
         assert_eq!(screen_02(), screen_02());
+        assert_eq!(profiles03(), profiles03());
+    }
+
+    /// Фикстура экрана 03: шесть шаблонов в порядке эталона, у каждого
+    /// описание и объяснение; свой профиль один и закреплён.
+    #[test]
+    fn screen_03_fixture_values() {
+        let fixture = profiles03();
+        let templates = fixture["templates"].as_array().unwrap();
+        assert_eq!(templates.len(), 6);
+        let ids: Vec<&str> = templates
+            .iter()
+            .map(|template| template["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "povsednevny",
+                "igrovoy",
+                "striming",
+                "rabochiy",
+                "tolko-vpn",
+                "bez-vpn"
+            ]
+        );
+        assert_eq!(templates[0]["name"], json!("Повседневный"));
+        for template in templates {
+            assert!(template["description"].as_str().unwrap().len() > 10);
+            assert!(template["explain"].as_str().unwrap().len() > 10);
+            assert!(!template["icon"].as_str().unwrap().is_empty());
+        }
+        let own = fixture["own"].as_array().unwrap();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0]["name"], json!("Игры с друзьями"));
+        assert_eq!(own[0]["pinned"], json!(true));
     }
 
     /// Фикстура экрана 02: uptime 84 мин, три изменения, режим automatic.
@@ -364,6 +431,7 @@ mod tests {
         for (_, value) in data() {
             all.push_str(&serde_json::to_string(&value).unwrap());
         }
+        all.push_str(&serde_json::to_string(&profiles03()).unwrap());
         let lower = all.to_lowercase();
         for needle in ["token", "password", "secret", "api_key"] {
             assert!(!lower.contains(needle), "секретная подстрока: {needle}");
