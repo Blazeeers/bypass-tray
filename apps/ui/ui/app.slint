@@ -3,7 +3,7 @@
 // Nav): разметка только из свойств и колбэков.
 // Компоненты дизайн-системы — в components.slint (R6).
 import { Palette } from "palette.slint";
-import { ActionButton, EmptyState, Modal, Panel, StatusChip, StateBanner } from "components.slint";
+import { ActionButton, EmptyState, Modal, Panel, SideDrawer, StatusChip, StateBanner } from "components.slint";
 import { LineEdit, ScrollView } from "std-widgets.slint";
 
 // Логотип: две связанные окружности-кольца (акцент).
@@ -2076,6 +2076,12 @@ export struct OwnProfile03 {
     note: string,
 }
 
+// Строка шторки «Сравнение профилей» (ТЗ R33): имя и краткое описание.
+export struct CompareItem {
+    name: string,
+    description: string,
+}
+
 // Карточка-шаблон мастера 19 (ТЗ R25); selected — признак выбранной.
 export struct WizardTemplateItem {
     id: string,
@@ -2511,8 +2517,8 @@ component TemplateCard inherits Rectangle {
     }
 }
 
-// Экран 03 «Профили» (ТЗ R11): заголовок с кнопками «Сравнить» и
-// «+ Создать профиль» (тост «Скоро»), сетка шаблонов 3×2 и полоса
+// Экран 03 «Профили» (ТЗ R11): заголовок с кнопками «Сравнить» (шторка 37,
+// ТЗ R33) и «+ Создать профиль» (тост «Скоро»), сетка шаблонов 3×2 и полоса
 // «Мои профили» во всю ширину.
 component Screen03 inherits Rectangle {
     in property <bool> dark;
@@ -2521,6 +2527,7 @@ component Screen03 inherits Rectangle {
     callback card-picked(int);
     callback more(int);
     callback soon();
+    callback compare();
     callback create-profile();
     VerticalLayout {
         padding-top: 28px;
@@ -2555,7 +2562,7 @@ component Screen03 inherits Rectangle {
                     dark: root.dark;
                     outlined: true;
                     btn-height: 36px;
-                    clicked => { root.soon(); }
+                    clicked => { root.compare(); }
                 }
                 ActionButton {
                     text: "+ Создать профиль";
@@ -7639,6 +7646,15 @@ export component AppShell inherits Window {
     in property <string> s03-modal-title: "";
     in property <string> s03-modal-description: "";
     in property <string> s03-modal-explain: "";
+    // Шторка 37 «Сравнение профилей» (ТЗ R33): открыта/закрыта, удержание
+    // видимости на время анимации исчезновения, анимация (уменьшенное
+    // движение — false), список из каталога.
+    in property <bool> compare-open: false;
+    in property <bool> compare-closing: false;
+    in property <bool> compare-animate: true;
+    in property <[CompareItem]> compare-items: [];
+    callback compare-request();
+    callback compare-close-request();
     // Мастер «Создать профиль» (ТЗ R25, экраны 19–22): черновик в свойствах.
     in property <bool> show-wizard: false;
     in property <int> wz-step: 0;
@@ -8276,6 +8292,7 @@ export component AppShell inherits Window {
                     card-picked(idx) => { root.s03-card-picked(idx); }
                     more(idx) => { root.s03-more(idx); }
                     soon => { root.soon(); }
+                    compare => { root.compare-request(); }
                     create-profile => { root.create-profile(); }
                 }
                 if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && root.show-04 : Screen04 {
@@ -8470,6 +8487,46 @@ export component AppShell inherits Window {
                 opacity: root.link-lost ? 0.35 : 0;
             }
         }
+    }
+    // Шторка 37 «Сравнение профилей» (ТЗ R33): поверх затемнённого экрана
+    // 03; список — из каталога шаблонов, разделители между строками.
+    SideDrawer {
+        dark: root.dark;
+        open: root.compare-open;
+        closing: root.compare-closing;
+        animate: root.compare-animate;
+        title: "Сравнение профилей";
+        VerticalLayout {
+            spacing: 0;
+            for item[idx] in root.compare-items : VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 4px;
+                padding-top: idx > 0 ? 12px : 0px;
+                Text {
+                    text: item.name;
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: item.description;
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if idx < root.compare-items.length - 1 : Rectangle {
+                    height: 9px;
+                    Rectangle {
+                        y: 8px;
+                        height: 1px;
+                        background: dark ? Palette.dark-border : Palette.light-border;
+                    }
+                }
+            }
+        }
+        close => { root.compare-close-request(); }
     }
     // Выбор темы интерфейса (экран 14): применяется сразу.
     Modal {

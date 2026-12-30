@@ -236,6 +236,20 @@ pub fn apply_screen_03(ui: &AppShell, data: &model::Screen03Data) {
     ui.set_s03_own(slint::ModelRc::from(own.as_slice()));
 }
 
+/// Данные шторки 37 «Сравнение профилей» из модели в свойства Slint
+/// (capture и опрос).
+pub fn apply_compare(ui: &AppShell, drawer: &model::CompareDrawer) {
+    let items: Vec<crate::CompareItem> = drawer
+        .items
+        .iter()
+        .map(|item| crate::CompareItem {
+            name: item.name.clone().into(),
+            description: item.description.clone().into(),
+        })
+        .collect();
+    ui.set_compare_items(slint::ModelRc::from(items.as_slice()));
+}
+
 /// Данные мастера 19–22 из черновика в свойства Slint (capture и опрос).
 pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usize>) {
     ui.set_wz_step(draft.step.index() as i32);
@@ -1264,6 +1278,27 @@ fn main() {
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_s03_modal_open(false);
         }
+    });
+    // Шторка 37 «Сравнение профилей» (ТЗ R33): «Сравнить» открывает,
+    // «Закрыть»/Esc/фон закрывают; поверх модалок не открывается.
+    let shared_compare = Arc::clone(&shared);
+    ui.on_compare_request(move || {
+        let mut shared = shared_compare.lock().unwrap();
+        if shared.screen03_modal.is_some()
+            || shared.welcome.visible
+            || shared.exit.open
+            || shared.link_lost.open
+            || shared.vpn_prompt.open
+        {
+            return;
+        }
+        model::compare_open(&mut shared.compare);
+    });
+    let shared_compare = Arc::clone(&shared);
+    ui.on_compare_close_request(move || {
+        let mut shared = shared_compare.lock().unwrap();
+        model::compare_close(&mut shared.compare);
+        shared.compare_close_at = Some(std::time::Instant::now());
     });
     // Мастер «Создать профиль» (ТЗ R25, экраны 19–22): черновик в памяти
     // процесса; сохранение — тост «Сохранено (локально)» без вызова ядра.
@@ -2385,6 +2420,27 @@ fn main() {
                 ui.set_exit_visible(shared.exit.open);
                 ui.set_exit_phase(shared.exit.phase.index());
                 ui.set_exit_message(shared.exit.message.clone().into());
+                // Шторка 37 (ТЗ R33): с модалками не стекается — при открытом
+                // диалоге закрывается; видимость держится 170 мс после
+                // закрытия (анимация исчезновения); уменьшенное движение —
+                // без анимации.
+                if shared.welcome.visible
+                    || shared.exit.open
+                    || shared.link_lost.open
+                    || shared.vpn_prompt.open
+                {
+                    model::compare_close(&mut shared.compare);
+                }
+                let closing = shared
+                    .compare_close_at
+                    .is_some_and(|at| at.elapsed() < Duration::from_millis(170));
+                if !closing {
+                    shared.compare_close_at = None;
+                }
+                apply_compare(&ui, &shared.compare);
+                ui.set_compare_open(shared.compare.open);
+                ui.set_compare_closing(closing);
+                ui.set_compare_animate(shared.settings.motion_idx != 2);
                 // Навигация (R8): вкладки раздела и экран.
                 let nav = &shared.nav;
                 ui.set_current_section(nav.section as i32);

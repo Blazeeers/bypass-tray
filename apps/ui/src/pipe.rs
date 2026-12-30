@@ -125,6 +125,11 @@ pub struct Shared {
     pub screen03_selected: Option<usize>,
     pub screen03_modal: Option<usize>,
     pub screen03_apply_pending: Option<String>,
+    /// Шторка 37 «Сравнение профилей» (ТЗ R33): открыта/закрыта и список
+    /// из каталога; `compare_close_at` — момент закрытия для анимации
+    /// исчезновения 170 мс (корень держится видимым это время).
+    pub compare: model::CompareDrawer,
+    pub compare_close_at: Option<std::time::Instant>,
     /// Экран 04 (ТЗ R12): локальная форма и последнее сохранённое состояние,
     /// признак изменений, ожидание ответа `settings.patch` (Busy) и баннер
     /// устаревшей ревизии (STALE_REVISION).

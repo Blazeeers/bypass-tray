@@ -39,7 +39,11 @@
 локальное выделение; «Подробнее →» открывает модалку с объяснением шаблона и
 «Что изменится» (текст каталога), «Применить» шлёт `ApplyProfile` с
 блокировкой повторного клика до ack (реальное применение зависит от ядра);
-«Сравнить» — тост «Скоро»; «+ Создать профиль» открывает мастер создания
+«Сравнить» открывает шторку «Сравнение профилей» (ТЗ R33: правая панель
+350 DIP поверх затемнённого экрана, шесть строк из каталога шаблонов —
+имя и краткое описание `compare`, разделители 1 DIP, outlined «Закрыть»;
+закрытие — «Закрыть»/Esc/клик по фону; анимация 170 мс E-out/E-in, при
+уменьшенном движении — без анимации); «+ Создать профиль» открывает мастер создания
 профиля (экраны 19–22); полоса «Мои профили» — не-builtin профили из
 `profiles.list` (без списка — фикстура «Игры с друзьями»).
 Мастер «Создать профиль» (ТЗ R25, экраны 19–22, раздел «Маршруты» → вкладка
@@ -368,9 +372,9 @@ cargo build --release --locked   # target\release\ui.exe
 ## Компоненты
 
 `apps/ui/ui/components.slint` — библиотека компонентов дизайн-системы Атласа,
-18 экспортируемых: StatusChip, StateBanner, ActionButton, TabRow, SectionTabs,
-ActionBar, Panel, Card, DataTable, Modal, Drawer, WizardStepper, ProfileCard,
-ServiceCard, PathCard, RuleEditor, EmptyState, Chart.
+19 экспортируемых: StatusChip, StateBanner, ActionButton, TabRow, SectionTabs,
+ActionBar, Panel, Card, DataTable, Modal, Drawer, SideDrawer, WizardStepper,
+ProfileCard, ServiceCard, PathCard, RuleEditor, EmptyState, Chart.
 
 Палитра — `apps/ui/ui/palette.slint`: токены Атласа 3.0 (START.md A1) для тёмной
 и светлой тем (точные hex закреплены тестом `palette_constants_match_atlas`),

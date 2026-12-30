@@ -546,6 +546,57 @@ pub fn screen_03(
     }
 }
 
+/// Строка шторки «Сравнение профилей» (ТЗ R33): имя шаблона и краткое
+/// описание для сравнения (поле `compare` каталога экрана 03).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompareItem {
+    pub name: String,
+    pub description: String,
+}
+
+/// Шторка «Сравнение профилей» (ТЗ R33): открыта/закрыта и список из
+/// каталога шаблонов экрана 03 (шесть встроенных профилей).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CompareDrawer {
+    pub open: bool,
+    pub items: Vec<CompareItem>,
+}
+
+/// Строки шторки из каталога шаблонов экрана 03 (`compare` — описания);
+/// порядок как в фикстуре.
+pub fn compare_items() -> Vec<CompareItem> {
+    crate::fixtures::profiles03()["templates"]
+        .as_array()
+        .map(|templates| {
+            templates
+                .iter()
+                .map(|template| CompareItem {
+                    name: template["name"].as_str().unwrap_or_default().to_string(),
+                    description: template["compare"].as_str().unwrap_or_default().to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Открыть шторку: список — из каталога (описания не дублируются в UI).
+pub fn compare_open(drawer: &mut CompareDrawer) {
+    drawer.open = true;
+    drawer.items = compare_items();
+}
+
+/// Закрыть шторку («Закрыть» / Esc / клик по затемнённому фону).
+pub fn compare_close(drawer: &mut CompareDrawer) {
+    drawer.open = false;
+}
+
+/// Шторка в открытом состоянии (capture 37): список из каталога.
+pub fn compare_drawer() -> CompareDrawer {
+    let mut drawer = CompareDrawer::default();
+    compare_open(&mut drawer);
+    drawer
+}
+
 /// Модалка «Подробнее» шаблона экрана 03: заголовок, описание и текст
 /// «Что изменится» из каталога; индекс вне каталога — пустые строки.
 pub fn template_modal_03(index: usize) -> (String, String, String) {
@@ -4160,6 +4211,87 @@ mod tests {
         assert_eq!(title, "");
         assert_eq!(description, "");
         assert_eq!(explain, "");
+    }
+
+    /// Шторка 37 (ТЗ R33): шесть строк из каталога шаблонов экрана 03,
+    /// порядок и описания (`compare`) как в фикстуре.
+    #[test]
+    fn compare_items_from_catalog() {
+        let items = compare_items();
+        assert_eq!(items.len(), 6);
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Повседневный",
+                "Игровой",
+                "Стриминг",
+                "Рабочий",
+                "Только VPN",
+                "Без VPN"
+            ]
+        );
+        assert_eq!(
+            items[0].description,
+            "Выбор доступного маршрута для обычных задач"
+        );
+        assert_eq!(items[4].description, "При сбое закрыть охваченный трафик");
+        assert_eq!(
+            items[5].description,
+            "Некоторые ресурсы могут быть недоступны"
+        );
+    }
+
+    /// Открытие/закрытие через модель: по умолчанию закрыта, open — шесть
+    /// строк, close — снова закрыта; повторный open не дублирует строки.
+    #[test]
+    fn compare_open_close() {
+        let mut drawer = CompareDrawer::default();
+        assert!(!drawer.open);
+        assert!(drawer.items.is_empty());
+        compare_open(&mut drawer);
+        assert!(drawer.open);
+        assert_eq!(drawer.items.len(), 6);
+        compare_open(&mut drawer);
+        assert_eq!(drawer.items.len(), 6);
+        compare_close(&mut drawer);
+        assert!(!drawer.open);
+    }
+
+    /// Esc закрывает шторку так же, как «Закрыть» (обработчик шторки зовёт
+    /// `compare_close`): после закрытия список остаётся для повторного
+    /// открытия без дублей.
+    #[test]
+    fn compare_escape_closes() {
+        let mut drawer = CompareDrawer::default();
+        compare_open(&mut drawer);
+        // Esc → compare_close (тот же путь, что и кнопка «Закрыть»).
+        compare_close(&mut drawer);
+        assert!(!drawer.open);
+        compare_open(&mut drawer);
+        assert!(drawer.open);
+        assert_eq!(drawer.items.len(), 6);
+    }
+
+    /// Описания шторки не дублируют описания карточек экрана 03: это поле
+    /// `compare` каталога, а не `description`.
+    #[test]
+    fn compare_descriptions_not_card_descriptions() {
+        let cards = screen_03(None, None, None);
+        let items = compare_items();
+        for (card, item) in cards.templates.iter().zip(items.iter()) {
+            assert_eq!(card.name, item.name);
+            assert_ne!(card.description, item.description);
+            assert!(!item.description.is_empty());
+        }
+    }
+
+    /// capture 37: шторка открыта поверх экрана 03, список — шесть строк.
+    #[test]
+    fn compare_drawer_capture_state() {
+        let drawer = compare_drawer();
+        assert!(drawer.open);
+        assert_eq!(drawer.items.len(), 6);
     }
 
     /// Формат uptime: 0 с → «< 1 мин», 84 мин → «01 ч 24 мин»,

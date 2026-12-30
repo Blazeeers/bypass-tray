@@ -59,6 +59,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "34"
             | "35"
             | "36"
+            | "37"
             | "40"
             | "14"
             | "18"
@@ -314,6 +315,21 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             model::vpn_prompt_event(&mut shared, &fixtures::screen_36());
             let view = model::vpn_prompt_view(&shared.vpn_prompt, shared.vpn_prompt.deadline_secs);
             crate::apply_vpn_prompt(&ui, &view);
+        }
+        "37" => {
+            // Экран 37 «Сравнение профилей» (ТЗ R33): экран 03 в состоянии
+            // фикстуры + открытая шторка (эталон 37.png — статичный кадр,
+            // анимация выключена).
+            nav.set_section(1);
+            let snapshot = fixtures::snapshot();
+            ui.set_show_03(true);
+            let data = model::screen_03(Some(&snapshot), None, None);
+            crate::apply_screen_03(&ui, &data);
+            ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+            let drawer = model::compare_drawer();
+            crate::apply_compare(&ui, &drawer);
+            ui.set_compare_open(true);
+            ui.set_compare_animate(false);
         }
         "02" => {
             nav.set_section(0);
@@ -597,7 +613,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "28" | "33"
-        | "34" | "35" | "36" | "40" | "14" | "18" => {
+        | "34" | "35" | "36" | "37" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window
