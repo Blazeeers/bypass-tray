@@ -119,6 +119,33 @@ pub fn screen_41() -> Value {
     })
 }
 
+/// Данные экрана 42 «Автоматический резерв» (ТЗ R42, эталон 42.png):
+/// состояние экрана 01 «Схема» в режиме «Автоматически», когда основной путь
+/// (обход DPI) для YouTube недоступен и ядро выбрало разрешённый резерв (VPN).
+/// В снимке ядра поля о выбранном резерве нет (`routing.state` в снимок не
+/// входит) — источник только здесь (FIXTURE).
+pub fn screen_42() -> Value {
+    json!({
+        "group": {"icon": "", "header": ""},
+        "caption": "Для YouTube недоступен путь через DPI.",
+        "info": "YouTube → VPN · основной путь недоступен. Для новых соединений выбран резерв.",
+        "paths": [
+            {"icon": "↗", "name": "Напрямую", "caption": "Без обхода", "status": ""},
+            {"icon": "D", "name": "Обход DPI", "caption": "zapret2 · 18 доменов", "status": "Вкл."},
+            {"icon": "V", "name": "VPN", "caption": "Франкфурт · 47 мс", "status": "Вкл."},
+            {"icon": "T", "name": "Мост Telegram", "caption": "TGWS · порт 1443", "status": "Вкл."}
+        ],
+        "services": [
+            {"icon": "WWW", "name": "Другие назначения", "state": "available", "policy": "auto"},
+            {"icon": "S", "name": "Steam", "state": "available", "policy": "auto"},
+            {"icon": "D", "name": "Discord", "state": "unchecked", "policy": "auto"},
+            {"icon": "▶", "name": "YouTube", "state": "unchecked", "policy": "auto", "via_reserve": true},
+            {"icon": "↗", "name": "Рабочий портал", "state": "available", "policy": "rule", "strict_vpn": true},
+            {"icon": "T", "name": "Telegram", "state": "available", "policy": "auto"}
+        ]
+    })
+}
+
 /// Состояние экрана 01 для шторки 29 (ТЗ R38, эталон 29.png): подпись
 /// «Для YouTube недоступен путь через DPI», инфополоса о резерве и данные
 /// шторки «YouTube · почему через VPN?». Временные правила ядро не

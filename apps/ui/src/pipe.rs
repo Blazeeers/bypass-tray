@@ -131,6 +131,9 @@ pub struct Shared {
     /// снимке) и баннер после StaleRevision `routes.apply`.
     pub screen01_routes: Option<[bool; 3]>,
     pub routes_banner: String,
+    /// Имена сервисов последнего снимка экрана 01/42 (ТЗ R42): «Почему?»
+    /// берёт имя сервиса по индексу карточки из текущего порядка.
+    pub screen01_service_names: Vec<String>,
     /// Время получения снимка (тик uptime экрана 02, ТЗ R10).
     pub snapshot_at: Option<SystemTime>,
     /// Экран 02: ожидающая операция («Остановка…»/«Перезапуск…») и состояние

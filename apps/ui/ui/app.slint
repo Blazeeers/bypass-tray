@@ -1472,11 +1472,12 @@ export struct Path01 {
     on: bool,
 }
 
-// Сервис экрана 01.
+// Сервис экрана 01; state — состояние статуса (0 — доступно, 1 — не
+// проверено, 2 — без пути; ТЗ R42).
 export struct Service01 {
     icon: string,
     name: string,
-    dot: bool,
+    state: int,
     status: string,
 }
 
@@ -1498,6 +1499,9 @@ component Screen01 inherits Rectangle {
     in property <[Service01]> services;
     in property <string> group-header;
     in property <string> group-icon;
+    // Экран 42 (ТЗ R42): резервный путь — линия VPN → YouTube и
+    // обход DPI только до Discord.
+    in property <bool> reserve;
     // Заметка отложенного применения (ТЗ R40): «Игровой — при следующем
     // запуске»; пустая — не показывается.
     in property <string> pending-note;
@@ -1734,7 +1738,8 @@ component Screen01 inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
             horizontal-stretch: 0;
-            // Связи: линии 1 DIP и точки 6 DIP (статика, A3).
+            // Связи: линии 1 DIP и точки 6 DIP (статика, A3). Источник →
+            // шина → пути и группы «Напрямую»/«Мост Telegram» — общие.
             for line in [
                 // источник → шина и шина → пути
                 [255px, 107px, 32px, 1px],
@@ -1748,13 +1753,6 @@ component Screen01 inherits Rectangle {
                 [710px, 64px, 1px, 68px],
                 [710px, 64px, 30px, 1px],
                 [710px, 132px, 30px, 1px],
-                [678px, 154px, 32px, 1px],
-                [710px, 154px, 1px, 114px],
-                [710px, 200px, 30px, 1px],
-                [710px, 268px, 30px, 1px],
-                [678px, 246px, 32px, 1px],
-                [710px, 246px, 1px, 90px],
-                [710px, 336px, 30px, 1px],
                 [678px, 336px, 32px, 1px],
                 [710px, 336px, 1px, 68px],
                 [710px, 404px, 30px, 1px]
@@ -1764,6 +1762,43 @@ component Screen01 inherits Rectangle {
                 width: line[2];
                 height: line[3];
                 background: dark ? #2F5E54 : Palette.light-border;
+            }
+            // Экран 42 (ТЗ R42): резерв — обход DPI до Discord, VPN до
+            // YouTube (резервный путь) и рабочего портала.
+            if root.reserve : Rectangle {
+                for line in [
+                    [678px, 154px, 32px, 1px],
+                    [710px, 154px, 1px, 46px],
+                    [710px, 200px, 30px, 1px],
+                    [678px, 246px, 32px, 1px],
+                    [710px, 246px, 1px, 90px],
+                    [710px, 268px, 30px, 1px],
+                    [710px, 336px, 30px, 1px]
+                ] : Rectangle {
+                    x: line[0];
+                    y: line[1];
+                    width: line[2];
+                    height: line[3];
+                    background: dark ? #2F5E54 : Palette.light-border;
+                }
+            }
+            // Экран 01: обход DPI до YouTube и Discord, VPN до портала.
+            if !root.reserve : Rectangle {
+                for line in [
+                    [678px, 154px, 32px, 1px],
+                    [710px, 154px, 1px, 114px],
+                    [710px, 200px, 30px, 1px],
+                    [710px, 268px, 30px, 1px],
+                    [678px, 246px, 32px, 1px],
+                    [710px, 246px, 1px, 90px],
+                    [710px, 336px, 30px, 1px]
+                ] : Rectangle {
+                    x: line[0];
+                    y: line[1];
+                    width: line[2];
+                    height: line[3];
+                    background: dark ? #2F5E54 : Palette.light-border;
+                }
             }
             // Точки на стыках: у путей и у сервисов.
             for d in [64px, 154px, 246px, 336px] : Rectangle {
@@ -2046,13 +2081,19 @@ component Screen01 inherits Rectangle {
                                 width: 6px;
                                 height: 6px;
                                 border-radius: 3px;
-                                background: s.dot
+                                // Точка статуса (ТЗ R42): доступно — accent,
+                                // без пути — error, не проверено — secondary.
+                                background: s.state == 0
                                     ? (dark ? Palette.dark-accent : Palette.light-accent)
-                                    : (dark ? Palette.dark-border : Palette.light-border);
+                                    : (s.state == 2
+                                        ? (dark ? Palette.dark-error : Palette.light-error)
+                                        : (dark ? Palette.dark-border : Palette.light-border));
                             }
                             Text {
                                 text: s.status;
-                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                color: s.state == 0
+                                    ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                    : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
                                 font-family: "Segoe UI";
                                 font-size: 12px;
                                 vertical-alignment: center;
@@ -9200,6 +9241,7 @@ export component AppShell inherits Window {
     in property <[Service01]> services: [];
     in property <string> group-header: "";
     in property <string> group-icon: "";
+    in property <bool> reserve: false;
     in property <bool> disable-modal-open: false;
     in property <string> disable-text: "";
     // Экран 40 «Подключение остановлено».
@@ -9839,6 +9881,7 @@ export component AppShell inherits Window {
                     services: root.services;
                     group-header: root.group-header;
                     group-icon: root.group-icon;
+                    reserve: root.reserve;
                     pending-note: root.pending-note;
                     mode-changed(idx) => { root.mode-changed(idx); }
                     check-all => { root.check-all(); }

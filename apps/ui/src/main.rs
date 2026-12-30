@@ -222,11 +222,12 @@ pub fn apply_screen_01(ui: &AppShell, data: &model::Screen01Data, group: &serde_
         .map(|service| crate::Service01 {
             icon: service.icon.clone().into(),
             name: service.name.clone().into(),
-            dot: service.dot,
+            state: service.status_info.state.index(),
             status: service.status.clone().into(),
         })
         .collect();
     ui.set_services(slint::ModelRc::from(services.as_slice()));
+    ui.set_reserve(data.reserve);
     ui.set_group_header(group["header"].as_str().unwrap_or_default().into());
     ui.set_group_icon(group["icon"].as_str().unwrap_or_default().into());
 }
@@ -1473,13 +1474,19 @@ fn main() {
     let shared_why = Arc::clone(&shared);
     ui.on_service_why(move |index| {
         let mut shared = shared_why.lock().unwrap();
-        let services = fixtures::screen_01()["services"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let name = services
+        // Имя сервиса — из последнего снимка экрана 01/42 (порядок карточек
+        // на экране 42 отличается от 01); без снимка — фикстура экрана 01.
+        let name = shared
+            .screen01_service_names
             .get(index.max(0) as usize)
-            .and_then(|service| service["name"].as_str())
+            .cloned()
+            .or_else(|| {
+                fixtures::screen_01()["services"]
+                    .as_array()
+                    .and_then(|services| services.get(index.max(0) as usize))
+                    .and_then(|service| service["name"].as_str())
+                    .map(str::to_string)
+            })
             .unwrap_or_default();
         if name == "YouTube" {
             model::why_open(
@@ -3477,6 +3484,11 @@ fn main() {
                     {
                         model::set_routes(&mut data, routes);
                     }
+                    shared.screen01_service_names = data
+                        .services
+                        .iter()
+                        .map(|service| service.name.clone())
+                        .collect();
                     let group = if data.mode == model::ModeKind::Manual {
                         fixtures::screen_41()["group"].clone()
                     } else {

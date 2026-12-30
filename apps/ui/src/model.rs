@@ -151,13 +151,100 @@ pub struct Path01 {
     pub status: String,
 }
 
-/// Сервис экрана 01: иконка, имя, зелёная точка, строка статуса.
+/// Сервис экрана 01: иконка, имя, состояние, строка статуса (ТЗ R42).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service01 {
     pub icon: String,
     pub name: String,
     pub dot: bool,
     pub status: String,
+    pub status_info: ServiceStatus,
+}
+
+/// Состояние доступности сервиса экрана 01/42 (ТЗ R42).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceState {
+    Available,
+    Unchecked,
+    NoPath,
+}
+
+impl ServiceState {
+    /// Индекс для Slint: 0 — доступно, 1 — не проверено, 2 — без пути.
+    pub fn index(self) -> i32 {
+        match self {
+            ServiceState::Available => 0,
+            ServiceState::Unchecked => 1,
+            ServiceState::NoPath => 2,
+        }
+    }
+}
+
+/// Политика маршрутизации сервиса: автоматически, вручную, правило (ТЗ R42).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServicePolicy {
+    Auto,
+    Manual,
+    Rule,
+}
+
+/// Статус сервиса (ТЗ R42): состояние, политика, строгое правило VPN,
+/// выбранный резервный путь.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServiceStatus {
+    pub state: ServiceState,
+    pub policy: ServicePolicy,
+    pub strict_vpn: bool,
+    pub via_reserve: bool,
+}
+
+/// Текст статуса сервиса: «Доступно · Авто», «Не проверено · Авто · резерв»,
+/// «Доступно · Правило · только VPN» (ТЗ R42).
+pub fn service_status_text(status: &ServiceStatus) -> String {
+    let state = match status.state {
+        ServiceState::Available => "Доступно",
+        ServiceState::Unchecked => "Не проверено",
+        ServiceState::NoPath => "Без пути",
+    };
+    let policy = match status.policy {
+        ServicePolicy::Auto => "Авто",
+        ServicePolicy::Manual => "Вручную",
+        ServicePolicy::Rule => "Правило",
+    };
+    let mut text = format!("{state} · {policy}");
+    if status.strict_vpn {
+        text.push_str(" · только VPN");
+    }
+    if status.via_reserve {
+        text.push_str(" · резерв");
+    }
+    text
+}
+
+/// Разбор статуса из строки фикстуры экрана 01/41 (без явных полей):
+/// состояние — по префиксу, политика — по «Вручную»/«правило», строгий VPN —
+/// по «только VPN», резерв — по «резерв».
+pub fn service_status_from_text(text: &str) -> ServiceStatus {
+    let state = if text.starts_with("Доступно") {
+        ServiceState::Available
+    } else if text.starts_with("Без пути") {
+        ServiceState::NoPath
+    } else {
+        ServiceState::Unchecked
+    };
+    let policy = if text.contains("Вручную") {
+        ServicePolicy::Manual
+    } else if text.to_lowercase().contains("правило") {
+        ServicePolicy::Rule
+    } else {
+        ServicePolicy::Auto
+    };
+    ServiceStatus {
+        state,
+        policy,
+        strict_vpn: text.contains("только VPN"),
+        via_reserve: text.contains("резерв"),
+    }
 }
 
 /// Режим маршрутизации экрана 01 (сегментированный переключатель):
@@ -216,6 +303,9 @@ pub struct Screen01Data {
     /// Состояния тумблеров карточек путей в ручном режиме (Обход DPI, VPN,
     /// Мост Telegram); в остальных режимах тумблеры не показываются.
     pub routes_enabled: [bool; 3],
+    /// Экран 42 (ТЗ R42): резервный путь выбран — схема с линией VPN →
+    /// YouTube и подписью о недоступном основном пути.
+    pub reserve: bool,
 }
 
 /// Тост и баннер ручного переключения маршрутов (ТЗ R41).
@@ -291,6 +381,43 @@ pub fn screen_01(
     if !session_is_running(&snapshot["session"]) {
         return None;
     }
+    let mode = ModeKind::from_idx(mode_idx.unwrap_or(routing_mode_idx(&snapshot["routing_mode"])));
+    let manual = mode == ModeKind::Manual;
+    let fixture = if manual {
+        crate::fixtures::screen_41()
+    } else {
+        crate::fixtures::screen_01()
+    };
+    screen_01_build(snapshot, profiles_list, selected_idx, mode, fixture, false)
+}
+
+/// Экран 42 (ТЗ R42): состояние экрана 01 в режиме «Автоматически» с
+/// выбранным резервным путём. В снимке ядра поля о резерве нет — данные
+/// FIXTURE (`fixtures::screen_42`).
+pub fn screen_42(snapshot: &Value, profiles_list: &Value) -> Option<Screen01Data> {
+    if !session_is_running(&snapshot["session"]) {
+        return None;
+    }
+    screen_01_build(
+        snapshot,
+        profiles_list,
+        None,
+        ModeKind::Auto,
+        crate::fixtures::screen_42(),
+        true,
+    )
+}
+
+/// Сборка данных экрана 01 из фикстуры и локального выбора; `reserve` —
+/// состояние резерва экрана 42 (ТЗ R42).
+fn screen_01_build(
+    snapshot: &Value,
+    profiles_list: &Value,
+    selected_idx: Option<usize>,
+    mode: ModeKind,
+    fixture: Value,
+    reserve: bool,
+) -> Option<Screen01Data> {
     let profiles = profiles_list["profiles"].as_array()?;
     if profiles.is_empty() {
         return None;
@@ -313,19 +440,14 @@ pub fn screen_01(
             selected: profile["id"].as_str().unwrap_or_default() == selected_id,
         })
         .collect();
-    let mode = ModeKind::from_idx(mode_idx.unwrap_or(routing_mode_idx(&snapshot["routing_mode"])));
     let manual = mode == ModeKind::Manual;
-    let fixture = if manual {
-        crate::fixtures::screen_41()
-    } else {
-        crate::fixtures::screen_01()
-    };
-    let caption = if manual {
+    let from_fixture = manual || reserve;
+    let caption = if from_fixture {
         fixture["caption"].as_str().unwrap_or_default().to_string()
     } else {
         caption_01(profiles[selected]["name"].as_str().unwrap_or_default())
     };
-    let info_text = if manual {
+    let info_text = if from_fixture {
         fixture["info"].as_str().unwrap_or_default().to_string()
     } else {
         profiles[selected]["description"]
@@ -373,11 +495,41 @@ pub fn screen_01(
         .map(|services| {
             services
                 .iter()
-                .map(|service| Service01 {
-                    icon: service["icon"].as_str().unwrap_or_default().to_string(),
-                    name: service["name"].as_str().unwrap_or_default().to_string(),
-                    dot: service["dot"].as_bool().unwrap_or(false),
-                    status: service["status"].as_str().unwrap_or_default().to_string(),
+                .map(|service| {
+                    // Экран 42 (ТЗ R42): явные поля статуса; фикстуры 01/41 —
+                    // строка статуса, разбирается в ServiceStatus.
+                    let status_info = if service["state"].is_string() {
+                        ServiceStatus {
+                            state: match service["state"].as_str() {
+                                Some("available") => ServiceState::Available,
+                                Some("nopath") => ServiceState::NoPath,
+                                _ => ServiceState::Unchecked,
+                            },
+                            policy: match service["policy"].as_str() {
+                                Some("manual") => ServicePolicy::Manual,
+                                Some("rule") => ServicePolicy::Rule,
+                                _ => ServicePolicy::Auto,
+                            },
+                            strict_vpn: service["strict_vpn"].as_bool().unwrap_or(false),
+                            via_reserve: service["via_reserve"].as_bool().unwrap_or(false),
+                        }
+                    } else {
+                        service_status_from_text(service["status"].as_str().unwrap_or_default())
+                    };
+                    let status = if service["state"].is_string() {
+                        service_status_text(&status_info)
+                    } else {
+                        service["status"].as_str().unwrap_or_default().to_string()
+                    };
+                    Service01 {
+                        icon: service["icon"].as_str().unwrap_or_default().to_string(),
+                        name: service["name"].as_str().unwrap_or_default().to_string(),
+                        dot: service["dot"]
+                            .as_bool()
+                            .unwrap_or(status_info.state == ServiceState::Available),
+                        status,
+                        status_info,
+                    }
                 })
                 .collect()
         })
@@ -400,6 +552,7 @@ pub fn screen_01(
         paths,
         services,
         routes_enabled,
+        reserve,
     })
 }
 
@@ -5346,6 +5499,148 @@ mod tests {
         assert_eq!(data.paths[0].status, "");
         assert_eq!(data.paths[1].status, "Вкл.");
         assert_eq!(data.routes_enabled, [true, true, true]);
+    }
+
+    /// Текст статуса (ТЗ R42): Available/Auto, Unchecked с резервом,
+    /// Rule со строгим VPN, NoPath.
+    #[test]
+    fn service_status_text_variants() {
+        assert_eq!(
+            service_status_text(&ServiceStatus {
+                state: ServiceState::Available,
+                policy: ServicePolicy::Auto,
+                strict_vpn: false,
+                via_reserve: false,
+            }),
+            "Доступно · Авто"
+        );
+        assert_eq!(
+            service_status_text(&ServiceStatus {
+                state: ServiceState::Unchecked,
+                policy: ServicePolicy::Auto,
+                strict_vpn: false,
+                via_reserve: true,
+            }),
+            "Не проверено · Авто · резерв"
+        );
+        assert_eq!(
+            service_status_text(&ServiceStatus {
+                state: ServiceState::Available,
+                policy: ServicePolicy::Rule,
+                strict_vpn: true,
+                via_reserve: false,
+            }),
+            "Доступно · Правило · только VPN"
+        );
+        assert_eq!(
+            service_status_text(&ServiceStatus {
+                state: ServiceState::NoPath,
+                policy: ServicePolicy::Manual,
+                strict_vpn: false,
+                via_reserve: false,
+            }),
+            "Без пути · Вручную"
+        );
+    }
+
+    /// Разбор статуса из строки фикстуры 01/41: «правило» в нижнем регистре —
+    /// Rule, «Вручную» — Manual.
+    #[test]
+    fn service_status_from_text_parses_fixture() {
+        let status = service_status_from_text("Доступно · правило · только VPN");
+        assert_eq!(status.state, ServiceState::Available);
+        assert_eq!(status.policy, ServicePolicy::Rule);
+        assert!(status.strict_vpn);
+        assert!(!status.via_reserve);
+        let manual = service_status_from_text("Не проверено · Вручную");
+        assert_eq!(manual.state, ServiceState::Unchecked);
+        assert_eq!(manual.policy, ServicePolicy::Manual);
+    }
+
+    /// Экран 42 (ТЗ R42): счётчики 4/2/0, статусы из фикстуры, YouTube с
+    /// резервом, портал — Правило · только VPN.
+    #[test]
+    fn screen_42_fixture_counts_and_statuses() {
+        let data = screen_42(&crate::fixtures::snapshot(), &profiles_list()).expect("running");
+        assert!(data.reserve);
+        assert_eq!(data.mode, ModeKind::Auto);
+        assert_eq!(data.available, 4);
+        assert_eq!(data.total, 6);
+        assert_eq!(data.unchecked, 2);
+        assert_eq!(data.no_path, 0);
+        assert_eq!(data.caption, "Для YouTube недоступен путь через DPI.");
+        assert_eq!(
+            data.info_text,
+            "YouTube → VPN · основной путь недоступен. Для новых соединений выбран резерв."
+        );
+        assert_eq!(data.services[0].status, "Доступно · Авто");
+        assert_eq!(data.services[2].status, "Не проверено · Авто");
+        assert_eq!(data.services[3].status, "Не проверено · Авто · резерв");
+        assert_eq!(data.services[4].status, "Доступно · Правило · только VPN");
+    }
+
+    /// «Не проверено» не считается доступным (A3/P4): Discord и YouTube не
+    /// попадают в «Доступно».
+    #[test]
+    fn screen_42_unchecked_not_available() {
+        let data = screen_42(&crate::fixtures::snapshot(), &profiles_list()).unwrap();
+        for index in [2, 3] {
+            assert_eq!(
+                data.services[index].status_info.state,
+                ServiceState::Unchecked
+            );
+            assert!(!data.services[index].status.starts_with("Доступно"));
+        }
+        assert_eq!(data.available, 4);
+    }
+
+    /// Экран 42: пути без тумблеров, «Вкл.» справа; не-running сеанс — None.
+    #[test]
+    fn screen_42_paths_without_toggles() {
+        let data = screen_42(&crate::fixtures::snapshot(), &profiles_list()).unwrap();
+        let statuses: Vec<&str> = data.paths.iter().map(|path| path.status.as_str()).collect();
+        assert_eq!(statuses, ["", "Вкл.", "Вкл.", "Вкл."]);
+        assert_eq!(data.routes_enabled, [true, true, true]);
+        let stopped = crate::fixtures::snapshot_stopped();
+        assert!(screen_42(&stopped, &profiles_list()).is_none());
+    }
+
+    /// «Почему?» на экране 42 открывает шторку 29: YouTube — индекс 3,
+    /// заголовок и заметка — из фикстуры.
+    #[test]
+    fn screen_42_why_target_opens_drawer_29() {
+        let data = screen_42(&crate::fixtures::snapshot(), &profiles_list()).unwrap();
+        let names: Vec<&str> = data
+            .services
+            .iter()
+            .map(|service| service.name.as_str())
+            .collect();
+        assert_eq!(names[3], "YouTube");
+        let mut drawer = WhyDrawer::default();
+        why_open(
+            &mut drawer,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            names[3],
+        );
+        assert!(drawer.open);
+        assert_eq!(drawer.title, "YouTube · почему через VPN?");
+        assert_eq!(
+            drawer.note,
+            "Основной путь через DPI недоступен. Для новых подключений выбран разрешённый резерв."
+        );
+    }
+
+    /// Экран 01 в автоматическом режиме не изменился: reserve=false, статусы
+    /// из фикстуры (включая «правило» в нижнем регистре).
+    #[test]
+    fn screen_01_auto_unchanged_by_reserve() {
+        let data = screen_01(&crate::fixtures::snapshot(), &profiles_list(), None, None).unwrap();
+        assert!(!data.reserve);
+        assert_eq!(data.services[0].status, "Доступно · Авто");
+        assert_eq!(data.services[4].status, "Доступно · правило · только VPN");
+        assert_eq!(data.services[0].status_info.policy, ServicePolicy::Auto);
+        assert_eq!(data.services[4].status_info.policy, ServicePolicy::Rule);
     }
 
     /// Тумблер пути переключается локально; индекс 0 («Напрямую») — no-op.
