@@ -122,7 +122,10 @@ impl AppShared {
     /// Команда: тот же путь, что и intent из UI — CommandGuard (state).
     pub async fn command(&self, intent: Intent) -> CommandOutcome {
         let Some(state) = self.ensure_state().await else {
-            return CommandOutcome::Failed(CoreCallError::Disconnected);
+            return CommandOutcome::Failed {
+                kind: "disconnected".to_string(),
+                message: CoreCallError::Disconnected.to_string(),
+            };
         };
         let outcome = state.apply_intent(intent).await;
         self.log
@@ -203,8 +206,11 @@ pub fn outcome_summary(outcome: &CommandOutcome) -> String {
                 session_state_name(reconciled)
             )
         }
-        CommandOutcome::Failed(error) => {
-            format!("ошибка {}: {}", error.kind(), error)
+        CommandOutcome::Failed { kind, message } => {
+            format!("ошибка {kind}: {message}")
+        }
+        CommandOutcome::Denied { reason } => {
+            format!("отклонено шлюзом: {reason}")
         }
     }
 }
@@ -241,6 +247,17 @@ fn to_state_intent(intent: WireIntent) -> Intent {
             patch,
             expected_config_rev,
         },
+        WireIntent::Call {
+            operation_id,
+            method,
+            params,
+            expected_config_rev,
+        } => Intent::Call {
+            operation_id,
+            method,
+            params,
+            expected_config_rev,
+        },
     }
 }
 
@@ -252,10 +269,8 @@ fn to_wire_outcome(outcome: CommandOutcome) -> WireOutcome {
         CommandOutcome::OutcomeUnknown { reconciled } => WireOutcome::OutcomeUnknown {
             reconciled: session_state_name(&reconciled),
         },
-        CommandOutcome::Failed(error) => WireOutcome::Failed {
-            kind: error.kind().to_string(),
-            message: error.to_string(),
-        },
+        CommandOutcome::Failed { kind, message } => WireOutcome::Failed { kind, message },
+        CommandOutcome::Denied { reason } => WireOutcome::Denied { reason },
     }
 }
 
@@ -342,7 +357,10 @@ mod tests {
             token: "super-secret".into(),
         };
         // Ошибки endpoint/соединения не содержат токен; сводка команды — тоже.
-        let summary = outcome_summary(&CommandOutcome::Failed(CoreCallError::Disconnected));
+        let summary = outcome_summary(&CommandOutcome::Failed {
+            kind: "DISCONNECTED".to_string(),
+            message: CoreCallError::Disconnected.to_string(),
+        });
         assert!(summary.contains("DISCONNECTED"));
         assert!(!summary.contains("super-secret"));
         assert!(!format!("{endpoint:?}").contains("super-secret"));

@@ -6,7 +6,6 @@
 
 use serde_json::{Value, json};
 
-use crate::api::CoreCallError;
 use crate::model::SessionState;
 
 /// Вид команды: ключ guard'а (один переход того же вида за раз).
@@ -62,10 +61,19 @@ pub enum Intent {
         patch: Option<Value>,
         expected_config_rev: Option<u64>,
     },
+    /// Обобщённый вызов метода ядра (ТЗ R5): метод проверяется по белому
+    /// списку [`crate::gateway`], guard — по паре (method, operation_id).
+    Call {
+        operation_id: String,
+        method: String,
+        params: Value,
+        expected_config_rev: Option<u64>,
+    },
 }
 
 impl Intent {
-    /// Вид команды для guard'а; `Refresh` не мутация и guard не требует.
+    /// Вид команды для guard'а; `Refresh` не мутация и guard не требует,
+    /// у `Call` guard отдельный (пара method + operation_id).
     pub fn kind(&self) -> Option<CommandKind> {
         match self {
             Self::StartSession { .. } => Some(CommandKind::Start),
@@ -74,6 +82,7 @@ impl Intent {
             Self::Refresh => None,
             Self::ApplyProfile { .. } => Some(CommandKind::ApplyProfile),
             Self::RespondAction { .. } => Some(CommandKind::RespondAction),
+            Self::Call { .. } => None,
         }
     }
 
@@ -84,12 +93,13 @@ impl Intent {
             | Self::StopSession { operation_id, .. }
             | Self::RestartSession { operation_id, .. }
             | Self::ApplyProfile { operation_id, .. }
-            | Self::RespondAction { operation_id, .. } => Some(operation_id),
+            | Self::RespondAction { operation_id, .. }
+            | Self::Call { operation_id, .. } => Some(operation_id),
             Self::Refresh => None,
         }
     }
 
-    /// Имя метода ядра (registry.json).
+    /// Имя метода ядра (registry.json); у `Call` метод динамический — `None`.
     pub fn method(&self) -> Option<&'static str> {
         match self {
             Self::StartSession { .. } => Some("connection.start"),
@@ -98,6 +108,7 @@ impl Intent {
             Self::Refresh => None,
             Self::ApplyProfile { .. } => Some("profiles.apply"),
             Self::RespondAction { .. } => Some("routing.respond"),
+            Self::Call { .. } => None,
         }
     }
 
@@ -143,6 +154,7 @@ impl Intent {
                 }
                 params
             }
+            Self::Call { params, .. } => params.clone(),
         }
     }
 }
@@ -159,8 +171,11 @@ pub enum CommandOutcome {
     /// Тайм-аут/`OUTCOME_UNKNOWN`/обрыв: команда не отправлена заново;
     /// `reconciled` — состояние сеанса после сверки `state.get`.
     OutcomeUnknown { reconciled: SessionState },
-    /// Иная ошибка ядра.
-    Failed(CoreCallError),
+    /// Иная ошибка ядра: стабильный вид + текст (без секретов).
+    Failed { kind: String, message: String },
+    /// Отклонено шлюзом (ТЗ R5): метод не в белом списке или параметры неверны;
+    /// `reason` — стабильный код [`crate::gateway::DenyReason::as_str`].
+    Denied { reason: String },
 }
 
 /// Единое место генерации `operation_id` мутаций (UUID v4).

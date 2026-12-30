@@ -438,3 +438,202 @@ async fn seq_grows_only_on_snapshot_change() {
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(app.snapshot().await.seq, seq0 + 1);
 }
+
+/// 15) Шлюз (ТЗ R5): успешное чтение возвращает значение ядра.
+#[tokio::test]
+async fn call_read_returns_core_value() {
+    let shared = FakeShared::new();
+    shared
+        .set_outcome(
+            "profiles.list",
+            CallOutcome::Ok(json!({"profiles": [{"id": "default"}]})),
+        )
+        .await;
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+
+    let outcome = app
+        .call(
+            "op-r".to_string(),
+            "profiles.list".to_string(),
+            json!({}),
+            None,
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CommandOutcome::Applied(json!({"profiles": [{"id": "default"}]}))
+    );
+    assert_eq!(shared.call_count("profiles.list").await, 1);
+}
+
+/// 16) Шлюз: чтение неизвестного метода → Denied("method_not_allowed"), ядро не вызывалось.
+#[tokio::test]
+async fn call_read_unknown_method_denied() {
+    let shared = FakeShared::new();
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+
+    let outcome = app
+        .call(
+            "op-r2".to_string(),
+            "bogus.method".to_string(),
+            json!({}),
+            None,
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CommandOutcome::Denied {
+            reason: "method_not_allowed".to_string()
+        }
+    );
+    assert_eq!(shared.call_count("bogus.method").await, 0);
+}
+
+/// 17) Шлюз: команда с устаревшей ревизией → StaleRevision, ядро не вызывалось.
+#[tokio::test]
+async fn call_command_stale_revision_without_core_call() {
+    let shared = FakeShared::new();
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+    assert_eq!(app.snapshot().await.config_rev, Some(5));
+
+    let outcome = app
+        .call(
+            "op-s".to_string(),
+            "connection.start".to_string(),
+            json!({}),
+            Some(4),
+        )
+        .await;
+    assert!(matches!(
+        outcome,
+        CommandOutcome::StaleRevision {
+            config_rev: Some(5)
+        }
+    ));
+    assert_eq!(
+        shared.call_count("connection.start").await,
+        0,
+        "ядро не вызывалось"
+    );
+}
+
+/// 18) Шлюз: команда без operation_id и с не-объектными params → Denied.
+#[tokio::test]
+async fn call_command_validation_denials() {
+    let shared = FakeShared::new();
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+
+    let outcome = app
+        .call(
+            "".to_string(),
+            "connection.start".to_string(),
+            json!({}),
+            Some(5),
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CommandOutcome::Denied {
+            reason: "operation_id_required".to_string()
+        }
+    );
+
+    let outcome = app
+        .call(
+            "op-v".to_string(),
+            "connection.start".to_string(),
+            json!(5),
+            Some(5),
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CommandOutcome::Denied {
+            reason: "invalid_params".to_string()
+        }
+    );
+
+    let outcome = app
+        .call(
+            "op-v".to_string(),
+            "connection.start".to_string(),
+            json!({}),
+            None,
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CommandOutcome::Denied {
+            reason: "invalid_params".to_string()
+        }
+    );
+    assert_eq!(shared.call_count("connection.start").await, 0);
+}
+
+/// 19) Шлюз: повтор той же команды (method + operation_id) в переходе → Busy.
+#[tokio::test]
+async fn call_command_busy_on_same_operation_inflight() {
+    let shared = FakeShared::new();
+    shared
+        .set_delay("connection.start", Duration::from_millis(150))
+        .await;
+    let app = Arc::new(AppState::new(
+        FakeProvider::new(shared.clone()),
+        cfg(20, 10, 40),
+    ));
+    app.start().await.unwrap();
+
+    let first = {
+        let app = Arc::clone(&app);
+        tokio::spawn(async move {
+            app.call(
+                "op-b".to_string(),
+                "connection.start".to_string(),
+                json!({"operation_id": "op-b"}),
+                Some(5),
+            )
+            .await
+        })
+    };
+    wait_until(|| async { shared.call_count("connection.start").await >= 1 }).await;
+
+    let second = app
+        .call(
+            "op-b".to_string(),
+            "connection.start".to_string(),
+            json!({"operation_id": "op-b"}),
+            Some(5),
+        )
+        .await;
+    assert_eq!(second, CommandOutcome::Busy);
+    assert_eq!(shared.call_count("connection.start").await, 1);
+    assert!(matches!(first.await.unwrap(), CommandOutcome::Applied(_)));
+}
+
+/// 20) Шлюз: команда с верной ревизией → Applied; снимок обновлён (state.get повторён).
+#[tokio::test]
+async fn call_command_applied_with_fresh_revision_refreshes_snapshot() {
+    let shared = FakeShared::new();
+    let app = AppState::new(FakeProvider::new(shared.clone()), cfg(20, 10, 40));
+    app.start().await.unwrap();
+    let before = shared.call_count("state.get").await;
+
+    let outcome = app
+        .call(
+            "op-a".to_string(),
+            "connection.start".to_string(),
+            json!({"operation_id": "op-a"}),
+            Some(5),
+        )
+        .await;
+    assert!(matches!(outcome, CommandOutcome::Applied(_)));
+    assert_eq!(shared.call_count("connection.start").await, 1);
+    assert!(
+        shared.call_count("state.get").await > before,
+        "снимок обновлён после команды"
+    );
+}

@@ -27,10 +27,19 @@ async fn setup(
     session_id: u32,
     snapshot: Value,
 ) -> (watch::Sender<Value>, tokio::task::JoinHandle<()>) {
+    setup_with_handler(session_id, snapshot, handler()).await
+}
+
+/// Сервер с заданным обработчиком намерений.
+async fn setup_with_handler(
+    session_id: u32,
+    snapshot: Value,
+    handler: IntentHandler,
+) -> (watch::Sender<Value>, tokio::task::JoinHandle<()>) {
     let (tx, rx) = watch::channel(snapshot);
     let server = PipeServer::bind(session_id).await.unwrap();
     let handle = tokio::spawn(async move {
-        let _ = server.serve(rx, handler()).await;
+        let _ = server.serve(rx, handler).await;
     });
     (tx, handle)
 }
@@ -207,4 +216,83 @@ async fn malformed_json_errors_and_keeps_connection() {
         recv(&mut client).await,
         ServerMessage::Welcome { .. }
     ));
+}
+
+/// 10) intent с Call (ТЗ R5) разбирается, обработчик получает метод; ack несёт value.
+#[tokio::test]
+async fn call_intent_acked_with_value() {
+    let echo_handler: IntentHandler = Arc::new(|intent: Intent| {
+        Box::pin(async move {
+            match intent {
+                Intent::Call { method, params, .. } => Outcome::Applied {
+                    value: json!({"method": method, "params": params}),
+                },
+                _ => Outcome::Busy,
+            }
+        })
+    });
+    let (_tx, _h) = setup_with_handler(900010, json!({"seq": 0}), echo_handler).await;
+    let mut client = PipeClient::connect(900010, TIMEOUT).await.unwrap();
+    client
+        .send_intent(
+            "op-c1",
+            &Intent::Call {
+                operation_id: "op-c1".to_string(),
+                method: "profiles.list".to_string(),
+                params: json!({"x": 1}),
+                expected_config_rev: None,
+            },
+        )
+        .await
+        .unwrap();
+    match recv(&mut client).await {
+        ServerMessage::Ack { id, result } => {
+            assert_eq!(id, "op-c1");
+            assert_eq!(
+                result,
+                Outcome::Applied {
+                    value: json!({"method": "profiles.list", "params": {"x": 1}})
+                }
+            );
+        }
+        other => panic!("ожидался ack, получен {other:?}"),
+    }
+}
+
+/// 11) Outcome::Denied сериализуется в ack с стабильным кодом причины.
+#[tokio::test]
+async fn denied_outcome_serialized_in_ack() {
+    let deny_handler: IntentHandler = Arc::new(|_intent: Intent| {
+        Box::pin(async move {
+            Outcome::Denied {
+                reason: "method_not_allowed".to_string(),
+            }
+        })
+    });
+    let (_tx, _h) = setup_with_handler(900011, json!({"seq": 0}), deny_handler).await;
+    let mut client = PipeClient::connect(900011, TIMEOUT).await.unwrap();
+    client
+        .send_intent(
+            "op-c2",
+            &Intent::Call {
+                operation_id: "op-c2".to_string(),
+                method: "bogus.method".to_string(),
+                params: Value::Null,
+                expected_config_rev: None,
+            },
+        )
+        .await
+        .unwrap();
+    match recv(&mut client).await {
+        ServerMessage::Ack { id, result } => {
+            assert_eq!(id, "op-c2");
+            assert_eq!(
+                result,
+                Outcome::Denied {
+                    reason: "method_not_allowed".to_string()
+                }
+            );
+        }
+        other => panic!("ожидался ack, получен {other:?}"),
+    }
 }

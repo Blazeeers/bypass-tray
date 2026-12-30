@@ -141,6 +141,7 @@ pub fn ack_toast(kind: &str, outcome: &Outcome) -> String {
             format!("Исход неизвестен, сеанс: {reconciled}")
         }
         Outcome::Failed { message, .. } => format!("Ошибка: {message}"),
+        Outcome::Denied { reason } => format!("Отклонено: {reason}"),
     }
 }
 

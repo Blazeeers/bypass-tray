@@ -51,6 +51,16 @@ pub enum Intent {
         #[serde(default)]
         expected_config_rev: Option<u64>,
     },
+    /// Обобщённый вызов метода ядра (ТЗ R5): метод проверяется по белому
+    /// списку в слое состояния; протокол его только перевозит.
+    Call {
+        operation_id: String,
+        method: String,
+        #[serde(default)]
+        params: Value,
+        #[serde(default)]
+        expected_config_rev: Option<u64>,
+    },
 }
 
 /// Действие подтверждения `routing.respond` (значения контракта).
@@ -79,6 +89,10 @@ pub enum Outcome {
     OutcomeUnknown { reconciled: String },
     /// Иная ошибка ядра: стабильный вид + текст (без секретов).
     Failed { kind: String, message: String },
+    /// Отклонено шлюзом (ТЗ R5): метод не в белом списке или параметры
+    /// неверны; `reason` — стабильный код ("method_not_allowed",
+    /// "invalid_params", "operation_id_required").
+    Denied { reason: String },
 }
 
 /// Сообщение сервера UI (welcome/snapshot/ack/error).
@@ -278,6 +292,72 @@ mod tests {
         let message = ServerMessage::Ack {
             id: "op-3".into(),
             result: Outcome::Busy,
+        };
+        let parsed =
+            ServerMessage::from_value(&serde_json::from_str::<Value>(&message.to_frame()).unwrap())
+                .unwrap();
+        assert_eq!(parsed, message);
+    }
+
+    #[test]
+    fn intent_call_roundtrip() {
+        let intent = Intent::Call {
+            operation_id: "op-1".into(),
+            method: "profiles.list".into(),
+            params: json!({"x": 1}),
+            expected_config_rev: Some(5),
+        };
+        let value = serde_json::to_value(&intent).unwrap();
+        assert_eq!(value["type"], "Call");
+        assert_eq!(value["method"], "profiles.list");
+        let back: Intent = serde_json::from_value(value).unwrap();
+        assert_eq!(back, intent);
+    }
+
+    #[test]
+    fn intent_call_defaults_params_and_rev() {
+        let value = json!({
+            "type": "Call",
+            "operation_id": "op-2",
+            "method": "state.get",
+        });
+        let intent: Intent = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            intent,
+            Intent::Call {
+                operation_id: "op-2".into(),
+                method: "state.get".into(),
+                params: Value::Null,
+                expected_config_rev: None,
+            }
+        );
+    }
+
+    #[test]
+    fn intent_call_unknown_method_string_carried_verbatim() {
+        // Белый список — забота слоя состояния; протокол перевозит строку как есть.
+        let intent = Intent::Call {
+            operation_id: "op-3".into(),
+            method: "bogus.method".into(),
+            params: json!({}),
+            expected_config_rev: None,
+        };
+        let back: Intent = serde_json::from_value(serde_json::to_value(&intent).unwrap()).unwrap();
+        assert_eq!(back, intent);
+    }
+
+    #[test]
+    fn outcome_denied_serializes_with_reason() {
+        let outcome = Outcome::Denied {
+            reason: "method_not_allowed".into(),
+        };
+        let value = serde_json::to_value(&outcome).unwrap();
+        assert_eq!(value["type"], "Denied");
+        assert_eq!(value["reason"], "method_not_allowed");
+        // Кадр ack с Denied разбирается обратно.
+        let message = ServerMessage::Ack {
+            id: "op-4".into(),
+            result: outcome,
         };
         let parsed =
             ServerMessage::from_value(&serde_json::from_str::<Value>(&message.to_frame()).unwrap())

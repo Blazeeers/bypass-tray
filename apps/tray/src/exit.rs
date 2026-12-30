@@ -119,8 +119,12 @@ mod tests {
         assert!(!stop_allows_exit(&CommandOutcome::OutcomeUnknown {
             reconciled: SessionState::Running
         }));
-        assert!(!stop_allows_exit(&CommandOutcome::Failed(
-            CoreCallError::Timeout
-        )));
+        assert!(!stop_allows_exit(&CommandOutcome::Failed {
+            kind: "TIMEOUT".to_string(),
+            message: CoreCallError::Timeout.to_string()
+        }));
+        assert!(!stop_allows_exit(&CommandOutcome::Denied {
+            reason: "method_not_allowed".to_string()
+        }));
     }
 }

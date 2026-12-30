@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::api::{ApiProvider, CoreApi, CoreCallError, Event};
 use crate::commands::{CommandKind, CommandOutcome, Intent};
+use crate::gateway::{self, Access, DenyReason};
 use crate::model::{
     CoreViewError, LinkState, ProfileInfo, SessionState, StateSnapshot, semantic_changed,
 };
@@ -114,6 +115,8 @@ struct Mutable<P: ApiProvider> {
     /// Полёт опроса с эпохой: полёт старой эпохи не коалесцируется с новым.
     flight: Option<(u64, Flight)>,
     in_flight: HashSet<CommandKind>,
+    /// Переходы обобщённых вызовов (ТЗ R5): ключ — пара (method, operation_id).
+    in_flight_calls: HashSet<(String, String)>,
     /// Сохранённые `operation_id` мутаций (для сверки).
     operations: HashMap<CommandKind, String>,
     /// Курсор событий: (instance_id, последний seq).
@@ -168,6 +171,7 @@ impl<P: ApiProvider> AppState<P> {
                     snapshot: StateSnapshot::initial(),
                     flight: None,
                     in_flight: HashSet::new(),
+                    in_flight_calls: HashSet::new(),
                     operations: HashMap::new(),
                     event_cursor: None,
                     attempt: 0,
@@ -254,10 +258,27 @@ impl<P: ApiProvider> AppState<P> {
 
     /// Команда с guard'ом: Busy на повтор того же вида, без слепых повторов.
     pub async fn apply_intent(&self, intent: Intent) -> CommandOutcome {
+        // Обобщённый вызов (ТЗ R5): свой guard и валидация по белому списку.
+        let intent = match intent {
+            Intent::Call {
+                operation_id,
+                method,
+                params,
+                expected_config_rev,
+            } => {
+                return self
+                    .call(operation_id, method, params, expected_config_rev)
+                    .await;
+            }
+            other => other,
+        };
         let Some(kind) = intent.kind() else {
             return match self.refresh().await {
                 Ok(()) => CommandOutcome::Applied(json!({})),
-                Err(error) => CommandOutcome::Failed(error),
+                Err(error) => CommandOutcome::Failed {
+                    kind: error.kind().to_string(),
+                    message: error.to_string(),
+                },
             };
         };
         {
@@ -284,7 +305,7 @@ impl<P: ApiProvider> AppState<P> {
             (st.api.clone(), st.epoch)
         };
         let Some(api) = api else {
-            return CommandOutcome::Failed(CoreCallError::Disconnected);
+            return disconnected_failure();
         };
         let mut params = intent.params();
         // connection.* требует expected_config_rev (registry.json) — из последнего снимка.
@@ -299,7 +320,11 @@ impl<P: ApiProvider> AppState<P> {
             }
         }
         let Some(method) = intent.method() else {
-            return CommandOutcome::Failed(CoreCallError::Protocol("намерение без метода".into()));
+            let error = CoreCallError::Protocol("намерение без метода".into());
+            return CommandOutcome::Failed {
+                kind: error.kind().to_string(),
+                message: error.to_string(),
+            };
         };
         let result = api
             .request(method, params, self.core.config.request_timeout)
@@ -337,7 +362,161 @@ impl<P: ApiProvider> AppState<P> {
                         reconciled: self.snapshot().await.session,
                     }
                 }
-                other => CommandOutcome::Failed(other.clone()),
+                other => CommandOutcome::Failed {
+                    kind: other.kind().to_string(),
+                    message: other.to_string(),
+                },
+            },
+        }
+    }
+
+    /// Обобщённый вызов метода ядра (ТЗ R5): белый список [`gateway`] —
+    /// единственный барьер. Чтение — без guard'а; команда — guard по паре
+    /// (method, operation_id) + сверка ревизии до вызова ядра.
+    pub async fn call(
+        &self,
+        operation_id: String,
+        method: String,
+        params: Value,
+        expected_config_rev: Option<u64>,
+    ) -> CommandOutcome {
+        let access = match gateway::classify(&method) {
+            Some(access) => access,
+            None => {
+                return CommandOutcome::Denied {
+                    reason: DenyReason::MethodNotAllowed.as_str().to_string(),
+                };
+            }
+        };
+        match access {
+            Access::Read => self.call_read(&method, params).await,
+            Access::Command => {
+                self.call_command(operation_id, &method, params, expected_config_rev)
+                    .await
+            }
+        }
+    }
+
+    async fn call_read(&self, method: &str, params: Value) -> CommandOutcome {
+        let deny = gateway::validate_read(method)
+            .err()
+            .or_else(|| gateway::validate_params(&params).err());
+        if let Some(reason) = deny {
+            return CommandOutcome::Denied {
+                reason: reason.as_str().to_string(),
+            };
+        }
+        let api = {
+            let st = self.core.state.lock().await;
+            st.api.clone()
+        };
+        let Some(api) = api else {
+            return disconnected_failure();
+        };
+        match api
+            .request(method, params, self.core.config.request_timeout)
+            .await
+        {
+            Ok(value) => CommandOutcome::Applied(value),
+            Err(error) => read_failure(&error),
+        }
+    }
+
+    async fn call_command(
+        &self,
+        operation_id: String,
+        method: &str,
+        params: Value,
+        expected_config_rev: Option<u64>,
+    ) -> CommandOutcome {
+        let deny = gateway::validate_command(method, &operation_id, expected_config_rev)
+            .err()
+            .or_else(|| gateway::validate_params(&params).err());
+        if let Some(reason) = deny {
+            return CommandOutcome::Denied {
+                reason: reason.as_str().to_string(),
+            };
+        }
+        // Ревизия из последнего снимка: не совпадает (и известна) — ядро не
+        // вызываем, перечитываем состояние и отдаём текущую ревизию.
+        {
+            let st = self.core.state.lock().await;
+            if let (Some(expected), Some(current)) = (expected_config_rev, st.snapshot.config_rev)
+                && expected != current
+            {
+                drop(st);
+                let _ = self.refresh().await;
+                return CommandOutcome::StaleRevision {
+                    config_rev: self.snapshot().await.config_rev,
+                };
+            }
+        }
+        let key = (method.to_string(), operation_id);
+        {
+            let mut st = self.core.state.lock().await;
+            if st.in_flight_calls.contains(&key) {
+                return CommandOutcome::Busy;
+            }
+            st.in_flight_calls.insert(key.clone());
+        }
+        let outcome = self.send_call(method, params).await;
+        {
+            let mut st = self.core.state.lock().await;
+            st.in_flight_calls.remove(&key);
+        }
+        outcome
+    }
+
+    async fn send_call(&self, method: &str, params: Value) -> CommandOutcome {
+        let (api, epoch) = {
+            let st = self.core.state.lock().await;
+            (st.api.clone(), st.epoch)
+        };
+        let Some(api) = api else {
+            return disconnected_failure();
+        };
+        let result = api
+            .request(method, params, self.core.config.request_timeout)
+            .await;
+        // Обрыв/смена поколения в момент ожидания: не повторяем, сверяемся.
+        let epoch_changed = {
+            let st = self.core.state.lock().await;
+            st.epoch != epoch
+        };
+        if epoch_changed {
+            let _ = self.refresh().await;
+            return CommandOutcome::OutcomeUnknown {
+                reconciled: self.snapshot().await.session,
+            };
+        }
+        match result {
+            Ok(value) => {
+                // Успех: обновляем снимок (тот же механизм, что и у опроса).
+                let _ = self.refresh().await;
+                CommandOutcome::Applied(value)
+            }
+            Err(error) => match &error {
+                CoreCallError::Rpc { code, .. } if *code == protocol::rpc::CODE_STALE_REVISION => {
+                    let _ = self.refresh().await;
+                    CommandOutcome::StaleRevision {
+                        config_rev: self.snapshot().await.config_rev,
+                    }
+                }
+                CoreCallError::Timeout
+                | CoreCallError::Disconnected
+                | CoreCallError::Rpc {
+                    code: protocol::rpc::CODE_OUTCOME_UNKNOWN,
+                    ..
+                } => {
+                    let _ = self.refresh().await;
+                    CommandOutcome::OutcomeUnknown {
+                        reconciled: self.snapshot().await.session,
+                    }
+                }
+                other => CommandOutcome::Failed {
+                    kind: other.kind().to_string(),
+                    message: other.to_string(),
+                },
             },
         }
     }
@@ -673,6 +852,27 @@ fn apply_state<P: ApiProvider>(st: &mut Mutable<P>, value: &Value) {
 fn bump(snapshot: &mut StateSnapshot, before: &StateSnapshot) {
     if semantic_changed(snapshot, before) {
         snapshot.seq += 1;
+    }
+}
+
+/// Обрыв соединения до вызова ядра: стабильный код для UI.
+fn disconnected_failure() -> CommandOutcome {
+    CommandOutcome::Failed {
+        kind: "disconnected".to_string(),
+        message: CoreCallError::Disconnected.to_string(),
+    }
+}
+
+/// Ошибка чтения: тайм-аут/обрыв — стабильные коды ТЗ R5, прочее — вид ошибки.
+fn read_failure(error: &CoreCallError) -> CommandOutcome {
+    let kind = match error {
+        CoreCallError::Timeout => "timeout".to_string(),
+        CoreCallError::Disconnected => "disconnected".to_string(),
+        other => other.kind().to_string(),
+    };
+    CommandOutcome::Failed {
+        kind,
+        message: error.to_string(),
     }
 }
 

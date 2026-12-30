@@ -9,6 +9,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R2 | 644211d73aff01a539aa2931ec245db5d12515c2 | Qwen Code CLI | DONE | Cargo.toml (uuid в workspace.dependencies), Cargo.lock, crates/state/{Cargo.toml,README.md,src/{lib,api,model,machine,commands,fake,live}.rs,tests/app_state.rs}, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked | fmt: 0; clippy: 0; test: 42 passed (14 state + 16 core-client + 12 protocol), 0 failed; build release: 0 | P3: apps/tray — каркас, подключённый к AppState (LiveCoreApi + endpoint.json) |
 | R3 | b57e109 | Qwen Code CLI | DONE | Cargo.toml (apps/tray в members, rt-multi-thread и windows-sys в workspace.dependencies), Cargo.lock, crates/ipc-bridge/{Cargo.toml,src/{lib,protocol,session,bridge}.rs,tests/pipe.rs}, apps/tray/{Cargo.toml,src/{main,args,menu,exit,log,win32,app}.rs}, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked | fmt: 0; clippy: 0; test: 87 passed (28 tray + 17 ipc-bridge + 14 state + 16 core-client + 12 protocol), 0 failed; build release: 0; cargo tree -p tray: нет slint/winit/wgpu; tray.exe --smoke: «SMOKE OK pid=31256 pipe=\\.\pipe\bypass-tray-ui-1», код 0 | P4: apps/ui — Slint UI (клиент pipe, снимки, намерения); экран выбора выхода; свой .ico для трея |
 | R4 | 1ed1bb4 | Qwen Code CLI | DONE | Cargo.toml (apps/ui в members), Cargo.lock, apps/ui/{Cargo.toml,build.rs,README.md,ui/{palette.slint,app.slint},src/{main,args,model,pipe,theme,log,single_instance}.rs}, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked | fmt: 0; clippy: 0; test: 108 passed (21 ui + 28 tray + 17 ipc-bridge + 14 state + 16 core-client + 12 protocol), 0 failed; build release: 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; cargo tree -p ui: один backend (winit), рендереры software+femtovg | P4/P5: 48 экранов Атласа по parity.csv; полный UI01 (схема, сервисы, «Почему?») |
+| R5 | f9ec15c | Qwen Code CLI | DONE | crates/state/src/{gateway.rs(lib.rs,commands.rs,machine.rs)}, crates/state/tests/app_state.rs, crates/ipc-bridge/src/protocol.rs, crates/ipc-bridge/tests/pipe.rs, apps/tray/src/{app.rs,exit.rs}, apps/ui/src/model.rs (одна ветка ack_toast), docs/migration/status.md | cargo fmt --all; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500 | fmt: 0; clippy: 0; test: 127 passed (27 state + 23 ipc-bridge + 28 tray + 21 ui + 12 protocol + 16 core-client), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=31680 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0 | P6: экраны Атласа на шлюзе Call (данные 48 экранов); живой проход с ядром |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -67,3 +68,21 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   (runtime трея многопоточный: pipe-сервер + состояние + опрос).
 - Токен не логируется: журнал получает только готовые сообщения; `EndpointInfo`
   маскирует токен в Debug (тест `endpoint_token_never_logged`).
+
+Примечания к R5:
+
+- `CommandOutcome::Failed(CoreCallError)` заменён на `Failed { kind, message }`
+  (ТЗ §3 требует `Failed { kind: "timeout" }` / `{ kind: "disconnected" }` для
+  чтений); exhaustive-матчи поправлены в state/tray/ui. `Denied { reason }`
+  добавлен в `CommandOutcome` и wire-`Outcome`; `PROTOCOL_VERSION` не повышен.
+- Валидация params (`Value::Null` | `Value::Object`) — отдельная функция
+  `gateway::validate_params`: сигнатуры `validate_read`/`validate_command` из ТЗ
+  params не содержат; вызывается из `AppState::call` вместе с ними.
+- Guard `Call` — пара (method, operation_id) в отдельном множестве
+  `in_flight_calls` (у `CommandKind`-guard'а ключ — вид команды, для динамического
+  метода он не подходит). Сверка ревизии — до вызова ядра, по `config_rev`
+  последнего снимка (тест 17: ядро не вызывалось).
+- Белый список — единственный барьер (`gateway.rs`); `modules.credentials.get`
+  и `events.subscribe` в него не входят. Расширение — только по registry.json.
+- `apps/ui/src/model.rs`: одна ветка `Outcome::Denied` в `ack_toast` —
+  exhaustive-матч, без правки не собирается; поведение UI не менялось.
