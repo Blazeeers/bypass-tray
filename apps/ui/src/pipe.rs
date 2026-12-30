@@ -72,6 +72,11 @@ pub enum QueuedIntent {
     SettingsPatch15 {
         patch: Value,
     },
+    /// `settings.patch` шторки 29 (ТЗ R38): правило сервиса в
+    /// `routing_profiles`; ревизия снимка — для сверки шлюзом.
+    WhyRule {
+        patch: Value,
+    },
     /// Перечитывание read-метода после сохранения (ТЗ R12/A6).
     Query(String),
     /// `updater.check` экрана 17 (ТЗ R24): ручная проверка обновлений.
@@ -130,6 +135,14 @@ pub struct Shared {
     /// исчезновения 170 мс (корень держится видимым это время).
     pub compare: model::CompareDrawer,
     pub compare_close_at: Option<std::time::Instant>,
+    /// Шторка 29 «YouTube · почему через VPN?» (ТЗ R38): состояние и
+    /// локальная форма; `why_close_at` — момент закрытия для анимации
+    /// исчезновения 170 мс.
+    pub why: model::WhyDrawer,
+    pub why_close_at: Option<std::time::Instant>,
+    /// Шторка 29: «Повторить» — ожидание ответа `reachability.status`
+    /// (время «Последняя проверка» ставится по моменту ответа).
+    pub why_retry_pending: bool,
     /// Экран 04 (ТЗ R12): локальная форма и последнее сохранённое состояние,
     /// признак изменений, ожидание ответа `settings.patch` (Busy) и баннер
     /// устаревшей ревизии (STALE_REVISION).
@@ -458,6 +471,10 @@ async fn client_peek(
                             // Экран 36 (ТЗ R32): тост/переход/баннер ставит
                             // vpn_prompt_ack по виду действия; общий тост не нужен.
                             model::vpn_prompt_ack(&mut shared.lock().unwrap(), &result);
+                        } else if kind == "WhyRule" {
+                            // Шторка 29 (ТЗ R38): закрытие/баннер/тост ставит
+                            // why_ack; общий тост не нужен.
+                            model::why_ack(&mut shared.lock().unwrap(), &result);
                         } else {
                             shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                         }
@@ -487,6 +504,19 @@ async fn client_peek(
                                 shared.screen27_checked_at =
                                     Some(model::format_clock_secs_local(secs));
                                 shared.toast = "Проверено".to_string();
+                            }
+                            // Шторка 29 (ТЗ R38): «Повторить» — время
+                            // «Последняя проверка» ставится по моменту ответа.
+                            if query.method == "reachability.status"
+                                && shared.why_retry_pending
+                            {
+                                shared.why_retry_pending = false;
+                                let secs = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_secs();
+                                shared.why.last_check = model::format_clock_secs_local(secs);
+                                shared.toast = model::WHY_CHECKED_TOAST.to_string();
                             }
                             // «Обновить список» экрана 08: тост по итогу
                             // запроса modules.list.
@@ -664,6 +694,7 @@ async fn drain_intents(
             QueuedIntent::ApplyProfile(_) => "ApplyProfile",
             QueuedIntent::SettingsPatch { .. } => "SettingsPatch",
             QueuedIntent::SettingsPatch15 { .. } => "SettingsPatch15",
+            QueuedIntent::WhyRule { .. } => "WhyRule",
             QueuedIntent::UpdaterCheck => "UpdaterCheck",
             QueuedIntent::RespondAction { .. } => "RespondAction",
             QueuedIntent::Query(_) => "Query",
@@ -693,17 +724,10 @@ async fn drain_intents(
             },
             // Контракт settings.patch: operation_id, patch и ревизия внутри
             // params; ревизия снимка — для сверки шлюзом до вызова ядра.
-            QueuedIntent::SettingsPatch { patch } | QueuedIntent::SettingsPatch15 { patch } => {
-                Intent::Call {
-                    operation_id: id.clone(),
-                    method: "settings.patch".to_string(),
-                    params: serde_json::json!({
-                        "operation_id": id,
-                        "patch": patch,
-                        "expected_config_rev": expected_rev,
-                    }),
-                    expected_config_rev: Some(expected_rev),
-                }
+            QueuedIntent::SettingsPatch { patch }
+            | QueuedIntent::SettingsPatch15 { patch }
+            | QueuedIntent::WhyRule { patch } => {
+                call_wire("settings.patch", patch, expected_rev, id.clone())
             }
             // Контракт `updater.check`: params пустые (operation_id необязателен),
             // operation_id и ревизия — на уровне намерения (ТЗ R24).
@@ -728,6 +752,21 @@ async fn drain_intents(
             .pending
             .insert(id.clone(), kind.to_string());
         client.send_intent(&id, &wire).await?;
+    }
+}
+
+/// Wire-намерение `settings.patch` (ТЗ R12/R22/R38): operation_id, patch и
+/// ревизия внутри params; ревизия — на уровне намерения для сверки шлюзом.
+pub fn call_wire(method: &str, patch: Value, expected_rev: u64, operation_id: String) -> Intent {
+    Intent::Call {
+        operation_id: operation_id.clone(),
+        method: method.to_string(),
+        params: serde_json::json!({
+            "operation_id": operation_id,
+            "patch": patch,
+            "expected_config_rev": expected_rev,
+        }),
+        expected_config_rev: Some(expected_rev),
     }
 }
 

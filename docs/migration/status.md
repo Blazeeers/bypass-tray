@@ -42,6 +42,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R35 | e4d35ef | Qwen Code CLI | DONE | apps/ui/src/{traffic.rs (новый),model,pipe,main,capture,fixtures}.rs, apps/ui/ui/app.slint, apps/ui/{Cargo.toml,README.md}, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 25 (dark+light), регрессия 01/02/24/28 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint:4816); test: 316 passed (193 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=32480 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 25` (dark+light) и регрессия 01/02/24/28: «CAPTURE OK … 1360x900», код 0; capture 26 — экран не реализован (код 2) | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; тултип наведения (400 мс) и анимация линии 140 мс не реализованы (у `Path` команды — строковое свойство, анимации нет) |
 | R36 | 439dd58 | Qwen Code CLI | DONE | apps/ui/src/{traffic,model,pipe,main,capture,fixtures}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 26 (dark+light), регрессия 01/25 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint:4824); test: 326 passed (203 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=3484 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 26` (dark+light) и регрессия 01/25: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; Esc-сброс выбора — после фокуса строки кликом (FocusScope), табуляция по строкам не реализована |
 | R37 | 9086fe4 | Qwen Code CLI | DONE | apps/ui/src/{model,pipe,main,capture,fixtures}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md, docs/core-gaps.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 27 (dark+light), регрессия 01/25/26/10 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint:4836); test: 332 passed (209 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=37804 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 27` (dark+light) и регрессия 01/25/26/10: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; шаги разбора — фикстура до появления `explain`/`steps` в ответе ядра (docs/core-gaps) |
+| R38 | b4e9677 | Qwen Code CLI | DONE | apps/ui/src/{model,pipe,main,capture,fixtures}.rs, apps/ui/ui/{app,components}.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --workspace --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 29 (dark+light), регрессия 01/03/04/05/37 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint:4836); test: 342 passed (219 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=12500 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 29` (dark+light) и регрессия 01/03/04/05/37: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; возврат фокуса на «Почему?» — после закрытия шторки (на ссылке нет FocusScope); тело правила — граница FIXTURE экрана |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -540,3 +541,33 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   «Сохранить» всегда активна (флаг изменений ведётся в модели, но не
   блокирует кнопку); заметка про события Windows — внутри левой панели
   (в эталоне её нет).
+
+Примечания к R38:
+
+- Шторка 29 открывается ссылкой «Почему?» на карточке YouTube экрана 01;
+  остальные сервисы — как прежде, тост «Скоро». Фон не кликабелен: затемнение
+  ловит клик и закрывает шторку (= «Отмена», выбор отбрасывается); Esc — там же.
+- «Применить» шлёт `settings.patch` (`QueuedIntent::WhyRule`, wire через
+  `call_wire`) только при изменении способа относительно сохранённого и когда
+  способ разрешён профилем (A4: «Только VPN» — без прямого пути и прямой пробы,
+  «Без VPN» — без VPN); иначе — закрытие без отправки либо тост «Способ не
+  разрешён профилем». Тело — правило сервиса в `routing_profiles`
+  (name/domains/method); полный lossless-словарь профилей экран не собирает —
+  граница FIXTURE экрана. `operation_id` и `expected_config_rev` — как у
+  остальных команд (ревизия снимка).
+- Ack: `Applied` — закрытие и тост «Правило сохранено»; `StaleRevision` —
+  баннер «Профиль изменён в другом окне», перечитывание `settings.get`/
+  `state.get` без слепого повтора, кнопка «Прочитать заново»; `Busy` — кнопки
+  заблокированы; `Failed`/`Denied` — баннер с ошибкой.
+- «Только до конца сеанса» не предлагается без подтверждённой поддержки ядром
+  (фикстура `temp_rules: false`, инвариант A3); список мест сохранения —
+  `model::why_save_modes`.
+- «Повторить» — Query `reachability.status` (белый список чтения); время
+  «Последняя проверка» ставится по моменту ответа, тост «Проверено»; без
+  связи — время с часа системы, как у экрана 27.
+- Отклонения от эталона 29.png: ширина шторки 350 DIP (ТЗ; UI.csv для панели
+  29 указывает 470 DIP, как у шторки 05); затемнение 55% (у SideDrawer R33 по
+  умолчанию 45% — добавлены свойства `overlay-opacity` и `show-close`,
+  регрессия 37 цела); возврат фокуса на «Почему?» не реализован (на ссылке
+  нет FocusScope); высота акцент-блока — по preferred-height текста (Rectangle
+  в layout растягивается по stretch).

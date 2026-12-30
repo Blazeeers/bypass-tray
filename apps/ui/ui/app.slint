@@ -8767,6 +8767,50 @@ component Screen27 inherits Rectangle {
     }
 }
 
+// Поле-выбор шторки 29 (ТЗ R38): вложенная панель 40 DIP, рамка 1,
+// скругление 10, справа треугольник «▼»; клик — циклическая смена.
+component WhySelect inherits Rectangle {
+    in property <bool> dark;
+    in property <string> value;
+    callback picked();
+    width: 150px;
+    height: Palette.field-height;
+    border-radius: Palette.radius-control;
+    background: dark ? Palette.dark-inset : Palette.light-inset;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        alignment: LayoutAlignment.start;
+        Text {
+            text: root.value;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "▼";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        clicked => { root.picked(); }
+    }
+}
+
+// Строка-разделитель шторки 29: линия 1 DIP по цвету рамки.
+component WhyDivider inherits Rectangle {
+    in property <bool> dark;
+    height: 1px;
+    background: dark ? Palette.dark-border : Palette.light-border;
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -8848,6 +8892,26 @@ export component AppShell inherits Window {
     in property <[CompareItem]> compare-items: [];
     callback compare-request();
     callback compare-close-request();
+    // Шторка 29 «YouTube · почему через VPN?» (ТЗ R38): открыта/закрыта,
+    // удержание видимости на время анимации исчезновения, анимация
+    // (уменьшенное движение — false), тексты и признаки формы.
+    in property <bool> why-open: false;
+    in property <bool> why-closing: false;
+    in property <bool> why-animate: true;
+    in property <string> why-title: "";
+    in property <string> why-note: "";
+    in property <string> why-connection: "";
+    in property <string> why-save-mode: "";
+    in property <string> why-last-check: "";
+    in property <bool> why-submitting: false;
+    in property <string> why-banner: "";
+    in property <bool> why-stale: false;
+    callback why-connection-picked();
+    callback why-save-picked();
+    callback why-retry();
+    callback why-apply();
+    callback why-cancel();
+    callback why-reread();
     // Мастер «Создать профиль» (ТЗ R25, экраны 19–22): черновик в свойствах.
     in property <bool> show-wizard: false;
     in property <int> wz-step: 0;
@@ -9852,6 +9916,134 @@ export component AppShell inherits Window {
             }
         }
         close => { root.compare-close-request(); }
+    }
+    // Шторка 29 «YouTube · почему через VPN?» (ТЗ R38): поверх затемнённого
+    // экрана 01 (~55%); акцент-блок, два поля-выбора, «Повторить» и нижний
+    // ряд «Отмена»/«Применить»; Esc/фон = «Отмена» (выбор отбрасывается).
+    SideDrawer {
+        dark: root.dark;
+        open: root.why-open;
+        closing: root.why-closing;
+        animate: root.why-animate;
+        overlay-opacity: 0.55;
+        show-close: false;
+        title: root.why-title;
+        VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 14px;
+            Rectangle {
+                vertical-stretch: 0;
+                // Высота — по контенту: Rectangle без фиксированной высоты
+                // в layout растягивается (stretch), поэтому preferred-height.
+                height: why-note-text.preferred-height + 24px;
+                border-radius: 12px;
+                border-width: Palette.border-width;
+                border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                background: dark ? Palette.dark-inset : Palette.light-inset;
+                VerticalLayout {
+                    padding: 12px;
+                    why-note-text := Text {
+                        text: root.why-note;
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.space-between;
+                Text {
+                    text: "Как подключаться";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                WhySelect {
+                    dark: root.dark;
+                    value: root.why-connection;
+                    picked => { root.why-connection-picked(); }
+                }
+            }
+            WhyDivider { dark: root.dark; }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.space-between;
+                Text {
+                    text: "Сохранить правило";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                WhySelect {
+                    dark: root.dark;
+                    value: root.why-save-mode;
+                    picked => { root.why-save-picked(); }
+                }
+            }
+            WhyDivider { dark: root.dark; }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.space-between;
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: "Последняя проверка";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: root.why-last-check;
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                    }
+                }
+                ActionButton {
+                    text: "Повторить";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    clicked => { root.why-retry(); }
+                }
+            }
+            if root.why-banner != "" : StateBanner {
+                text: root.why-banner;
+                dark: root.dark;
+                tone: 2;
+            }
+            if root.why-stale : ActionButton {
+                text: "Прочитать заново";
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.why-reread(); }
+            }
+            HorizontalLayout {
+                alignment: LayoutAlignment.end;
+                spacing: 12px;
+                ActionButton {
+                    text: "Отмена";
+                    dark: root.dark;
+                    outlined: true;
+                    clicked => { root.why-cancel(); }
+                }
+                ActionButton {
+                    text: "Применить";
+                    dark: root.dark;
+                    primary: true;
+                    blocked: root.why-submitting;
+                    clicked => { root.why-apply(); }
+                }
+            }
+        }
+        close => { root.why-cancel(); }
     }
     // Выбор темы интерфейса (экран 14): применяется сразу.
     Modal {

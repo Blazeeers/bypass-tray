@@ -292,6 +292,22 @@ pub fn apply_compare(ui: &AppShell, drawer: &model::CompareDrawer) {
     ui.set_compare_items(slint::ModelRc::from(items.as_slice()));
 }
 
+/// Данные шторки 29 «YouTube · почему через VPN?» из модели в свойства
+/// Slint (capture и опрос).
+pub fn apply_why(ui: &AppShell, drawer: &model::WhyDrawer) {
+    ui.set_why_title(drawer.title.clone().into());
+    ui.set_why_note(drawer.note.clone().into());
+    ui.set_why_connection(
+        model::WHY_CONNECTIONS[drawer.connection.min(model::WHY_CONNECTIONS.len() - 1)].into(),
+    );
+    let modes = model::why_save_modes(drawer.temp_rules);
+    ui.set_why_save_mode(modes[drawer.save_mode.min(modes.len() - 1)].into());
+    ui.set_why_last_check(drawer.last_check.clone().into());
+    ui.set_why_submitting(drawer.submitting);
+    ui.set_why_banner(drawer.banner.clone().into());
+    ui.set_why_stale(drawer.stale);
+}
+
 /// Данные мастера 19–22 из черновика в свойства Slint (capture и опрос).
 pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usize>) {
     ui.set_wz_step(draft.step.index() as i32);
@@ -1371,9 +1387,107 @@ fn main() {
     ui.on_service_check(move |_| {
         shared_soon.lock().unwrap().toast = "Скоро".to_string();
     });
-    let shared_soon = Arc::clone(&shared);
-    ui.on_service_why(move |_| {
-        shared_soon.lock().unwrap().toast = "Скоро".to_string();
+    // Экран 01 (ТЗ R38): «Почему?» на карточке YouTube открывает шторку
+    // «YouTube · почему через VPN?»; остальные сервисы — тост «Скоро».
+    let shared_why = Arc::clone(&shared);
+    ui.on_service_why(move |index| {
+        let mut shared = shared_why.lock().unwrap();
+        let services = fixtures::screen_01()["services"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let name = services
+            .get(index.max(0) as usize)
+            .and_then(|service| service["name"].as_str())
+            .unwrap_or_default();
+        if name == "YouTube" {
+            model::why_open(
+                &mut shared.why,
+                &fixtures::screen_01_youtube_dpi_down(),
+                "youtube",
+                "YouTube",
+            );
+            shared.why_close_at = None;
+        } else {
+            shared.toast = "Скоро".to_string();
+        }
+    });
+    // Шторка 29 (ТЗ R38): поля-выборы циклические; «Повторить» перечитывает
+    // `reachability.status`; «Применить» шлёт settings.patch только при
+    // изменении и разрешённом способе; «Отмена»/Esc/фон — без отправки.
+    let shared_why = Arc::clone(&shared);
+    ui.on_why_connection_picked(move || {
+        let mut shared = shared_why.lock().unwrap();
+        if shared.why.open {
+            shared.why.connection = (shared.why.connection + 1) % model::WHY_CONNECTIONS.len();
+        }
+    });
+    let shared_why = Arc::clone(&shared);
+    ui.on_why_save_picked(move || {
+        let mut shared = shared_why.lock().unwrap();
+        if shared.why.open {
+            let modes = model::why_save_modes(shared.why.temp_rules);
+            shared.why.save_mode = (shared.why.save_mode + 1) % modes.len();
+        }
+    });
+    let shared_why = Arc::clone(&shared);
+    ui.on_why_retry(move || {
+        let mut shared = shared_why.lock().unwrap();
+        if !shared.why.open {
+            return;
+        }
+        if shared.pipe_connected {
+            shared.why_retry_pending = true;
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("reachability.status".to_string()));
+        } else {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            shared.why.last_check = model::format_clock_secs_local(secs);
+            shared.toast = model::WHY_CHECKED_TOAST.to_string();
+        }
+    });
+    let shared_why = Arc::clone(&shared);
+    ui.on_why_apply(move || {
+        let mut shared = shared_why.lock().unwrap();
+        if !shared.why.open || shared.why.submitting {
+            return;
+        }
+        let profile_id = shared
+            .snapshot
+            .as_ref()
+            .and_then(|value| value["profile"]["id"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        match model::why_apply(&shared.why, &profile_id) {
+            model::WhyApply::NoChange => {
+                model::why_close(&mut shared.why);
+                shared.why_close_at = Some(std::time::Instant::now());
+            }
+            model::WhyApply::Denied => {
+                shared.toast = model::WHY_DENIED_TOAST.to_string();
+            }
+            model::WhyApply::Send(patch) => {
+                shared.why.submitting = true;
+                shared.queue.push_back(QueuedIntent::WhyRule { patch });
+            }
+        }
+    });
+    let shared_why = Arc::clone(&shared);
+    ui.on_why_cancel(move || {
+        let mut shared = shared_why.lock().unwrap();
+        model::why_close(&mut shared.why);
+        shared.why_close_at = Some(std::time::Instant::now());
+    });
+    let shared_why = Arc::clone(&shared);
+    ui.on_why_reread(move || {
+        let mut shared = shared_why.lock().unwrap();
+        if shared.why.open {
+            model::why_reread(&mut shared);
+        }
     });
     // Переключатель вида экрана 01 (ТЗ R35/R36/R37): «Схема» — экран 01,
     // «Трафик» — экран 25, «Таблица» — экран 26, «Разбор» — экран 27.
@@ -2825,6 +2939,26 @@ fn main() {
                 ui.set_compare_open(shared.compare.open);
                 ui.set_compare_closing(closing);
                 ui.set_compare_animate(shared.settings.motion_idx != 2);
+                // Шторка 29 (ТЗ R38): с модалками не стекается — при открытом
+                // диалоге закрывается; видимость держится 170 мс после
+                // закрытия; уменьшенное движение — без анимации.
+                if shared.welcome.visible
+                    || shared.exit.open
+                    || shared.link_lost.open
+                    || shared.vpn_prompt.open
+                {
+                    model::why_close(&mut shared.why);
+                }
+                let why_closing = shared
+                    .why_close_at
+                    .is_some_and(|at| at.elapsed() < Duration::from_millis(170));
+                if !why_closing {
+                    shared.why_close_at = None;
+                }
+                apply_why(&ui, &shared.why);
+                ui.set_why_open(shared.why.open);
+                ui.set_why_closing(why_closing);
+                ui.set_why_animate(shared.settings.motion_idx != 2);
                 // Навигация (R8): вкладки раздела и экран.
                 let nav = &shared.nav;
                 ui.set_current_section(nav.section as i32);

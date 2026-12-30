@@ -58,6 +58,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "26"
             | "27"
             | "28"
+            | "29"
             | "33"
             | "34"
             | "35"
@@ -619,6 +620,28 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_28(&ui, &model::screen_28_fixture());
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "29" => {
+            // Экран 29 «YouTube · почему через VPN?» (ТЗ R38): экран 01 в
+            // состоянии «Для YouTube недоступен путь через DPI» + открытая
+            // шторка (эталон 29.png — статичный кадр, анимация выключена).
+            nav.set_section(0);
+            let snapshot = fixtures::snapshot();
+            let profiles_list = fixtures::data()["profiles.list"].clone();
+            ui.set_show_01(true);
+            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+                crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
+                ui.set_disable_text(model::disable_scope_text(&data.paths).into());
+            }
+            let fixture = fixtures::screen_01_youtube_dpi_down();
+            ui.set_caption(fixture["caption"].as_str().unwrap_or_default().into());
+            ui.set_info_text(fixture["info"].as_str().unwrap_or_default().into());
+            ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+            let mut drawer = model::WhyDrawer::default();
+            model::why_open(&mut drawer, &fixture, "youtube", "YouTube");
+            crate::apply_why(&ui, &drawer);
+            ui.set_why_open(true);
+            ui.set_why_animate(false);
+        }
         "19" | "20" | "21" | "22" => {
             // Мастер «Создать профиль» (ТЗ R25): шаг по id цели, черновик —
             // состояние по умолчанию (эталон 19–22.png).
@@ -685,7 +708,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26"
-        | "27" | "28" | "33" | "34" | "35" | "36" | "37" | "38" | "40" | "14" | "18" => {
+        | "27" | "28" | "29" | "33" | "34" | "35" | "36" | "37" | "38" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

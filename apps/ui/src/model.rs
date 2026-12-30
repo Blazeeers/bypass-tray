@@ -597,6 +597,200 @@ pub fn compare_drawer() -> CompareDrawer {
     drawer
 }
 
+// ---- Шторка 29 «YouTube · почему через VPN?» (ТЗ R38) ----
+// Локальная форма: выбор способа подключения и место сохранения правила;
+// «Применить» шлёт `settings.patch` (правило сервиса в `routing_profiles`)
+// только при изменении и разрешённом способе; временные правила «до конца
+// сеанса» не предлагаются без подтверждённой поддержки ядром (A3).
+
+/// Способы подключения в шторке 29 (порядок как в ТЗ).
+pub const WHY_CONNECTIONS: [&str; 5] = [
+    "Автоматически",
+    "Напрямую",
+    "Без VPN",
+    "Только VPN",
+    "Мост Telegram",
+];
+
+/// Ключи способов в правиле `routing_profiles` (форма правила — как в ядре:
+/// name/domains/method).
+pub const WHY_METHOD_KEYS: [&str; 5] = ["auto", "direct", "no_vpn", "vpn", "tgws"];
+
+/// Место сохранения правила: копия профиля (всегда) и сеанс (A3 — только
+/// при подтверждённой поддержке ядром).
+pub const WHY_SAVE_COPY: &str = "В копии профиля";
+pub const WHY_SAVE_SESSION: &str = "Только до конца сеанса";
+
+/// Баннер устаревшей ревизии и тосты шторки 29.
+pub const WHY_STALE_BANNER: &str = "Профиль изменён в другом окне";
+pub const WHY_SAVED_TOAST: &str = "Правило сохранено";
+pub const WHY_CHECKED_TOAST: &str = "Проверено";
+pub const WHY_DENIED_TOAST: &str = "Способ не разрешён профилем";
+
+/// Шторка 29 (ТЗ R38): открыта/закрыта, сервис и тексты из фикстуры,
+/// локальная форма (`connection`/`save_mode` и сохранённые значения для
+/// `dirty`), время последней проверки, отправка в полёте, баннер и
+/// устаревшая ревизия.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WhyDrawer {
+    pub open: bool,
+    pub service_id: String,
+    pub title: String,
+    pub note: String,
+    pub connection: usize,
+    pub saved_connection: usize,
+    pub save_mode: usize,
+    pub saved_save_mode: usize,
+    pub last_check: String,
+    pub submitting: bool,
+    pub banner: String,
+    pub stale: bool,
+    /// Ядро/профиль подтверждает временные правила (A3): иначе режим
+    /// «Только до конца сеанса» недоступен.
+    pub temp_rules: bool,
+}
+
+/// Доступные места сохранения правила: сеанс — только при подтверждении.
+pub fn why_save_modes(temp_rules: bool) -> Vec<&'static str> {
+    if temp_rules {
+        vec![WHY_SAVE_COPY, WHY_SAVE_SESSION]
+    } else {
+        vec![WHY_SAVE_COPY]
+    }
+}
+
+/// Открыть шторку: тексты и время проверки — из фикстуры экрана 01 в
+/// состоянии «Для YouTube недоступен путь через DPI»; `display` — имя
+/// сервиса для заголовка.
+pub fn why_open(drawer: &mut WhyDrawer, fixture: &Value, service_id: &str, display: &str) {
+    *drawer = WhyDrawer {
+        open: true,
+        service_id: service_id.to_string(),
+        title: format!("{display} · почему через VPN?"),
+        note: fixture["note"].as_str().unwrap_or_default().to_string(),
+        last_check: fixture["last_check"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        temp_rules: fixture["temp_rules"].as_bool().unwrap_or(false),
+        ..Default::default()
+    };
+}
+
+/// Изменения формы относительно сохранённых значений.
+pub fn why_dirty(drawer: &WhyDrawer) -> bool {
+    drawer.connection != drawer.saved_connection || drawer.save_mode != drawer.saved_save_mode
+}
+
+/// Способ разрешён профилем (A4): «Только VPN» запрещает прямой путь и
+/// прямую пробу, «Без VPN» запрещает VPN; остальные — без ограничений.
+pub fn why_method_allowed(profile_id: &str, connection: usize) -> bool {
+    match profile_id {
+        "tolko-vpn" => matches!(connection, 0 | 3 | 4),
+        "bez-vpn" => connection != 3,
+        _ => true,
+    }
+}
+
+/// Итог «Применить» шторки 29: без изменений — закрытие без отправки;
+/// способ не разрешён — тост; иначе одна команда `settings.patch` с
+/// правилом сервиса (черновик формы правила — name/domains/method).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhyApply {
+    NoChange,
+    Denied,
+    Send(Value),
+}
+
+/// Тело `settings.patch` шторки 29: правило сервиса в `routing_profiles`
+/// активного профиля (форма правила — как в ядре; экран не собирает
+/// полный lossless-словарь профилей — граница FIXTURE-экрана).
+pub fn why_patch(profile_id: &str, drawer: &WhyDrawer) -> Value {
+    json!({
+        "routing_profiles": {
+            profile_id: {
+                "rules": [{
+                    "name": drawer.service_id,
+                    "domains": [format!("{}.example.com", drawer.service_id)],
+                    "method": WHY_METHOD_KEYS[drawer.connection.min(WHY_METHOD_KEYS.len() - 1)],
+                }]
+            }
+        }
+    })
+}
+
+pub fn why_apply(drawer: &WhyDrawer, profile_id: &str) -> WhyApply {
+    if !why_dirty(drawer) {
+        return WhyApply::NoChange;
+    }
+    if !why_method_allowed(profile_id, drawer.connection) {
+        return WhyApply::Denied;
+    }
+    WhyApply::Send(why_patch(profile_id, drawer))
+}
+
+/// Закрыть шторку: изменённый выбор отбрасывается (форма — сохранённая).
+pub fn why_close(drawer: &mut WhyDrawer) {
+    drawer.open = false;
+    drawer.connection = drawer.saved_connection;
+    drawer.save_mode = drawer.saved_save_mode;
+    drawer.submitting = false;
+    drawer.banner.clear();
+    drawer.stale = false;
+}
+
+/// Ack `settings.patch` шторки 29: `Applied` — закрытие с тостом;
+/// `StaleRevision` — баннер и перечитывание без слепого повтора; `Busy` —
+/// кнопки остаются заблокированными; `Failed`/`Denied` — баннер с ошибкой.
+pub fn why_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
+    if !shared.why.open {
+        return;
+    }
+    match outcome {
+        Outcome::Applied { .. } => {
+            why_close(&mut shared.why);
+            shared.toast = WHY_SAVED_TOAST.to_string();
+        }
+        Outcome::StaleRevision { .. } => {
+            shared.why.submitting = false;
+            shared.why.stale = true;
+            shared.why.banner = WHY_STALE_BANNER.to_string();
+            shared
+                .queue
+                .push_back(crate::pipe::QueuedIntent::Query("settings.get".to_string()));
+            shared
+                .queue
+                .push_back(crate::pipe::QueuedIntent::Query("state.get".to_string()));
+        }
+        Outcome::Busy => {}
+        Outcome::Failed { message, .. } => {
+            shared.why.submitting = false;
+            shared.why.banner = format!("Ошибка: {message}");
+        }
+        Outcome::Denied { reason } => {
+            shared.why.submitting = false;
+            shared.why.banner = format!("Отклонено: {reason}");
+        }
+        Outcome::OutcomeUnknown { reconciled } => {
+            shared.why.submitting = false;
+            shared.why.banner = format!("Исход неизвестен, сеанс: {reconciled}");
+        }
+    }
+}
+
+/// «Прочитать заново» после устаревшей ревизии: баннер снят, перечитывание
+/// настроек и состояния в очереди (без повтора команды).
+pub fn why_reread(shared: &mut crate::pipe::Shared) {
+    shared.why.stale = false;
+    shared.why.banner.clear();
+    shared
+        .queue
+        .push_back(crate::pipe::QueuedIntent::Query("settings.get".to_string()));
+    shared
+        .queue
+        .push_back(crate::pipe::QueuedIntent::Query("state.get".to_string()));
+}
+
 /// Модалка «Подробнее» шаблона экрана 03: заголовок, описание и текст
 /// «Что изменится» из каталога; индекс вне каталога — пустые строки.
 pub fn template_modal_03(index: usize) -> (String, String, String) {
@@ -7027,5 +7221,221 @@ mod tests {
         let (section, tab, source) = explain_events_nav();
         assert_eq!((section, tab), (3, 1));
         assert_eq!(EventSource10::ALL[source - 1].label(), "Маршрутизация");
+    }
+
+    /// Фикстура экрана 01 для шторки 29: подпись и инфополоса как в ТЗ.
+    #[test]
+    fn why_fixture_texts_match_task() {
+        let fixture = crate::fixtures::screen_01_youtube_dpi_down();
+        assert_eq!(
+            fixture["caption"].as_str().unwrap(),
+            "Для YouTube недоступен путь через DPI"
+        );
+        assert_eq!(
+            fixture["info"].as_str().unwrap(),
+            "YouTube → VPN · основной путь недоступен. Для новых соединений выбран резерв."
+        );
+        assert!(!fixture["temp_rules"].as_bool().unwrap());
+    }
+
+    /// Шторка 29 открывается с текстами фикстуры; без подтверждённой
+    /// поддержки временных правил (A3) доступно только «В копии профиля».
+    #[test]
+    fn why_open_fixture_texts_and_save_modes() {
+        let fixture = crate::fixtures::screen_01_youtube_dpi_down();
+        let mut drawer = WhyDrawer::default();
+        why_open(&mut drawer, &fixture, "youtube", "YouTube");
+        assert!(drawer.open);
+        assert_eq!(drawer.title, "YouTube · почему через VPN?");
+        assert_eq!(
+            drawer.note,
+            "Основной путь через DPI недоступен. Для новых подключений выбран разрешённый резерв."
+        );
+        assert_eq!(drawer.last_check, "14:32:18");
+        assert_eq!(why_save_modes(drawer.temp_rules), vec![WHY_SAVE_COPY]);
+        assert!(!why_dirty(&drawer));
+    }
+
+    /// «Применить» без изменений не шлёт команду.
+    #[test]
+    fn why_apply_without_change_sends_nothing() {
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        assert_eq!(why_apply(&shared.why, "povsednevny"), WhyApply::NoChange);
+        assert!(shared.queue.is_empty());
+    }
+
+    /// С изменением — одна команда `settings.patch`: правило сервиса в
+    /// `routing_profiles`; wire несёт operation_id и expected_config_rev.
+    #[test]
+    fn why_apply_with_change_sends_one_command_with_rev_and_op() {
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        shared.why.connection = 3; // «Только VPN»
+        let WhyApply::Send(patch) = why_apply(&shared.why, "povsednevny") else {
+            panic!("изменённый способ шлёт команду");
+        };
+        assert_eq!(
+            patch["routing_profiles"]["povsednevny"]["rules"][0]["method"],
+            "vpn"
+        );
+        assert_eq!(
+            patch["routing_profiles"]["povsednevny"]["rules"][0]["name"],
+            "youtube"
+        );
+        let wire = crate::pipe::call_wire("settings.patch", patch, 12, "op-1".to_string());
+        let value = serde_json::to_value(&wire).unwrap();
+        assert_eq!(value["type"], "Call");
+        assert_eq!(value["method"], "settings.patch");
+        assert_eq!(value["operation_id"], "op-1");
+        assert_eq!(value["expected_config_rev"], 12);
+        assert_eq!(value["params"]["expected_config_rev"], 12);
+        assert_eq!(value["params"]["operation_id"], "op-1");
+    }
+
+    /// StaleRevision: баннер «Профиль изменён в другом окне», перечитывание
+    /// в очереди, без повторной отправки команды.
+    #[test]
+    fn why_stale_banner_without_resend() {
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        shared.why.connection = 1;
+        shared.why.submitting = true;
+        why_ack(
+            &mut shared,
+            &Outcome::StaleRevision {
+                config_rev: Some(13),
+            },
+        );
+        assert!(shared.why.open);
+        assert!(shared.why.stale);
+        assert_eq!(shared.why.banner, WHY_STALE_BANNER);
+        assert!(!shared.why.submitting);
+        assert!(
+            shared
+                .queue
+                .iter()
+                .all(|intent| matches!(intent, crate::pipe::QueuedIntent::Query(_)))
+        );
+        assert_eq!(shared.queue.len(), 2);
+        why_reread(&mut shared);
+        assert!(!shared.why.stale);
+        assert!(shared.why.banner.is_empty());
+    }
+
+    /// «Только до конца сеанса» появляется только при подтверждённой
+    /// поддержке ядром; выбор цикличется внутри доступных режимов.
+    #[test]
+    fn why_session_mode_requires_confirmation() {
+        assert_eq!(why_save_modes(false), vec![WHY_SAVE_COPY]);
+        assert_eq!(why_save_modes(true), vec![WHY_SAVE_COPY, WHY_SAVE_SESSION]);
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        shared.why.save_mode = 1; // вне списка без подтверждения
+        shared.why.save_mode =
+            (shared.why.save_mode + 1) % why_save_modes(shared.why.temp_rules).len();
+        assert_eq!(shared.why.save_mode, 0);
+    }
+
+    /// «Отмена» закрывает шторку и отбрасывает изменённый выбор.
+    #[test]
+    fn why_cancel_discards_dirty_choice() {
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        shared.why.connection = 4;
+        assert!(why_dirty(&shared.why));
+        why_close(&mut shared.why);
+        assert!(!shared.why.open);
+        assert_eq!(shared.why.connection, 0);
+        assert!(!why_dirty(&shared.why));
+    }
+
+    /// Ack `Applied` закрывает шторку с тостом «Правило сохранено».
+    #[test]
+    fn why_ack_applied_closes_with_toast() {
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        shared.why.connection = 2;
+        shared.why.submitting = true;
+        why_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.why.open);
+        assert!(!shared.why.submitting);
+        assert_eq!(shared.toast, WHY_SAVED_TOAST);
+    }
+
+    /// Busy оставляет кнопки заблокированными; Failed — баннер с ошибкой.
+    #[test]
+    fn why_ack_busy_and_failed() {
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        shared.why.submitting = true;
+        why_ack(&mut shared, &Outcome::Busy);
+        assert!(shared.why.submitting);
+        why_ack(
+            &mut shared,
+            &Outcome::Failed {
+                kind: "timeout".to_string(),
+                message: "ядро не ответило".to_string(),
+            },
+        );
+        assert!(!shared.why.submitting);
+        assert_eq!(shared.why.banner, "Ошибка: ядро не ответило");
+    }
+
+    /// Способ не разрешён профилем (A4): «Только VPN» запрещает прямой путь
+    /// и прямую пробу, «Без VPN» — VPN; «Применить» не шлёт команду.
+    #[test]
+    fn why_method_allowed_by_profile() {
+        assert!(why_method_allowed("povsednevny", 1));
+        assert!(why_method_allowed("povsednevny", 3));
+        assert!(!why_method_allowed("tolko-vpn", 1));
+        assert!(!why_method_allowed("tolko-vpn", 2));
+        assert!(why_method_allowed("tolko-vpn", 3));
+        assert!(!why_method_allowed("bez-vpn", 3));
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        shared.why.connection = 1;
+        assert_eq!(why_apply(&shared.why, "tolko-vpn"), WhyApply::Denied);
+        assert!(shared.queue.is_empty());
     }
 }
