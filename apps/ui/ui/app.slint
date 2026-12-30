@@ -3475,7 +3475,8 @@ export component AppShell inherits Window {
             HorizontalLayout {
                 padding-left: 40px;
                 padding-right: 40px;
-                spacing: 24px;
+                spacing: 12px;
+                cross-axis-alignment: center;
                 Logo {
                     dark: root.dark;
                     bg: dark ? Palette.dark-bg : Palette.light-bg;
@@ -3488,6 +3489,10 @@ export component AppShell inherits Window {
                     font-weight: 600;
                     vertical-alignment: center;
                 }
+                // Зазор имя→навигация 48 DIP по тексту: 12+8+12 spacing + 16 отступ плашки.
+                Rectangle {
+                    width: 8px;
+                }
                 for s[idx] in root.sections : NavItem {
                     dark: root.dark;
                     text: s;
@@ -3497,7 +3502,7 @@ export component AppShell inherits Window {
                 Rectangle {
                     horizontal-stretch: 1;
                 }
-                StatusChip { text: root.link-chip; dark: root.dark; }
+                StatusChip { text: root.link-chip; dark: root.dark; chip-height: 28px; }
             }
         }
         // Второй ряд 56 DIP: вкладки текущего раздела.

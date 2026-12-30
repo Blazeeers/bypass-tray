@@ -21,7 +21,8 @@ export component StatusChip inherits Rectangle {
     in property <string> text;
     in property <bool> dark;
     in property <color> dot: dark ? Palette.dark-accent : Palette.light-accent;
-    height: 32px;
+    in property <length> chip-height: 32px;
+    height: root.chip-height;
     width: chipLabel.preferred-width + 44px;
     border-radius: Palette.radius-control;
     background: dark ? Palette.dark-inset : Palette.light-inset;
@@ -33,6 +34,7 @@ export component StatusChip inherits Rectangle {
         padding-right: 14px;
         spacing: 8px;
         alignment: LayoutAlignment.center;
+        cross-axis-alignment: center;
         Rectangle {
             background: root.dot;
             width: 8px;
