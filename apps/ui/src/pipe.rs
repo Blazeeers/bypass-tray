@@ -106,6 +106,17 @@ pub enum QueuedIntent {
         path: String,
         on: bool,
     },
+    /// `transfer.analyze` диалога 45 (ТЗ R45): чтение файла переноса;
+    /// путь — соглашение UI (файлового диалога нет), ответ — в кэш чтений.
+    TransferAnalyze {
+        path: String,
+    },
+    /// `transfer.restore` диалога 45 (ТЗ R45): восстановление из копии;
+    /// operation_id навешивается шлюзом, ревизия — на уровне намерения.
+    TransferRestore {
+        import_id: String,
+        expected_config_rev: u64,
+    },
 }
 
 /// Общее состояние потока pipe и потока Slint.
@@ -289,6 +300,9 @@ pub struct Shared {
     /// Диалог 44 «Создать сценарий» (ТЗ R44): форма поверх экрана 28;
     /// хранение локальное (scenarios.json); сетевых команд нет.
     pub new_scenario: model::NewScenarioForm,
+    /// Диалог 45 «Проверка резервной копии» (ТЗ R45): отчёт `transfer.analyze`,
+    /// замена сервера, отправка `transfer.restore` и баннер итога.
+    pub backup_check: model::BackupCheckDialog,
     /// Экран 33 «Добро пожаловать» (ТЗ R29): состояние модалки первого
     /// запуска; видимость ставит проверка `first_run`, отметка пишется
     /// в `ui-first-run.json`; сетевых команд нет.
@@ -526,6 +540,10 @@ async fn client_peek(
                             // Экран 41 (ТЗ R41): тост/баннер ставит routes_ack;
                             // общий тост не нужен.
                             model::routes_ack(&mut shared.lock().unwrap(), &result);
+                        } else if kind == "TransferRestore" {
+                            // Диалог 45 (ТЗ R45): закрытие/баннер/тост ставит
+                            // backup_ack; общий тост не нужен.
+                            model::backup_ack(&mut shared.lock().unwrap(), &result);
                         } else {
                             shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                         }
@@ -541,6 +559,11 @@ async fn client_peek(
                                 if let QueryOutcome::Ok { value } = &result {
                                     traffic_ingest(&mut shared, value);
                                 }
+                            }
+                            // Диалог 45 (ТЗ R45): ответ `transfer.analyze` —
+                            // отчёт в диалог, чтение снято (ошибка — баннер).
+                            if query.method == "transfer.analyze" {
+                                model::backup_analyze_result(&mut shared, &result);
                             }
                             // Экран 27 (ТЗ R37): «Повторить» — время
                             // «Проверено» ставится по моменту ответа.
@@ -736,6 +759,26 @@ async fn drain_intents(
             client.send_query(&id, &method, &Value::Null).await?;
             continue;
         }
+        // Диалог 45 (ТЗ R45): `transfer.analyze` — чтение с параметром
+        // `path` (путь — соглашение UI); ответ уходит в кэш и в диалог.
+        if let QueuedIntent::TransferAnalyze { path } = intent {
+            let id = query_id(counter);
+            pending.insert(
+                id.clone(),
+                PendingQuery {
+                    method: "transfer.analyze".to_string(),
+                    sent_at: Instant::now(),
+                },
+            );
+            client
+                .send_query(
+                    &id,
+                    "transfer.analyze",
+                    &serde_json::json!({ "path": path }),
+                )
+                .await?;
+            continue;
+        }
         let id = state::new_operation_id();
         let kind = match &intent {
             QueuedIntent::StartSession => "StartSession",
@@ -750,6 +793,8 @@ async fn drain_intents(
             QueuedIntent::UpdaterCheck => "UpdaterCheck",
             QueuedIntent::RespondAction { .. } => "RespondAction",
             QueuedIntent::RoutesApply { .. } => "RoutesApply",
+            QueuedIntent::TransferRestore { .. } => "TransferRestore",
+            QueuedIntent::TransferAnalyze { .. } => "TransferAnalyze",
             QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
@@ -809,6 +854,15 @@ async fn drain_intents(
             } => respond_wire(action, &token, expected_config_rev, id.clone()),
             QueuedIntent::RoutesApply { path, on } => {
                 routes_wire(&path, on, expected_rev, id.clone())
+            }
+            // Диалог 45 (ТЗ R45): восстановление из копии; `import_id` —
+            // соглашение UI (ответ analyze), ревизия — на уровне намерения.
+            QueuedIntent::TransferRestore {
+                import_id,
+                expected_config_rev,
+            } => transfer_restore_wire(&import_id, expected_config_rev, id.clone()),
+            QueuedIntent::TransferAnalyze { .. } => {
+                unreachable!("TransferAnalyze обработан выше как чтение")
             }
             QueuedIntent::Query(_) => unreachable!("Query обработан выше"),
         };
@@ -870,6 +924,22 @@ pub fn routes_wire(path: &str, on: bool, expected_rev: u64, operation_id: String
             "expected_config_rev": expected_rev,
             "path": path,
             "on": on,
+        }),
+        expected_config_rev: Some(expected_rev),
+    }
+}
+
+/// Wire-намерение `transfer.restore` (ТЗ R45): `import_id` и ревизия
+/// обязательны по контракту; `import_id` — ответ `transfer.analyze`
+/// (соглашение UI, docs/core-gaps).
+pub fn transfer_restore_wire(import_id: &str, expected_rev: u64, operation_id: String) -> Intent {
+    Intent::Call {
+        operation_id: operation_id.clone(),
+        method: "transfer.restore".to_string(),
+        params: serde_json::json!({
+            "operation_id": operation_id,
+            "expected_config_rev": expected_rev,
+            "import_id": import_id,
         }),
         expected_config_rev: Some(expected_rev),
     }
@@ -1065,6 +1135,21 @@ mod tests {
         assert_eq!(value["params"]["expected_config_rev"], 12);
         assert_eq!(value["params"]["path"], "Обход DPI");
         assert_eq!(value["params"]["on"], false);
+    }
+
+    /// Wire-намерение `transfer.restore` (ТЗ R45): метод, `import_id`,
+    /// operation_id и ревизия в кадре.
+    #[test]
+    fn transfer_restore_wire_carries_import_id_and_rev() {
+        let intent = transfer_restore_wire("op-import", 12, "op-9".to_string());
+        let value = serde_json::to_value(&intent).unwrap();
+        assert_eq!(value["type"], "Call");
+        assert_eq!(value["method"], "transfer.restore");
+        assert_eq!(value["operation_id"], "op-9");
+        assert_eq!(value["expected_config_rev"], 12);
+        assert_eq!(value["params"]["operation_id"], "op-9");
+        assert_eq!(value["params"]["expected_config_rev"], 12);
+        assert_eq!(value["params"]["import_id"], "op-import");
     }
 
     /// Wire-намерение `routing.respond` (ТЗ R32): тип, действие, токен и

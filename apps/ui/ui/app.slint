@@ -8425,6 +8425,264 @@ component CreateScenarioDialog inherits FocusScope {
     }
 }
 
+// Диалог 45 «Проверка резервной копии» (ТЗ R45, эталон 45.png): поверх
+// затемнённого экрана 16 «Перенос» (~55%). Клик по фону и Esc — отмена без
+// отправки; «Восстановить» — primary только когда восстановление доступно
+// (замена сервера выбрана, если сервер отсутствовал).
+component BackupCheckDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> profiles-caption;
+    in property <string> appearance-note;
+    in property <bool> missing: false;
+    in property <string> missing-caption;
+    in property <bool> blocked: false;
+    in property <bool> ready: false;
+    in property <string> block-note;
+    in property <bool> submitting: false;
+    in property <bool> analyzing: false;
+    in property <string> banner;
+    in property <bool> picker-open;
+    in property <[string]> servers;
+    callback cancel();
+    callback recheck();
+    callback restore();
+    callback pick-server();
+    callback server-picked(int);
+    callback picker-close();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc закрывает пикер, иначе модалку без отправки.
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            if (root.picker-open) {
+                root.picker-close();
+            } else {
+                root.cancel();
+            }
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону — отмена.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+        TouchArea {
+            clicked => { root.cancel(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 45.png (~550 DIP); в ТЗ R45 указано
+                // ~420 — расхождение в пользу эталона (как в R29–R44).
+                width: 545px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Проверка резервной копии";
+                VerticalLayout {
+                    spacing: 0;
+                    // Заголовок 19 Semibold.
+                    VerticalLayout {
+                        padding-bottom: 12px;
+                        Text {
+                            text: "Проверка резервной копии";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                    }
+                    // Строки отчёта: 15 Semibold + 13 вторичным, разделитель
+                    // 1 DIP после каждой.
+                    VerticalLayout {
+                        spacing: 0;
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "Профили";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.profiles-caption;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    VerticalLayout {
+                        spacing: 0;
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "Оформление";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.appearance-note;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    // Отсутствующий сервер: справа outlined «Выбрать».
+                    VerticalLayout {
+                        spacing: 0;
+                        HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 8px;
+                            // Кнопка «Выбрать» — у правого края строки.
+                            alignment: LayoutAlignment.space-between;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                Text {
+                                    text: "Отсутствующий сервер";
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: root.missing-caption;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 13px;
+                                }
+                            }
+                            if root.missing : ActionButton {
+                                text: "Выбрать";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 32px;
+                                clicked => { root.pick-server(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    // Вложенный блок с accent-рамкой: неразрешённые ссылки.
+                    if root.blocked : Rectangle {
+                        height: 16px;
+                        background: transparent;
+                    }
+                    if root.blocked : Rectangle {
+                        border-radius: 12px;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        VerticalLayout {
+                            padding: 12px;
+                            Text {
+                                text: "Неразрешённые ссылки не будут применены.";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if root.banner != "" : Rectangle {
+                        height: 16px;
+                        background: transparent;
+                    }
+                    if root.banner != "" : StateBanner {
+                        text: root.banner;
+                        dark: root.dark;
+                        tone: 2;
+                    }
+                    // Пояснение недоступного восстановления.
+                    if root.block-note != "" : VerticalLayout {
+                        padding-top: 12px;
+                        Text {
+                            text: root.block-note;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    // Низ: справа outlined «Отмена», primary «Восстановить»
+                    // (когда доступно) рядом с ней и outlined «Проверить
+                    // заново» справа.
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Отмена";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.cancel(); }
+                        }
+                        if root.ready : ActionButton {
+                            text: root.submitting ? "Восстанавливаем…" : "Восстановить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.submitting;
+                            clicked => { root.restore(); }
+                        }
+                        ActionButton {
+                            text: "Проверить заново";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            blocked: root.analyzing || root.submitting;
+                            clicked => { root.recheck(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Пикер серверов-замен: список узлов либо «Пропустить сервер» при
+    // пустом списке (отказ кэша connection.nodes).
+    Modal {
+        title: "Замена сервера";
+        open: root.picker-open;
+        dark: root.dark;
+        if root.servers.length > 0 : VerticalLayout {
+            spacing: 8px;
+            for s[idx] in root.servers : ActionButton {
+                text: s;
+                dark: root.dark;
+                clicked => { root.server-picked(idx); }
+            }
+        }
+        if root.servers.length == 0 : VerticalLayout {
+            spacing: 0px;
+            ActionButton {
+                text: "Пропустить сервер";
+                dark: root.dark;
+                clicked => { root.picker-close(); }
+            }
+        }
+        close-requested => { root.picker-close(); }
+    }
+}
+
 // Модалка 38 «Добавить исключение» (ТЗ R34, эталон 38.png): поверх
 // затемнённого шага 20 мастера; валидация до записи (A4/P4), конфликт с
 // существующим правилом — warn-подсказка и primary «Открыть правило».
@@ -9842,6 +10100,21 @@ export component AppShell inherits Window {
     in property <string> cs-error: "";
     in property <bool> cs-picker-open: false;
     in property <[string]> cs-programs: [];
+    // Диалог 45 «Проверка резервной копии» (ТЗ R45): поверх экрана 16;
+    // замена сервера — мини-список; «Восстановить» — только когда доступно.
+    in property <bool> bc-open: false;
+    in property <string> bc-profiles-caption: "";
+    in property <string> bc-appearance-note: "";
+    in property <bool> bc-missing: false;
+    in property <string> bc-missing-caption: "";
+    in property <bool> bc-blocked: false;
+    in property <bool> bc-ready: false;
+    in property <string> bc-block-note: "";
+    in property <bool> bc-submitting: false;
+    in property <bool> bc-analyzing: false;
+    in property <string> bc-banner: "";
+    in property <bool> bc-picker-open: false;
+    in property <[string]> bc-servers: [];
     // Экран 33 «Добро пожаловать» (ТЗ R29): модалка первого запуска.
     in property <bool> welcome-visible: false;
     in property <bool> welcome-autostart: false;
@@ -10107,6 +10380,12 @@ export component AppShell inherits Window {
     callback cs-browse();
     callback cs-pick(int);
     callback cs-picker-close();
+    callback bc-cancel();
+    callback bc-recheck();
+    callback bc-restore();
+    callback bc-pick-server();
+    callback bc-server-picked(int);
+    callback bc-picker-close();
     callback welcome-close-later();
     callback welcome-go-home();
     callback welcome-open-picker();
@@ -11274,5 +11553,29 @@ export component AppShell inherits Window {
         browse => { root.cs-browse(); }
         pick(idx) => { root.cs-pick(idx); }
         picker-close => { root.cs-picker-close(); }
+    }
+    // Экран 45 (ТЗ R45): поверх всех слоёв — «Проверка резервной копии»
+    // поверх экрана 16; клик по фону и Esc — отмена без отправки.
+    BackupCheckDialog {
+        dark: root.dark;
+        open: root.bc-open;
+        profiles-caption: root.bc-profiles-caption;
+        appearance-note: root.bc-appearance-note;
+        missing: root.bc-missing;
+        missing-caption: root.bc-missing-caption;
+        blocked: root.bc-blocked;
+        ready: root.bc-ready;
+        block-note: root.bc-block-note;
+        submitting: root.bc-submitting;
+        analyzing: root.bc-analyzing;
+        banner: root.bc-banner;
+        picker-open: root.bc-picker-open;
+        servers: root.bc-servers;
+        cancel => { root.bc-cancel(); }
+        recheck => { root.bc-recheck(); }
+        restore => { root.bc-restore(); }
+        pick-server => { root.bc-pick-server(); }
+        server-picked(idx) => { root.bc-server-picked(idx); }
+        picker-close => { root.bc-picker-close(); }
     }
 }

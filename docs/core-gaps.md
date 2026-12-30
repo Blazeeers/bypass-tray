@@ -63,3 +63,11 @@
 | Пробел | Источник (метод/событие, ядро 69307ae) | Обход клиентом |
 |---|---|---|
 | Создание копии профиля в контракте не описано: есть `profiles.apply` (применить существующий id) и `profiles.list`, метода `profiles.create`/`profiles.copy` в реестре нет | registry.json (profiles.apply: op_type=mutate, params operation_id/expected_config_rev/profile_id); gateway allow-list (crates/state/src/gateway.rs) | «Создать копию» шлёт один Call `profiles.apply` с новым `profile_id` (копия) и `copy_of` — источник (соглашение UI); встроенный шаблон не перезаписывается вслепую; при отсутствии метода в живом ядре команда вернёт ошибку, UI покажет баннер |
+
+## Миграция на Rust — пробел, зафиксированный при построении экрана 45 «Проверка резервной копии»
+
+| Пробел | Источник (метод/событие, ядро 69307ae) | Обход клиентом |
+|---|---|---|
+| Формат ответа `transfer.analyze` не задокументирован (registry: params `path`; схема ответа в docs/api.md нет): полей «профили/оформление/отсутствующий сервер/неразрешённые ссылки» в контракте нет | registry.json (transfer.analyze: op_type=read, params path); docs/api.md; docs/contract-report.md | Модель мапит известные поля ответа, отсутствующие берёт из фикстуры 45; ответ без ключей отчёта — целиком фикстура; путь файла и содержимое копии в UI не показываются и не логируются |
+| `transfer.restore` требует `import_id`, но в потоке UI (analyze → restore) шага `transfer.import` нет; источник `import_id` не описан | registry.json (transfer.restore: params import_id/operation_id/expected_config_rev); gateway allow-list (crates/state/src/gateway.rs) | `import_id` берётся из ответа `transfer.analyze`, если поле есть; иначе пустой; команда шлётся один раз с operation_id и ревизией снимка |
+| Выбор файла копии: файловый диалог в инфраструктуре UI отсутствует, метода контракта под него нет | apps/ui (файловых диалогов нет); registry.json (transfer.analyze: path обязателен) | «Выбрать файл...» использует путь-соглашение фикстуры 45 (`transfer-backup.bypasstray`); чтение `transfer.analyze` шлётся с этим путём в params |

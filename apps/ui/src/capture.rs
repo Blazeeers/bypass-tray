@@ -72,6 +72,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "42"
             | "43"
             | "44"
+            | "45"
             | "14"
             | "18"
     ) {
@@ -457,6 +458,26 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_create_scenario(&ui, &form);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "45" => {
+            // Экран 45 «Проверка резервной копии» (ТЗ R45): экран 16 в
+            // фикстуре + модалка с отчётом analyze (эталон 45.png);
+            // анимация выключена (статичный кадр).
+            nav.set_section(4);
+            nav.set_tab(2);
+            ui.set_show_16(true);
+            crate::apply_screen_16(&ui, &model::screen_16_data(&model::Screen16Form::default()));
+            let dialog = model::BackupCheckDialog {
+                open: true,
+                report: Some(model::backup_report_from(&fixtures::screen_45())),
+                ..Default::default()
+            };
+            let servers: Vec<String> = model::BACKUP_SERVERS
+                .iter()
+                .map(|name| name.to_string())
+                .collect();
+            crate::apply_backup_check(&ui, &dialog, &servers);
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         "02" => {
             nav.set_section(0);
             nav.set_tab(1);
@@ -804,7 +825,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26"
         | "27" | "28" | "29" | "30" | "31" | "33" | "34" | "35" | "36" | "37" | "38" | "40"
-        | "41" | "42" | "43" | "44" | "14" | "18" => {
+        | "41" | "42" | "43" | "44" | "45" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

@@ -325,6 +325,48 @@ pub fn apply_rule_preview(ui: &AppShell, dialog: &model::RulePreviewDialog) {
     ui.set_rule_preview_banner(dialog.banner.clone().into());
 }
 
+/// Данные диалога 45 «Проверка резервной копии» из модели в свойства Slint
+/// (capture и опрос); серверы-замены — из кэша/фикстуры.
+pub fn apply_backup_check(ui: &AppShell, dialog: &model::BackupCheckDialog, servers: &[String]) {
+    ui.set_bc_open(dialog.open);
+    let (add, unchanged, note) = match &dialog.report {
+        Some(report) => (
+            report.profiles_add,
+            report.profiles_unchanged,
+            report.appearance_note.clone(),
+        ),
+        None => (0, 0, String::new()),
+    };
+    ui.set_bc_profiles_caption(
+        format!("Добавить {add}, оставить {unchanged} без изменений").into(),
+    );
+    ui.set_bc_appearance_note(note.into());
+    ui.set_bc_missing(
+        dialog
+            .report
+            .as_ref()
+            .and_then(|report| report.missing_server.as_ref())
+            .is_some(),
+    );
+    ui.set_bc_missing_caption(model::backup_missing_caption(dialog).into());
+    ui.set_bc_blocked(
+        dialog
+            .report
+            .as_ref()
+            .map(|report| !report.blocked_links.is_empty())
+            .unwrap_or(false),
+    );
+    ui.set_bc_ready(model::backup_ready(dialog));
+    ui.set_bc_block_note(model::backup_block_note(dialog).into());
+    ui.set_bc_submitting(dialog.submitting);
+    ui.set_bc_analyzing(dialog.analyzing);
+    ui.set_bc_banner(dialog.banner.clone().into());
+    ui.set_bc_picker_open(dialog.picker_open);
+    let servers: Vec<slint::SharedString> =
+        servers.iter().map(|name| name.as_str().into()).collect();
+    ui.set_bc_servers(servers.as_slice().into());
+}
+
 /// Данные диалога 30 «Переход на игровой профиль» из модели в свойства
 /// Slint (capture и опрос).
 pub fn apply_profile_switch(ui: &AppShell, dialog: &model::ProfileSwitchDialog) {
@@ -3006,9 +3048,9 @@ fn main() {
     });
 
     // Экран 16 (ТЗ R23): переключатели разделов копии — локальная форма;
-    // «Создать копию» и «Выбрать файл...» — тост «Скоро» (FIXTURE): у
-    // контрактного `transfer.export` нет параметра разделов, а `path`
-    // обязателен при отложенном файловом диалоге (экран 45).
+    // «Создать копию» — тост «Скоро» (FIXTURE): у контрактного
+    // `transfer.export` нет параметра разделов; «Выбрать файл...» —
+    // диалог 45 «Проверка резервной копии» (ТЗ R45).
     let shared_s16 = Arc::clone(&shared);
     ui.on_s16_toggle_appearance(move || {
         let mut shared = shared_s16.lock().unwrap();
@@ -3028,9 +3070,75 @@ fn main() {
     ui.on_s16_create(move || {
         shared_s16.lock().unwrap().toast = "Скоро".to_string();
     });
+    // Диалог 45 (ТЗ R45): «Выбрать файл...» открывает проверку резервной
+    // копии (чтение `transfer.analyze`); путь — соглашение фикстуры 45,
+    // в UI не показывается.
+    let ui_weak = ui.as_weak();
     let shared_s16 = Arc::clone(&shared);
     ui.on_s16_pick_file(move || {
-        shared_s16.lock().unwrap().toast = "Скоро".to_string();
+        let mut shared = shared_s16.lock().unwrap();
+        model::backup_open(&mut shared);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_backup_check(&ui, &shared.backup_check, &model::backup_servers(&shared));
+        }
+    });
+    // Диалог 45: отмена/перепроверка/восстановление и пикер серверов-замен.
+    let ui_weak = ui.as_weak();
+    let shared_bc = Arc::clone(&shared);
+    ui.on_bc_cancel(move || {
+        let mut shared = shared_bc.lock().unwrap();
+        model::backup_cancel(&mut shared);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_backup_check(&ui, &shared.backup_check, &model::backup_servers(&shared));
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_bc = Arc::clone(&shared);
+    ui.on_bc_recheck(move || {
+        let mut shared = shared_bc.lock().unwrap();
+        model::backup_recheck(&mut shared);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_backup_check(&ui, &shared.backup_check, &model::backup_servers(&shared));
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_bc = Arc::clone(&shared);
+    ui.on_bc_restore(move || {
+        let mut shared = shared_bc.lock().unwrap();
+        model::backup_restore(&mut shared);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_backup_check(&ui, &shared.backup_check, &model::backup_servers(&shared));
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_bc = Arc::clone(&shared);
+    ui.on_bc_pick_server(move || {
+        let mut shared = shared_bc.lock().unwrap();
+        model::backup_pick_server(&mut shared);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_backup_check(&ui, &shared.backup_check, &model::backup_servers(&shared));
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_bc = Arc::clone(&shared);
+    ui.on_bc_server_picked(move |index| {
+        let mut shared = shared_bc.lock().unwrap();
+        let servers = model::backup_servers(&shared);
+        if let Some(name) = servers.get(index.max(0) as usize) {
+            model::backup_server_picked(&mut shared, name);
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_backup_check(&ui, &shared.backup_check, &servers);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_bc = Arc::clone(&shared);
+    ui.on_bc_picker_close(move || {
+        let mut shared = shared_bc.lock().unwrap();
+        model::backup_picker_close(&mut shared);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_backup_check(&ui, &shared.backup_check, &model::backup_servers(&shared));
+        }
     });
 
     // Экран 17 (ТЗ R24): «Проверить обновления» шлёт `updater.check`
@@ -3921,6 +4029,11 @@ fn main() {
                 // `transfer.export` без параметра разделов — кнопка-заглушка.
                 if show16 {
                     apply_screen_16(&ui, &model::screen_16_data(&shared.screen16_form));
+                }
+                // Диалог 45 (ТЗ R45): оверлей поверх экрана — применяется,
+                // пока открыт (ответ analyze/restore обновляет подписи).
+                if shared.backup_check.open {
+                    apply_backup_check(&ui, &shared.backup_check, &model::backup_servers(&shared));
                 }
                 // Данные экрана 17: подписи строк 2–3 — из кэша `updater.check`
                 // (REAL) с текущей версией ядра из `core.hello`, без кэша —

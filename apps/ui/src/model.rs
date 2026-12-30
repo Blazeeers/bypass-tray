@@ -1288,6 +1288,307 @@ pub fn rule_preview_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
     }
 }
 
+// ---- Диалог 45 «Проверка резервной копии» (ТЗ R45) ----
+// Модалка поверх экрана 16 «Перенос»: сначала проверить содержимое файла
+// переноса (`transfer.analyze`, query), показать что будет применено, что
+// отсутствует (сервер) и что не будет применено (неразрешённые ссылки),
+// прежде чем восстанавливать (`transfer.restore`, команда). Файл копии и
+// секреты не логируются и не показываются в UI.
+
+/// Тост и баннер восстановления из копии (ТЗ R45).
+pub const BACKUP_DONE_TOAST: &str = "Настройки из копии применены";
+pub const BACKUP_STALE_BANNER: &str = "Профиль изменён в другом окне";
+/// Каталог серверов-замен (FIXTURE): `connection.nodes` в UI не читается,
+/// список — из фикстуры 45; при пустом ответе кэша — «Пропустить сервер».
+pub const BACKUP_SERVERS: [&str; 4] = ["Франкфурт", "Хельсинки", "Варшава", "Амстердам"];
+/// Пояснения недоступного восстановления (низ модалки).
+pub const BACKUP_NEED_REPLACEMENT: &str = "Нужно выбрать замену сервера.";
+pub const BACKUP_RESTORE_UNAVAILABLE: &str = "Восстановление недоступно.";
+
+/// Результат `transfer.analyze` (ТЗ R45): сколько профилей добавить/оставить,
+/// заметка оформления, отсутствующий сервер, неразрешённые ссылки и флаг
+/// восстановления. Формат ответа в контракте не описан (docs/core-gaps):
+/// при неизвестном ответе — значения фикстуры 45.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferReport {
+    pub profiles_add: u64,
+    pub profiles_unchanged: u64,
+    pub appearance_note: String,
+    pub missing_server: Option<String>,
+    pub blocked_links: Vec<String>,
+    pub can_restore: bool,
+}
+
+/// Состояние диалога 45: отчёт, замена сервера, отправка (Busy), баннер,
+/// `import_id` для restore, чтение в полёте и пикер серверов.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BackupCheckDialog {
+    pub open: bool,
+    pub report: Option<TransferReport>,
+    pub server_override: Option<String>,
+    pub submitting: bool,
+    pub banner: String,
+    pub import_id: String,
+    pub analyzing: bool,
+    pub picker_open: bool,
+}
+
+/// Разбор ответа `transfer.analyze`: известные поля мапятся, отсутствующие —
+/// из фикстуры 45; ответ без ключей отчёта (неизвестный формат) — целиком
+/// фикстура.
+pub fn backup_report_from(value: &Value) -> TransferReport {
+    let fixture = crate::fixtures::screen_45();
+    let known = value.get("profiles_add").is_some()
+        || value.get("profiles_unchanged").is_some()
+        || value.get("can_restore").is_some();
+    if !known {
+        return backup_report_from(&fixture);
+    }
+    let pick = |key: &str, default: &Value| -> Value {
+        value.get(key).cloned().unwrap_or_else(|| default.clone())
+    };
+    TransferReport {
+        profiles_add: pick("profiles_add", &fixture["profiles_add"])
+            .as_u64()
+            .unwrap_or(0),
+        profiles_unchanged: pick("profiles_unchanged", &fixture["profiles_unchanged"])
+            .as_u64()
+            .unwrap_or(0),
+        appearance_note: pick("appearance_note", &fixture["appearance_note"])
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        // Ключа нет — значение фикстуры; `null` — сервера нет/ссылок нет.
+        missing_server: match value.get("missing_server") {
+            None => fixture["missing_server"].as_str().map(str::to_string),
+            Some(other) => other.as_str().map(str::to_string),
+        },
+        blocked_links: match value.get("blocked_links") {
+            None => fixture["blocked_links"]
+                .as_array()
+                .map(|links| {
+                    links
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Some(Value::Null) => Vec::new(),
+            Some(links) => links
+                .as_array()
+                .map(|links| {
+                    links
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
+        can_restore: pick("can_restore", &fixture["can_restore"])
+            .as_bool()
+            .unwrap_or(false),
+    }
+}
+
+/// Подпись строки «Отсутствующий сервер»: без замены — «Нужно выбрать
+/// замену», с заменой — «Заменён: <имя>».
+pub fn backup_missing_caption(dialog: &BackupCheckDialog) -> String {
+    match &dialog.server_override {
+        Some(name) => format!("Заменён: {name}"),
+        None => "Нужно выбрать замену".to_string(),
+    }
+}
+
+/// Восстановление доступно: ядро разрешает и замена сервера выбрана (если
+/// сервер отсутствовал).
+pub fn backup_ready(dialog: &BackupCheckDialog) -> bool {
+    let Some(report) = &dialog.report else {
+        return false;
+    };
+    report.can_restore && (report.missing_server.is_none() || dialog.server_override.is_some())
+}
+
+/// Пояснение недоступного восстановления: без замены сервера — про замену,
+/// иначе — общий текст; при готовности — пусто.
+pub fn backup_block_note(dialog: &BackupCheckDialog) -> String {
+    if backup_ready(dialog) {
+        return String::new();
+    }
+    let Some(report) = &dialog.report else {
+        return BACKUP_RESTORE_UNAVAILABLE.to_string();
+    };
+    if report.missing_server.is_some() && dialog.server_override.is_none() {
+        return BACKUP_NEED_REPLACEMENT.to_string();
+    }
+    BACKUP_RESTORE_UNAVAILABLE.to_string()
+}
+
+/// Список серверов-замен: кэш `connection.nodes` (имена узлов), иначе
+/// фикстура 45; пустой кэш — пустой список (пикер показывает «Пропустить
+/// сервер»).
+pub fn backup_servers(shared: &crate::pipe::Shared) -> Vec<String> {
+    if let Some(value) = shared.data.get("connection.nodes")
+        && let Some(nodes) = value["nodes"].as_array()
+    {
+        return nodes
+            .iter()
+            .filter_map(|node| node["name"].as_str())
+            .map(str::to_string)
+            .collect();
+    }
+    BACKUP_SERVERS.iter().map(|name| name.to_string()).collect()
+}
+
+/// «Выбрать файл...» экрана 16: открыть диалог и поставить чтение
+/// `transfer.analyze` в очередь (путь — соглашение фикстуры 45).
+pub fn backup_open(shared: &mut crate::pipe::Shared) {
+    shared.backup_check = BackupCheckDialog {
+        open: true,
+        analyzing: true,
+        ..Default::default()
+    };
+    shared
+        .queue
+        .push_back(crate::pipe::QueuedIntent::TransferAnalyze {
+            path: crate::fixtures::screen_45()["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        });
+}
+
+/// Ответ `transfer.analyze`: успех — отчёт в диалоге, чтение снято;
+/// отказ/сбой — баннер с текстом ошибки, диалог остаётся открытым.
+pub fn backup_analyze_result(
+    shared: &mut crate::pipe::Shared,
+    outcome: &ipc_bridge::protocol::QueryOutcome,
+) {
+    if !shared.backup_check.open {
+        return;
+    }
+    shared.backup_check.analyzing = false;
+    match outcome {
+        ipc_bridge::protocol::QueryOutcome::Ok { value } => {
+            shared.backup_check.report = Some(backup_report_from(value));
+            // `import_id` для restore — из ответа analyze (соглашение UI,
+            // docs/core-gaps); без поля остаётся пустым.
+            if let Some(id) = value["import_id"].as_str() {
+                shared.backup_check.import_id = id.to_string();
+            }
+            shared.backup_check.banner.clear();
+        }
+        ipc_bridge::protocol::QueryOutcome::Denied { reason } => {
+            shared.backup_check.banner = format!("Отклонено: {reason}");
+        }
+        ipc_bridge::protocol::QueryOutcome::Failed { message, .. } => {
+            shared.backup_check.banner = format!("Ошибка: {message}");
+        }
+    }
+}
+
+/// «Проверить заново»: повторить чтение `transfer.analyze` (цифры обновятся
+/// ответом); пока чтение или отправка в полёте — бездействие.
+pub fn backup_recheck(shared: &mut crate::pipe::Shared) {
+    let dialog = &mut shared.backup_check;
+    if !dialog.open || dialog.analyzing || dialog.submitting {
+        return;
+    }
+    dialog.analyzing = true;
+    dialog.banner.clear();
+    shared
+        .queue
+        .push_back(crate::pipe::QueuedIntent::TransferAnalyze {
+            path: crate::fixtures::screen_45()["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        });
+}
+
+/// «Отмена»/Esc/клик по фону: закрыть без отправки.
+pub fn backup_cancel(shared: &mut crate::pipe::Shared) {
+    shared.backup_check = BackupCheckDialog::default();
+}
+
+/// «Выбрать» (отсутствующий сервер): пикер списка серверов-замен.
+pub fn backup_pick_server(shared: &mut crate::pipe::Shared) {
+    if shared.backup_check.open {
+        shared.backup_check.picker_open = true;
+    }
+}
+
+/// Выбор сервера-замены: подпись «Заменён: <имя>», «Нужно выбрать замену»
+/// убирается, восстановление включается; пикер закрыт.
+pub fn backup_server_picked(shared: &mut crate::pipe::Shared, name: &str) {
+    if shared.backup_check.open {
+        shared.backup_check.server_override = Some(name.to_string());
+        shared.backup_check.picker_open = false;
+    }
+}
+
+/// Закрытие пикера без выбора («Пропустить сервер», Esc, клик по фону).
+pub fn backup_picker_close(shared: &mut crate::pipe::Shared) {
+    shared.backup_check.picker_open = false;
+}
+
+/// «Восстановить»: одна команда `TransferRestore` с `import_id` и ревизией
+/// снимка; пока отправка в полёте — блокировка (повторный клик не шлёт
+/// второй запрос).
+pub fn backup_restore(shared: &mut crate::pipe::Shared) {
+    let dialog = &mut shared.backup_check;
+    if !dialog.open || dialog.submitting || !backup_ready(dialog) {
+        return;
+    }
+    dialog.submitting = true;
+    shared
+        .queue
+        .push_back(crate::pipe::QueuedIntent::TransferRestore {
+            import_id: dialog.import_id.clone(),
+            expected_config_rev: shared
+                .snapshot
+                .as_ref()
+                .and_then(|value| value["config_rev"].as_u64())
+                .unwrap_or(0),
+        });
+}
+
+/// Итог «Восстановить»: `Applied` — закрыть диалог, тост и перечитывание
+/// состояния; `StaleRevision` — баннер без слепого повтора; `Busy` — кнопки
+/// заблокированы; `Failed`/`Denied`/`OutcomeUnknown` — баннер с итогом.
+pub fn backup_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
+    if !shared.backup_check.open {
+        return;
+    }
+    match outcome {
+        Outcome::Applied { .. } => {
+            backup_cancel(shared);
+            shared.toast = BACKUP_DONE_TOAST.to_string();
+            shared
+                .queue
+                .push_back(crate::pipe::QueuedIntent::Query("state.get".to_string()));
+        }
+        Outcome::StaleRevision { .. } => {
+            shared.backup_check.submitting = false;
+            shared.backup_check.banner = BACKUP_STALE_BANNER.to_string();
+        }
+        Outcome::Busy => {}
+        Outcome::Failed { message, .. } => {
+            shared.backup_check.submitting = false;
+            shared.backup_check.banner = format!("Ошибка: {message}");
+        }
+        Outcome::Denied { reason } => {
+            shared.backup_check.submitting = false;
+            shared.backup_check.banner = format!("Отклонено: {reason}");
+        }
+        Outcome::OutcomeUnknown { reconciled } => {
+            shared.backup_check.submitting = false;
+            shared.backup_check.banner = format!("Исход неизвестен, сеанс: {reconciled}");
+        }
+    }
+}
+
 /// Модалка «Подробнее» шаблона экрана 03: заголовок, описание и текст
 /// «Что изменится» из каталога; индекс вне каталога — пустые строки.
 pub fn template_modal_03(index: usize) -> (String, String, String) {
@@ -9134,5 +9435,232 @@ mod tests {
         assert!(rule_preview_builtin("tolko-vpn"));
         assert!(!rule_preview_builtin("own-igry"));
         assert!(!rule_preview_builtin(""));
+    }
+
+    /// Отчёт фикстуры 45: 2 добавить / 1 оставить, тема сохраняется,
+    /// отсутствующий сервер, 1 неразрешённая ссылка, восстановление возможно
+    /// (ТЗ R45, эталон 45.png).
+    #[test]
+    fn backup_report_from_fixture() {
+        let report = backup_report_from(&crate::fixtures::screen_45());
+        assert_eq!(report.profiles_add, 2);
+        assert_eq!(report.profiles_unchanged, 1);
+        assert_eq!(report.appearance_note, "Сохранить текущую тему");
+        assert!(report.missing_server.is_some());
+        assert_eq!(report.blocked_links.len(), 1);
+        assert!(report.can_restore);
+    }
+
+    /// Неизвестный формат ответа — целиком фикстура (ТЗ R45, docs/core-gaps).
+    #[test]
+    fn backup_report_unknown_format_falls_back() {
+        let report = backup_report_from(&serde_json::json!({"weird": true}));
+        assert_eq!(report, backup_report_from(&crate::fixtures::screen_45()));
+    }
+
+    /// Частичный ответ: известные поля мапятся, отсутствующие — из фикстуры.
+    #[test]
+    fn backup_report_partial_maps_known_fields() {
+        let report = backup_report_from(&serde_json::json!({"profiles_add": 5}));
+        assert_eq!(report.profiles_add, 5);
+        assert_eq!(report.profiles_unchanged, 1);
+        assert!(report.missing_server.is_some());
+        assert!(report.can_restore);
+    }
+
+    /// «Выбрать файл...»: диалог открыт, чтение в полёте, analyze в очереди;
+    /// ответ — отчёт в диалоге (ТЗ R45).
+    #[test]
+    fn backup_open_queues_analyze_and_fills_report() {
+        let mut shared = crate::pipe::Shared::new();
+        backup_open(&mut shared);
+        assert!(shared.backup_check.open);
+        assert!(shared.backup_check.analyzing);
+        assert!(shared.backup_check.report.is_none());
+        assert_eq!(shared.queue.len(), 1);
+        assert!(matches!(
+            shared.queue[0],
+            crate::pipe::QueuedIntent::TransferAnalyze { .. }
+        ));
+        let value = crate::fixtures::screen_45();
+        backup_analyze_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok { value },
+        );
+        assert!(!shared.backup_check.analyzing);
+        let report = shared.backup_check.report.as_ref().unwrap();
+        assert_eq!(report.profiles_add, 2);
+        assert_eq!(report.profiles_unchanged, 1);
+        assert!(backup_missing_caption(&shared.backup_check).contains("Нужно выбрать замену"));
+    }
+
+    /// Замена сервера: подпись «Заменён: <имя>», пояснение снято,
+    /// восстановление включено (ТЗ R45).
+    #[test]
+    fn backup_server_pick_enables_restore() {
+        let mut shared = crate::pipe::Shared::new();
+        backup_open(&mut shared);
+        backup_analyze_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: crate::fixtures::screen_45(),
+            },
+        );
+        assert!(!backup_ready(&shared.backup_check));
+        assert_eq!(
+            backup_block_note(&shared.backup_check),
+            BACKUP_NEED_REPLACEMENT
+        );
+        backup_pick_server(&mut shared);
+        assert!(shared.backup_check.picker_open);
+        backup_server_picked(&mut shared, "Хельсинки");
+        assert!(!shared.backup_check.picker_open);
+        assert_eq!(
+            backup_missing_caption(&shared.backup_check),
+            "Заменён: Хельсинки"
+        );
+        assert!(backup_ready(&shared.backup_check));
+        assert!(backup_block_note(&shared.backup_check).is_empty());
+    }
+
+    /// «Восстановить»: один Call с operation_id и expected_config_rev;
+    /// повторный клик не дублирует (ТЗ R45).
+    #[test]
+    fn backup_restore_one_call_no_duplicate() {
+        let mut shared = crate::pipe::Shared::new();
+        shared.snapshot = Some(serde_json::json!({"config_rev": 12}));
+        backup_open(&mut shared);
+        backup_analyze_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: crate::fixtures::screen_45(),
+            },
+        );
+        backup_server_picked(&mut shared, "Варшава");
+        backup_restore(&mut shared);
+        assert_eq!(shared.queue.len(), 2); // analyze + restore
+        assert!(matches!(
+            shared.queue[1],
+            crate::pipe::QueuedIntent::TransferRestore {
+                expected_config_rev: 12,
+                ..
+            }
+        ));
+        assert!(shared.backup_check.submitting);
+        backup_restore(&mut shared);
+        assert_eq!(shared.queue.len(), 2, "повторный клик не дублирует");
+        let wire = crate::pipe::transfer_restore_wire("op-import", 12, "op-9".to_string());
+        let value = serde_json::to_value(&wire).unwrap();
+        assert_eq!(value["method"], "transfer.restore");
+        assert_eq!(value["operation_id"], "op-9");
+        assert_eq!(value["expected_config_rev"], 12);
+        assert_eq!(value["params"]["import_id"], "op-import");
+    }
+
+    /// Без замены сервера восстановление недоступно: команда не шлётся
+    /// (ТЗ R45).
+    #[test]
+    fn backup_restore_blocked_without_replacement() {
+        let mut shared = crate::pipe::Shared::new();
+        backup_open(&mut shared);
+        backup_analyze_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: crate::fixtures::screen_45(),
+            },
+        );
+        backup_restore(&mut shared);
+        assert!(
+            shared
+                .queue
+                .iter()
+                .all(|intent| matches!(intent, crate::pipe::QueuedIntent::TransferAnalyze { .. }))
+        );
+        assert!(!shared.backup_check.submitting);
+    }
+
+    /// StaleRevision: баннер «Профиль изменён в другом окне», без повторной
+    /// отправки (ТЗ R45).
+    #[test]
+    fn backup_ack_stale_banner_no_resend() {
+        let mut shared = crate::pipe::Shared::new();
+        backup_open(&mut shared);
+        shared.backup_check.submitting = true;
+        backup_ack(
+            &mut shared,
+            &Outcome::StaleRevision {
+                config_rev: Some(13),
+            },
+        );
+        assert!(shared.backup_check.open);
+        assert!(!shared.backup_check.submitting);
+        assert_eq!(shared.backup_check.banner, BACKUP_STALE_BANNER);
+        assert!(
+            shared.queue.is_empty()
+                || shared.queue.iter().all(|intent| matches!(
+                    intent,
+                    crate::pipe::QueuedIntent::TransferAnalyze { .. }
+                ))
+        );
+    }
+
+    /// Applied: диалог закрыт, тост и перечитывание состояния (ТЗ R45).
+    #[test]
+    fn backup_ack_applied_closes_with_toast_and_reread() {
+        let mut shared = crate::pipe::Shared::new();
+        backup_open(&mut shared);
+        backup_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.backup_check.open);
+        assert_eq!(shared.toast, BACKUP_DONE_TOAST);
+        assert!(shared.queue.iter().any(
+            |intent| matches!(intent, crate::pipe::QueuedIntent::Query(m) if m == "state.get")
+        ));
+    }
+
+    /// «Отмена»/Esc: закрыть без отправки (ТЗ R45).
+    #[test]
+    fn backup_cancel_sends_nothing() {
+        let mut shared = crate::pipe::Shared::new();
+        backup_open(&mut shared);
+        backup_cancel(&mut shared);
+        assert!(!shared.backup_check.open);
+        assert_eq!(shared.queue.len(), 1, "только analyze из открытия");
+    }
+
+    /// «Проверить заново»: повторное чтение в очереди, цифры обновятся
+    /// ответом; в полёте — бездействие (ТЗ R45).
+    #[test]
+    fn backup_recheck_queues_analyze() {
+        let mut shared = crate::pipe::Shared::new();
+        backup_open(&mut shared);
+        backup_analyze_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: crate::fixtures::screen_45(),
+            },
+        );
+        backup_recheck(&mut shared);
+        assert!(shared.backup_check.analyzing);
+        assert_eq!(shared.queue.len(), 2);
+        assert!(matches!(
+            shared.queue[1],
+            crate::pipe::QueuedIntent::TransferAnalyze { .. }
+        ));
+        backup_recheck(&mut shared);
+        assert_eq!(shared.queue.len(), 2, "в полёте — бездействие");
+    }
+
+    /// Список серверов-замен: фикстура 45; кэш `connection.nodes` с узлами —
+    /// имена узлов (ТЗ R45).
+    #[test]
+    fn backup_servers_fixture_and_cache() {
+        let shared = crate::pipe::Shared::new();
+        assert_eq!(backup_servers(&shared), BACKUP_SERVERS.map(String::from));
+        let mut shared = crate::pipe::Shared::new();
+        shared.data.set(
+            "connection.nodes",
+            Ok(serde_json::json!({"nodes": [{"name": "Франкфурт-2"}]})),
+        );
+        assert_eq!(backup_servers(&shared), vec!["Франкфурт-2".to_string()]);
     }
 }
