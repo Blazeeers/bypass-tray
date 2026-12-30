@@ -87,6 +87,29 @@ fn motion_chip(index: usize) -> &'static str {
         .unwrap_or("Системное")
 }
 
+/// Открытие мастера с экрана 03 (ТЗ R25): черновик сбрасывается к дефолту.
+fn wizard_open(shared: &mut pipe::Shared) {
+    shared.wizard_open = true;
+    shared.wizard_draft = model::WizardDraft::default();
+    shared.wizard_menu = None;
+}
+
+/// «Отмена»: возврат на 03, черновик сбрасывается, ничего не отправляется.
+fn wizard_cancel(shared: &mut pipe::Shared) {
+    shared.wizard_open = false;
+    shared.wizard_draft = model::WizardDraft::default();
+    shared.wizard_menu = None;
+}
+
+/// «Сохранить»/«Сохранить и применить»: тост «Сохранено (локально)» и
+/// возврат на 03. В registry нет `profiles.save` (есть `profiles.list`/
+/// `apply`) — сохранение профиля ждёт контракта ядра (ТЗ R25).
+fn wizard_save(shared: &mut pipe::Shared) {
+    shared.wizard_open = false;
+    shared.wizard_menu = None;
+    shared.toast = "Сохранено (локально)".to_string();
+}
+
 /// Данные экрана 01 из модели в свойства Slint (capture и опрос).
 pub fn apply_screen_01(ui: &AppShell, data: &model::Screen01Data, group: &serde_json::Value) {
     ui.set_mode_idx(data.mode_idx as i32);
@@ -180,6 +203,54 @@ pub fn apply_screen_03(ui: &AppShell, data: &model::Screen03Data) {
         })
         .collect();
     ui.set_s03_own(slint::ModelRc::from(own.as_slice()));
+}
+
+/// Данные мастера 19–22 из черновика в свойства Slint (capture и опрос).
+pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usize>) {
+    ui.set_wz_step(draft.step.index() as i32);
+    let templates: Vec<crate::WizardTemplateItem> = model::WIZARD_TEMPLATES
+        .iter()
+        .map(|template| crate::WizardTemplateItem {
+            id: template.id.into(),
+            name: template.name.into(),
+            icon: template.icon.into(),
+            description: template.description.into(),
+            selected: template.id == draft.template,
+        })
+        .collect();
+    ui.set_wz_row1(slint::ModelRc::from(&templates[..3]));
+    ui.set_wz_row2(slint::ModelRc::from(&templates[3..]));
+    let services: Vec<crate::WizardServiceItem> = model::WIZARD_SERVICES
+        .iter()
+        .map(|service| crate::WizardServiceItem {
+            name: service.name.into(),
+            subtitle: service.subtitle.into(),
+            action: draft.service_action(service.name).into(),
+        })
+        .collect();
+    ui.set_wz_services(slint::ModelRc::from(services.as_slice()));
+    ui.set_wz_fallback(draft.fallback as i32);
+    ui.set_wz_name(draft.name.clone().into());
+    ui.set_wz_pin(draft.pin_home);
+    ui.set_wz_tray(draft.tray_menu);
+    ui.set_wz_start(draft.use_at_start);
+    ui.set_wz_summary(draft.summary_text().into());
+    ui.set_wz_preview(draft.preview_text().into());
+    let menu_open = menu.is_some();
+    ui.set_wz_menu_open(menu_open);
+    ui.set_wz_menu_index(menu.map_or(-1, |index| index as i32));
+    if let Some(index) = menu {
+        let title = model::WIZARD_SERVICES
+            .get(index)
+            .map(|service| service.name)
+            .unwrap_or_default();
+        ui.set_wz_menu_title(title.into());
+    }
+    let actions: Vec<slint::SharedString> = model::WIZARD_ACTIONS
+        .iter()
+        .map(|action| (*action).into())
+        .collect();
+    ui.set_wz_menu_actions(actions.as_slice().into());
 }
 
 /// Данные экрана 04 из модели в свойства Slint (capture и опрос).
@@ -941,6 +1012,89 @@ fn main() {
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_s03_modal_open(false);
         }
+    });
+    // Мастер «Создать профиль» (ТЗ R25, экраны 19–22): черновик в памяти
+    // процесса; сохранение — тост «Сохранено (локально)» без вызова ядра.
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_create_profile(move || {
+        wizard_open(&mut shared_wizard.lock().unwrap());
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_cancel(move || {
+        wizard_cancel(&mut shared_wizard.lock().unwrap());
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_next(move || {
+        let mut shared = shared_wizard.lock().unwrap();
+        shared.wizard_draft.step = shared.wizard_draft.step.next();
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_back(move || {
+        let mut shared = shared_wizard.lock().unwrap();
+        shared.wizard_draft.step = shared.wizard_draft.step.back();
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_soon(move || {
+        shared_wizard.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_pick_template(move |index| {
+        let mut shared = shared_wizard.lock().unwrap();
+        if let Some(template) = model::WIZARD_TEMPLATES.get(index.max(0) as usize) {
+            shared.wizard_draft.pick_template(template.id);
+        }
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_service_menu(move |index| {
+        shared_wizard.lock().unwrap().wizard_menu = Some(index.max(0) as usize);
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_service_action(move |index| {
+        let mut shared = shared_wizard.lock().unwrap();
+        if let Some(row) = shared.wizard_menu.take()
+            && let Some(service) = model::WIZARD_SERVICES.get(row)
+        {
+            let action = model::WIZARD_ACTIONS
+                .get(index.max(0) as usize)
+                .copied()
+                .unwrap_or("Автоматически");
+            shared.wizard_draft.set_service_action(service.name, action);
+        }
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_fallback(move |value| {
+        shared_wizard
+            .lock()
+            .unwrap()
+            .wizard_draft
+            .set_fallback(value.max(0) as u8);
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_name_edited(move |text| {
+        shared_wizard.lock().unwrap().wizard_draft.name = text.to_string();
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_toggle_pin(move || {
+        let mut shared = shared_wizard.lock().unwrap();
+        shared.wizard_draft.pin_home = !shared.wizard_draft.pin_home;
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_toggle_tray(move || {
+        let mut shared = shared_wizard.lock().unwrap();
+        shared.wizard_draft.tray_menu = !shared.wizard_draft.tray_menu;
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_toggle_start(move || {
+        let mut shared = shared_wizard.lock().unwrap();
+        shared.wizard_draft.use_at_start = !shared.wizard_draft.use_at_start;
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_save(move || {
+        wizard_save(&mut shared_wizard.lock().unwrap());
+    });
+    let shared_wizard = Arc::clone(&shared);
+    ui.on_wizard_menu_close(move || {
+        shared_wizard.lock().unwrap().wizard_menu = None;
     });
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
@@ -1819,6 +1973,12 @@ fn main() {
                 let show17 = stub.is_empty() && screen == "17";
                 ui.set_show_17(show17);
                 ui.set_stub_title(stub.into());
+                // Мастер «Создать профиль» (ТЗ R25): поверх экрана 03;
+                // черновик и меню — в памяти процесса.
+                ui.set_show_wizard(shared.wizard_open);
+                if shared.wizard_open {
+                    apply_wizard(&ui, &shared.wizard_draft, shared.wizard_menu);
+                }
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
                 let data01 = if show01 {
@@ -2224,5 +2384,31 @@ mod tests {
         assert_eq!(motion_chip(0), "Системное");
         assert_eq!(motion_chip(2), "Уменьшенное");
         assert_eq!(motion_chip(9), "Системное");
+    }
+
+    /// «Сохранить» закрывает мастер и показывает тост «Сохранено (локально)»
+    /// (возврат на 03 — wizard_open=false, экран 03 активен по навигации).
+    #[test]
+    fn wizard_save_closes_and_toasts() {
+        let mut shared = pipe::Shared::default();
+        wizard_open(&mut shared);
+        assert!(shared.wizard_open);
+        wizard_save(&mut shared);
+        assert!(!shared.wizard_open);
+        assert_eq!(shared.toast, "Сохранено (локально)");
+        assert!(shared.wizard_menu.is_none());
+    }
+
+    /// «Отмена» закрывает мастер и сбрасывает черновик к дефолту.
+    #[test]
+    fn wizard_cancel_resets_draft() {
+        let mut shared = pipe::Shared::default();
+        wizard_open(&mut shared);
+        shared.wizard_draft.step = model::WizardStep::Summary;
+        shared.wizard_draft.pick_template("bez-vpn");
+        shared.wizard_draft.name = "x".to_string();
+        wizard_cancel(&mut shared);
+        assert!(!shared.wizard_open);
+        assert_eq!(shared.wizard_draft, model::WizardDraft::default());
     }
 }

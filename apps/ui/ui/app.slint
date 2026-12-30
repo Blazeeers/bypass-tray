@@ -2076,6 +2076,22 @@ export struct OwnProfile03 {
     note: string,
 }
 
+// Карточка-шаблон мастера 19 (ТЗ R25); selected — признак выбранной.
+export struct WizardTemplateItem {
+    id: string,
+    name: string,
+    icon: string,
+    description: string,
+    selected: bool,
+}
+
+// Строка «Сервисы и приложения» мастера 20 (ТЗ R25).
+export struct WizardServiceItem {
+    name: string,
+    subtitle: string,
+    action: string,
+}
+
 // Строка экрана 02: заголовок Semibold 15 + подпись 13 вторичным, справа слот.
 component Row02 inherits Rectangle {
     in property <bool> dark;
@@ -2472,6 +2488,7 @@ component Screen03 inherits Rectangle {
     callback card-picked(int);
     callback more(int);
     callback soon();
+    callback create-profile();
     VerticalLayout {
         padding-top: 28px;
         padding-left: 40px;
@@ -2512,7 +2529,7 @@ component Screen03 inherits Rectangle {
                     dark: root.dark;
                     primary: true;
                     btn-height: 36px;
-                    clicked => { root.soon(); }
+                    clicked => { root.create-profile(); }
                 }
             }
         }
@@ -2606,6 +2623,62 @@ component Screen03 inherits Rectangle {
     }
 }
 
+// Контурная Path-иконка 24 (штрих 1.75, A1); команды — упрощённые SVG-пути.
+component WizardGlyph inherits Path {
+    in property <bool> dark;
+    width: 100%;
+    height: 100%;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: dark ? Palette.dark-accent : Palette.light-accent;
+    stroke-width: 1.75px;
+    fill: Colors.transparent;
+}
+
+// Иконка шаблона мастера 19 (ТЗ R25): плашка 40×40 радиус 10; выбранная
+// карточка — плашка с accent-оттенком.
+component WizardIcon inherits Rectangle {
+    in property <bool> dark;
+    in property <string> kind;
+    in property <bool> selected: false;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: root.selected
+        ? (dark ? #64EFCE1F : #006D5A1F)
+        : (dark ? Palette.dark-inset : Palette.light-inset);
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 24px;
+        height: 24px;
+        if root.kind == "home" : WizardGlyph {
+            dark: root.dark;
+            commands: "M 4 11 L 12 4 L 20 11 M 6 9.5 L 6 20 L 18 20 L 18 9.5";
+        }
+        if root.kind == "gamepad" : WizardGlyph {
+            dark: root.dark;
+            commands: "M 8 8 L 16 8 A 4 4 0 0 1 16 16 L 8 16 A 4 4 0 0 1 8 8 Z M 9 12 L 11 12 M 10 11 L 10 13 M 14 12 L 16 12";
+        }
+        if root.kind == "play" : WizardGlyph {
+            dark: root.dark;
+            commands: "M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3 Z M 10 8 L 16.5 12 L 10 16 Z";
+        }
+        if root.kind == "work" : WizardGlyph {
+            dark: root.dark;
+            commands: "M 4 8 L 20 8 L 20 19 L 4 19 Z M 9 8 L 9 5 L 15 5 L 15 8";
+        }
+        if root.kind == "lock" : WizardGlyph {
+            dark: root.dark;
+            commands: "M 6 11 L 18 11 L 18 20 L 6 20 Z M 9 11 L 9 8 A 3 3 0 0 1 15 8 L 15 11";
+        }
+        if root.kind == "bolt" : WizardGlyph {
+            dark: root.dark;
+            commands: "M 13 3 L 6 13 L 11 13 L 10 21 L 18 10 L 12 10 Z";
+        }
+    }
+}
+
 // Строка-радио экрана 04: заголовок Semibold 15 + подпись 13 вторичным,
 // справа «● Выбрано» акцентом у выбранной строки либо outlined «Выбрать»;
 // выбранная строка — вложенный фон, высота строки 72.
@@ -2660,6 +2733,619 @@ component RadioRow inherits Rectangle {
             dark: root.dark;
             outlined: true;
             clicked => { root.picked(); }
+        }
+    }
+}
+
+// Карточка-шаблон мастера 19: радиус 16, выбранная — accent-оттенок и рамка,
+// вместо кнопки «✓ Выбрано» акцентом.
+component WizardCard inherits Rectangle {
+    in property <bool> dark;
+    in property <WizardTemplateItem> template;
+    in property <int> index: 0;
+    callback picked(int);
+    horizontal-stretch: 1;
+    border-radius: 16px;
+    background: root.template.selected
+        ? (dark ? #64EFCE14 : #006D5A14)
+        : (dark ? Palette.dark-panel : Palette.light-panel);
+    border-width: Palette.border-width;
+    border-color: root.template.selected
+        ? (dark ? Palette.dark-accent : Palette.light-accent)
+        : (dark ? Palette.dark-border : Palette.light-border);
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 12px;
+            alignment: LayoutAlignment.start;
+            WizardIcon {
+                kind: root.template.icon;
+                dark: root.dark;
+                selected: root.template.selected;
+            }
+            Text {
+                text: root.template.name;
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 18px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.template.description;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        if root.template.selected : Text {
+            text: "✓ Выбрано";
+            color: dark ? Palette.dark-accent : Palette.light-accent;
+            font-family: "Segoe UI";
+            font-size: 15px;
+        }
+        if !root.template.selected : ActionButton {
+            text: "Выбрать";
+            dark: root.dark;
+            outlined: true;
+            btn-height: 36px;
+            clicked => { root.picked(root.index); }
+        }
+    }
+    TouchArea {
+        clicked => { root.picked(root.index); }
+    }
+}
+
+// Мастер «Создать профиль» (ТЗ R25, экраны 19–22): один черновик на 4 шага.
+// Шапка с «Отмена» и степпер — общие; содержимое и низ — по шагу. Все
+// данные — свойства из черновика (FIXTURE), сетевых вызовов нет.
+component ScreenWizard inherits Rectangle {
+    in property <bool> dark;
+    in property <int> step: 0;
+    in property <[WizardTemplateItem]> row1: [];
+    in property <[WizardTemplateItem]> row2: [];
+    in property <[WizardServiceItem]> services: [];
+    in property <int> fallback: 0;
+    in property <string> name: "";
+    in property <bool> pin: true;
+    in property <bool> tray: true;
+    in property <bool> start: false;
+    in property <string> summary: "";
+    in property <string> preview: "";
+    callback cancel();
+    callback next();
+    callback back();
+    callback soon();
+    callback pick-template(int);
+    callback service-menu(int);
+    callback fallback-picked(int);
+    callback name-edited(string);
+    callback toggle-pin();
+    callback toggle-tray();
+    callback toggle-start();
+    callback save();
+    callback save-apply();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        // Шапка: заголовок и подпись слева, «Отмена» справа.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.step == 0
+                        ? "Создать профиль"
+                        : (root.step == 1
+                            ? "Что настроить отдельно?"
+                            : (root.step == 2
+                                ? "Если соединение прервётся"
+                                : "Проверьте профиль"));
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.step == 0
+                        ? "Как вы собираетесь использовать подключение?"
+                        : (root.step == 1
+                            ? "Можно оставить всё как есть. Изменения пока видны только вам."
+                            : (root.step == 2
+                                ? "Обязательные ограничения продолжают действовать при любом выборе."
+                                : "Сохранение без применения не изменит текущее подключение."));
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            ActionButton {
+                text: "Отмена";
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.cancel(); }
+            }
+        }
+        // Степпер: 4 равные колонки; линия 2 DIP — акцент у текущего и
+        // пройденных, border у будущих; подпись — акцент/вторичный.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 16px;
+            for s[idx] in ["Задача", "Исключения", "При сбое", "Итог"] : Rectangle {
+                horizontal-stretch: 1;
+                height: 34px;
+                Rectangle {
+                    y: 0;
+                    height: 2px;
+                    width: 100%;
+                    background: idx <= root.step
+                        ? (dark ? Palette.dark-accent : Palette.light-accent)
+                        : (dark ? Palette.dark-border : Palette.light-border);
+                }
+                HorizontalLayout {
+                    y: 12px;
+                    spacing: 8px;
+                    alignment: LayoutAlignment.start;
+                    Text {
+                        text: "" + (idx + 1);
+                        color: idx <= root.step
+                            ? (dark ? Palette.dark-accent : Palette.light-accent)
+                            : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                        font-family: "Segoe UI";
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: s;
+                        color: idx <= root.step
+                            ? (dark ? Palette.dark-accent : Palette.light-accent)
+                            : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                        font-family: "Segoe UI";
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        // Шаг 19: сетка 3×2 карточек шаблонов (gap 16, радиус 16).
+        if root.step == 0 : VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 16px;
+            // Два ряда по три карточки: высота строки — как в эталоне 19.png;
+            // TouchArea карточки без размеров иначе растягивается на
+            // доступную высоту.
+            HorizontalLayout {
+                vertical-stretch: 0;
+                height: 205px;
+                spacing: 16px;
+                for t[idx] in root.row1 : WizardCard {
+                    // Равные колонки: stretch делит только остаток, ширина —
+                    // от содержимого, поэтому задаём явно.
+                    width: (root.width - 112px) / 3;
+                    dark: root.dark;
+                    template: t;
+                    index: idx;
+                    picked(index) => { root.pick-template(index); }
+                }
+            }
+            HorizontalLayout {
+                vertical-stretch: 0;
+                height: 205px;
+                spacing: 16px;
+                for t[idx] in root.row2 : WizardCard {
+                    width: (root.width - 112px) / 3;
+                    dark: root.dark;
+                    template: t;
+                    index: 3 + idx;
+                    picked(index) => { root.pick-template(index); }
+                }
+            }
+        }
+        // Шаг 20: «Сервисы и приложения» + «Новое исключение».
+        if root.step == 1 : HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 20px;
+            alignment: LayoutAlignment.start;
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Сервисы и приложения";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 8px; }
+                    for s[idx] in root.services : VerticalLayout {
+                        spacing: 0;
+                        HorizontalLayout {
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            VerticalLayout {
+                                spacing: 2px;
+                                alignment: LayoutAlignment.center;
+                                Text {
+                                    text: s.name;
+                                    color: dark ? Palette.dark-text : Palette.light-text;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: s.subtitle;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                }
+                            }
+                            ActionButton {
+                                text: s.action + " ▼";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 34px;
+                                clicked => { root.service-menu(idx); }
+                            }
+                        }
+                        if idx < root.services.length - 1 : Divider { dark: root.dark; }
+                    }
+                }
+            }
+            VerticalLayout {
+                // Остаток ширины — как у левой панели (stretch не делит
+                // остаток, ширина берётся из содержимого).
+                width: root.width - 100px - (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Новое исключение";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 8px; }
+                        Row {
+                            dark: root.dark;
+                            title: "Сайт";
+                            ActionButton {
+                                text: "+ Добавить";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 34px;
+                                clicked => { root.soon(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Программа";
+                            ActionButton {
+                                text: "+ Выбрать";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 34px;
+                                clicked => { root.soon(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Игра";
+                            ActionButton {
+                                text: "+ Выбрать";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 34px;
+                                clicked => { root.soon(); }
+                            }
+                        }
+                    }
+                }
+                ActionButton {
+                    text: "Расширенные настройки →";
+                    dark: root.dark;
+                    outlined: true;
+                    width: 100%;
+                    clicked => { root.soon(); }
+                }
+            }
+        }
+        // Шаг 21: радио «Выберите действие» + пример для Discord.
+        if root.step == 2 : HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 20px;
+            alignment: LayoutAlignment.start;
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Выберите действие";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 8px; }
+                    RadioRow {
+                        dark: root.dark;
+                        title: "Исправлять автоматически";
+                        subtitle: "Попробовать другой разрешённый способ";
+                        selected: root.fallback == 0;
+                        picked => { root.fallback-picked(0); }
+                    }
+                    Divider { dark: root.dark; }
+                    RadioRow {
+                        dark: root.dark;
+                        title: "Сначала спросить меня";
+                        subtitle: "Показать доступные решения";
+                        selected: root.fallback == 1;
+                        picked => { root.fallback-picked(1); }
+                    }
+                    Divider { dark: root.dark; }
+                    RadioRow {
+                        dark: root.dark;
+                        title: "Ничего не менять";
+                        subtitle: "Сообщить о проблеме и сохранить правила";
+                        selected: root.fallback == 2;
+                        picked => { root.fallback-picked(2); }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: root.width - 100px - (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Пример для Discord";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Если обход DPI перестанет работать, ядро сможет попробовать VPN.";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle {
+                            border-radius: 12px;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            border-width: Palette.border-width;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            VerticalLayout {
+                                padding: 14px;
+                                Text {
+                                    text: "Если разрешён только VPN, приложение не предложит прямой путь.";
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Шаг 22: имя и оформление + сводка «Как будет работать».
+        if root.step == 3 : HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 20px;
+            alignment: LayoutAlignment.start;
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Имя и оформление";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    Text {
+                        text: "Название";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                    }
+                    Rectangle { height: 4px; }
+                    Rectangle {
+                        height: 40px;
+                        border-radius: Palette.radius-control;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-border : Palette.light-border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            alignment: LayoutAlignment.start;
+                            name-input := LineEdit {
+                                text: root.name;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                                edited => { root.name-edited(name-input.text); }
+                            }
+                        }
+                    }
+                    Rectangle { height: 12px; }
+                    Row {
+                        dark: root.dark;
+                        title: "Значок и цвет";
+                        subtitle: "Геймпад · мятный";
+                        subtitle-size: 12px;
+                        ActionButton {
+                            text: "Изменить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 34px;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Закрепить на главной";
+                        Toggle {
+                            dark: root.dark;
+                            on: root.pin;
+                            toggled => { root.toggle-pin(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Добавить в меню трея";
+                        Toggle {
+                            dark: root.dark;
+                            on: root.tray;
+                            toggled => { root.toggle-tray(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Использовать при запуске";
+                        Toggle {
+                            dark: root.dark;
+                            on: root.start;
+                            toggled => { root.toggle-start(); }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: root.width - 100px - (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Как будет работать";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.summary;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle {
+                            border-radius: 12px;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            border-width: Palette.border-width;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            VerticalLayout {
+                                padding: 14px;
+                                Text {
+                                    text: root.preview;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        ActionButton {
+                            text: "Предпросмотр схемы";
+                            dark: root.dark;
+                            outlined: true;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                }
+            }
+        }
+        // Низ: кнопки справа по шагу.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.end;
+            spacing: 12px;
+            if root.step == 0 : ActionButton {
+                text: "Скопировать профиль";
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.soon(); }
+            }
+            if root.step == 0 : ActionButton {
+                text: "Свой вариант";
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.soon(); }
+            }
+            if root.step >= 1 : ActionButton {
+                text: "Назад";
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.back(); }
+            }
+            if root.step == 3 : ActionButton {
+                text: "Сохранить";
+                dark: root.dark;
+                outlined: true;
+                clicked => { root.save(); }
+            }
+            ActionButton {
+                text: root.step == 3 ? "Сохранить и применить" : "Далее →";
+                dark: root.dark;
+                primary: true;
+                clicked => {
+                    if (root.step == 3) {
+                        root.save-apply();
+                    } else {
+                        root.next();
+                    }
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (как в Screen03/04), иначе панели
+        // шагов растягиваются на пустое место.
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
         }
     }
 }
@@ -5368,6 +6054,23 @@ export component AppShell inherits Window {
     in property <string> s03-modal-title: "";
     in property <string> s03-modal-description: "";
     in property <string> s03-modal-explain: "";
+    // Мастер «Создать профиль» (ТЗ R25, экраны 19–22): черновик в свойствах.
+    in property <bool> show-wizard: false;
+    in property <int> wz-step: 0;
+    in property <[WizardTemplateItem]> wz-row1: [];
+    in property <[WizardTemplateItem]> wz-row2: [];
+    in property <[WizardServiceItem]> wz-services: [];
+    in property <int> wz-fallback: 0;
+    in property <string> wz-name: "";
+    in property <bool> wz-pin: true;
+    in property <bool> wz-tray: true;
+    in property <bool> wz-start: false;
+    in property <string> wz-summary: "";
+    in property <string> wz-preview: "";
+    in property <bool> wz-menu-open: false;
+    in property <int> wz-menu-index: 0;
+    in property <string> wz-menu-title: "";
+    in property <[string]> wz-menu-actions: [];
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -5516,6 +6219,21 @@ export component AppShell inherits Window {
     callback s03-more(int);
     callback s03-close-modal();
     callback s03-apply();
+    callback create-profile();
+    callback wizard-cancel();
+    callback wizard-next();
+    callback wizard-back();
+    callback wizard-soon();
+    callback wizard-pick-template(int);
+    callback wizard-service-menu(int);
+    callback wizard-service-action(int);
+    callback wizard-fallback(int);
+    callback wizard-name-edited(string);
+    callback wizard-toggle-pin();
+    callback wizard-toggle-tray();
+    callback wizard-toggle-start();
+    callback wizard-save();
+    callback wizard-menu-close();
     callback s04-chose-picked(int);
     callback s04-fallback-toggled();
     callback s04-ask-toggled();
@@ -5748,13 +6466,42 @@ export component AppShell inherits Window {
                     restart-session => { root.restart-session(); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && root.show-03 : Screen03 {
+                // Мастер «Создать профиль» (ТЗ R25) — поверх экрана 03.
+                if root.show-wizard : ScreenWizard {
+                    dark: root.dark;
+                    step: root.wz-step;
+                    row1: root.wz-row1;
+                    row2: root.wz-row2;
+                    services: root.wz-services;
+                    fallback: root.wz-fallback;
+                    name: root.wz-name;
+                    pin: root.wz-pin;
+                    tray: root.wz-tray;
+                    start: root.wz-start;
+                    summary: root.wz-summary;
+                    preview: root.wz-preview;
+                    cancel => { root.wizard-cancel(); }
+                    next => { root.wizard-next(); }
+                    back => { root.wizard-back(); }
+                    soon => { root.wizard-soon(); }
+                    pick-template(idx) => { root.wizard-pick-template(idx); }
+                    service-menu(idx) => { root.wizard-service-menu(idx); }
+                    fallback-picked(idx) => { root.wizard-fallback(idx); }
+                    name-edited(text) => { root.wizard-name-edited(text); }
+                    toggle-pin => { root.wizard-toggle-pin(); }
+                    toggle-tray => { root.wizard-toggle-tray(); }
+                    toggle-start => { root.wizard-toggle-start(); }
+                    save => { root.wizard-save(); }
+                    save-apply => { root.wizard-save(); }
+                }
+                if !root.show-wizard && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && root.show-03 : Screen03 {
                     dark: root.dark;
                     templates: root.s03-templates;
                     own: root.s03-own;
                     card-picked(idx) => { root.s03-card-picked(idx); }
                     more(idx) => { root.s03-more(idx); }
                     soon => { root.soon(); }
+                    create-profile => { root.create-profile(); }
                 }
                 if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && root.show-04 : Screen04 {
                     dark: root.dark;
@@ -6068,6 +6815,22 @@ export component AppShell inherits Window {
         }
         action(idx) => { root.s05-menu-chosen(idx); }
         close-requested => { root.s05-menu-close(); }
+    }
+    // Меню действия сервиса в мастере 20 (ТЗ R25): кнопки — варианты.
+    Modal {
+        title: root.wz-menu-title;
+        button-texts: root.wz-menu-actions;
+        open: root.wz-menu-open;
+        dark: root.dark;
+        Text {
+            text: "Выберите действие для сервиса.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.wizard-service-action(idx); }
+        close-requested => { root.wizard-menu-close(); }
     }
     // Чип-выпадашка «Все источники» (экран 10).
     Modal {

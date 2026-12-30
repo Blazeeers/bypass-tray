@@ -180,6 +180,12 @@ pub struct Shared {
     /// «T05 – T19».
     pub screen12_rows: Vec<model::TestRow12>,
     pub screen12_expanded: bool,
+    /// Мастер «Создать профиль» (ТЗ R25, экраны 19–22): флаг открытия,
+    /// черновик (один на 4 шага) и индекс строки сервиса с открытым
+    /// меню действия (None — меню закрыто).
+    pub wizard_open: bool,
+    pub wizard_draft: model::WizardDraft,
+    pub wizard_menu: Option<usize>,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).

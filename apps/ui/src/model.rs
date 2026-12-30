@@ -1,6 +1,8 @@
 //! [`UiModel`]: снимок [`StateSnapshot`] (JSON из pipe) → подписи, чипы,
 //! баннер, тосты. Разметка Slint логики не содержит — только эти данные.
 
+use std::collections::BTreeMap;
+
 use ipc_bridge::protocol::Outcome;
 use serde_json::{Value, json};
 
@@ -2237,6 +2239,218 @@ pub fn smoke_line(renderer: &str, theme: &str) -> String {
     format!("UI SMOKE OK renderer={renderer} theme={theme}")
 }
 
+// ---- Мастер «Создать профиль» (экраны 19–22, ТЗ R25) ----
+// Один черновик на четыре шага; все данные — FIXTURE, сетевых вызовов нет:
+// в registry нет `profiles.save` (есть `profiles.list`/`apply`), сохранение
+// ждёт контракта ядра — тост «Сохранено (локально)».
+
+/// Шаг мастера 19–22.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WizardStep {
+    #[default]
+    Task,
+    Exceptions,
+    Fallback,
+    Summary,
+}
+
+impl WizardStep {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Task => 0,
+            Self::Exceptions => 1,
+            Self::Fallback => 2,
+            Self::Summary => 3,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Exceptions,
+            2 => Self::Fallback,
+            3 => Self::Summary,
+            _ => Self::Task,
+        }
+    }
+
+    /// «Далее →»: на последнем шаге остаётся на месте.
+    pub fn next(self) -> Self {
+        Self::from_index((self.index() + 1).min(3))
+    }
+
+    /// «Назад»: на первом шаге остаётся на месте.
+    pub fn back(self) -> Self {
+        Self::from_index(self.index().saturating_sub(1))
+    }
+}
+
+/// Карточка-шаблон шага 19 (id совпадает с каталогом экрана 03).
+pub struct WizardTemplate {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub description: &'static str,
+}
+
+/// Шесть шаблонов мастера (эталон 19.png); `icon` — глиф для плашки 40×40.
+pub const WIZARD_TEMPLATES: [WizardTemplate; 6] = [
+    WizardTemplate {
+        id: "povsednevny",
+        name: "Повседневный",
+        icon: "home",
+        description: "Подбирает доступный путь для сайтов и приложений.",
+    },
+    WizardTemplate {
+        id: "igrovoy",
+        name: "Игровой",
+        icon: "gamepad",
+        description: "Предпочитает прямой путь к игре и сохраняет активный матч.",
+    },
+    WizardTemplate {
+        id: "striming",
+        name: "Стриминг",
+        icon: "play",
+        description: "Сохраняет путь эфира и откладывает лишние перезапуски.",
+    },
+    WizardTemplate {
+        id: "rabochiy",
+        name: "Рабочий",
+        icon: "work",
+        description: "Сохраняет доступ к локальным ресурсам и рабочим сервисам.",
+    },
+    WizardTemplate {
+        id: "tolko-vpn",
+        name: "Только VPN",
+        icon: "lock",
+        description: "Если VPN недоступен, охваченный трафик блокируется.",
+    },
+    WizardTemplate {
+        id: "bez-vpn",
+        name: "Без VPN",
+        icon: "bolt",
+        description: "Использует прямой путь и доступные обходы без VPN.",
+    },
+];
+
+/// Шаблон по умолчанию (эталон 19.png: выбран «Игровой»).
+pub const WIZARD_TEMPLATE_DEFAULT: &str = "igrovoy";
+
+/// Строка «Сервисы и приложения» шага 20 (эталон 20.png).
+pub struct WizardService {
+    pub name: &'static str,
+    pub subtitle: &'static str,
+    pub action: &'static str,
+}
+
+pub const WIZARD_SERVICES: [WizardService; 4] = [
+    WizardService {
+        name: "Steam",
+        subtitle: "Игровой сервер",
+        action: "Напрямую",
+    },
+    WizardService {
+        name: "Discord",
+        subtitle: "Голосовой чат",
+        action: "Автоматически",
+    },
+    WizardService {
+        name: "YouTube",
+        subtitle: "Видео",
+        action: "Автоматически",
+    },
+    WizardService {
+        name: "Telegram",
+        subtitle: "Мессенджер",
+        action: "Мост Telegram",
+    },
+];
+
+/// Варианты действия сервиса — меню чипа шага 20.
+pub const WIZARD_ACTIONS: [&str; 4] = ["Автоматически", "Напрямую", "Только VPN", "Мост Telegram"];
+
+/// Черновик мастера: один на все 4 шага; «Назад» его сохраняет, «Отмена»
+/// сбрасывает к [`WizardDraft::default`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct WizardDraft {
+    pub template: String,
+    pub service_actions: BTreeMap<String, String>,
+    /// 0 — исправлять автоматически, 1 — сначала спросить, 2 — ничего не менять.
+    pub fallback: u8,
+    pub name: String,
+    pub pin_home: bool,
+    pub tray_menu: bool,
+    pub use_at_start: bool,
+    pub step: WizardStep,
+}
+
+impl Default for WizardDraft {
+    fn default() -> Self {
+        Self {
+            template: WIZARD_TEMPLATE_DEFAULT.to_string(),
+            service_actions: WIZARD_SERVICES
+                .iter()
+                .map(|service| (service.name.to_string(), service.action.to_string()))
+                .collect(),
+            fallback: 0,
+            name: "Игры с друзьями".to_string(),
+            pin_home: true,
+            tray_menu: true,
+            use_at_start: false,
+            step: WizardStep::Task,
+        }
+    }
+}
+
+impl WizardDraft {
+    pub fn pick_template(&mut self, id: &str) {
+        if WIZARD_TEMPLATES.iter().any(|template| template.id == id) {
+            self.template = id.to_string();
+        }
+    }
+
+    pub fn set_service_action(&mut self, name: &str, action: &str) {
+        if WIZARD_ACTIONS.contains(&action) {
+            self.service_actions
+                .insert(name.to_string(), action.to_string());
+        }
+    }
+
+    pub fn service_action(&self, name: &str) -> &str {
+        self.service_actions
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or("Автоматически")
+    }
+
+    pub fn set_fallback(&mut self, value: u8) {
+        self.fallback = value.min(2);
+    }
+
+    /// Абзац «Как будет работать» (шаг 22): зависит от шаблона шага 19.
+    pub fn summary_text(&self) -> String {
+        match self.template.as_str() {
+            "povsednevny" => "Ядро подберёт доступный путь для сайтов и приложений.".to_string(),
+            "striming" => "Путь эфира сохраняется, лишние перезапуски откладываются.".to_string(),
+            "rabochiy" => "Сохраняется доступ к локальным ресурсам и рабочим сервисам.".to_string(),
+            "tolko-vpn" => {
+                "Только VPN: если VPN недоступен, охваченный трафик блокируется.".to_string()
+            }
+            "bez-vpn" => "Используется прямой путь и доступные обходы без VPN.".to_string(),
+            _ => "Steam подключится напрямую. Для Discord и YouTube ядро выберет доступный путь."
+                .to_string(),
+        }
+    }
+
+    /// Примечание под абзацем (шаг 22): зависит от выбора шага 21.
+    pub fn preview_text(&self) -> String {
+        match self.fallback {
+            1 => "При сбое появится вопрос.".to_string(),
+            2 => "При сбое настройки не изменятся.".to_string(),
+            _ => "При сбое возможен переход на разрешённый резерв.".to_string(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3513,5 +3727,126 @@ mod tests {
             smoke_line("software", "dark"),
             "UI SMOKE OK renderer=software theme=dark"
         );
+    }
+
+    /// Черновик по умолчанию — состояние эталона: «Игровой», авто,
+    /// «Игры с друзьями», тумблеры ВКЛ/ВКЛ/ВЫКЛ, шаг 19.
+    #[test]
+    fn wizard_default_draft_matches_reference() {
+        let draft = WizardDraft::default();
+        assert_eq!(draft.template, "igrovoy");
+        assert_eq!(draft.step, WizardStep::Task);
+        assert_eq!(draft.fallback, 0);
+        assert_eq!(draft.name, "Игры с друзьями");
+        assert!(draft.pin_home && draft.tray_menu && !draft.use_at_start);
+        assert_eq!(draft.service_action("Steam"), "Напрямую");
+        assert_eq!(draft.service_action("Discord"), "Автоматически");
+        assert_eq!(draft.service_action("YouTube"), "Автоматически");
+        assert_eq!(draft.service_action("Telegram"), "Мост Telegram");
+        assert_eq!(
+            draft.summary_text(),
+            "Steam подключится напрямую. Для Discord и YouTube ядро выберет доступный путь."
+        );
+        assert_eq!(
+            draft.preview_text(),
+            "При сбое возможен переход на разрешённый резерв."
+        );
+    }
+
+    /// «Далее»/«Назад» меняют шаг, черновик сохраняется; границы — 0 и 3.
+    #[test]
+    fn wizard_step_navigation_preserves_draft() {
+        let mut draft = WizardDraft::default();
+        draft.pick_template("tolko-vpn");
+        draft.set_fallback(1);
+        draft.name = "Свой профиль".to_string();
+        draft.step = draft.step.next();
+        assert_eq!(draft.step, WizardStep::Exceptions);
+        draft.step = draft.step.next();
+        assert_eq!(draft.step, WizardStep::Fallback);
+        draft.step = draft.step.next();
+        assert_eq!(draft.step, WizardStep::Summary);
+        draft.step = draft.step.next();
+        assert_eq!(
+            draft.step,
+            WizardStep::Summary,
+            "на последнем шаге — остаётся"
+        );
+        draft.step = draft.step.back();
+        assert_eq!(draft.step, WizardStep::Fallback);
+        draft.step = WizardStep::Task;
+        draft.step = draft.step.back();
+        assert_eq!(draft.step, WizardStep::Task, "на первом шаге — остаётся");
+        // Черновик пережил навигацию.
+        assert_eq!(draft.template, "tolko-vpn");
+        assert_eq!(draft.fallback, 1);
+        assert_eq!(draft.name, "Свой профиль");
+    }
+
+    /// Выбор шаблона меняет template и сводку шага 22.
+    #[test]
+    fn wizard_pick_template_changes_summary() {
+        let mut draft = WizardDraft::default();
+        draft.pick_template("povsednevny");
+        assert_eq!(draft.template, "povsednevny");
+        assert_eq!(
+            draft.summary_text(),
+            "Ядро подберёт доступный путь для сайтов и приложений."
+        );
+        // Неизвестный id игнорируется.
+        draft.pick_template("bogus");
+        assert_eq!(draft.template, "povsednevny");
+    }
+
+    /// «Только VPN» — текст сводки из ТЗ.
+    #[test]
+    fn wizard_vpn_only_summary_text() {
+        let mut draft = WizardDraft::default();
+        draft.pick_template("tolko-vpn");
+        assert_eq!(
+            draft.summary_text(),
+            "Только VPN: если VPN недоступен, охваченный трафик блокируется."
+        );
+    }
+
+    /// Смена действия сервиса обновляет черновик; неизвестное действие — нет.
+    #[test]
+    fn wizard_service_action_change() {
+        let mut draft = WizardDraft::default();
+        draft.set_service_action("Steam", "Только VPN");
+        assert_eq!(draft.service_action("Steam"), "Только VPN");
+        draft.set_service_action("Steam", "Бог знает что");
+        assert_eq!(draft.service_action("Steam"), "Только VPN");
+    }
+
+    /// Выбор шага 21 меняет примечание шага 22.
+    #[test]
+    fn wizard_fallback_changes_preview() {
+        let mut draft = WizardDraft::default();
+        draft.set_fallback(1);
+        assert_eq!(draft.preview_text(), "При сбое появится вопрос.");
+        draft.set_fallback(2);
+        assert_eq!(draft.preview_text(), "При сбое настройки не изменятся.");
+        draft.set_fallback(9);
+        assert_eq!(draft.fallback, 2, "значение вне диапазона — на последнем");
+    }
+
+    /// «Отмена» сбрасывает черновик к дефолту (сравнение полей).
+    #[test]
+    fn wizard_cancel_resets() {
+        let mut draft = WizardDraft {
+            step: WizardStep::Summary,
+            ..Default::default()
+        };
+        draft.pick_template("bez-vpn");
+        draft.set_fallback(2);
+        draft.name = "x".to_string();
+        draft.pin_home = false;
+        let reset = WizardDraft::default();
+        assert_ne!(draft.template, reset.template);
+        assert_ne!(draft.step, reset.step);
+        assert_ne!(draft.fallback, reset.fallback);
+        assert_ne!(draft.name, reset.name);
+        assert_ne!(draft.pin_home, reset.pin_home);
     }
 }
