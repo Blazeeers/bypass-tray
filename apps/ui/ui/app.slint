@@ -7483,6 +7483,190 @@ component ProfileSwitchDialog inherits FocusScope {
     }
 }
 
+// Диалог 43 «Новое правило · предпросмотр» (ТЗ R43, эталон 43.png): поверх
+// затемнённого экрана 01 (~55%). Клик по фону НЕ подтверждает — «Назад»
+// единственный путь без отправки; Esc = «Назад».
+component RulePreviewDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> current;
+    in property <string> after;
+    in property <string> if-vpn-down;
+    in property <string> copy-name;
+    in property <bool> submitting: false;
+    in property <string> banner: "";
+    callback back();
+    callback create();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc возвращает в шторку 29 без отправки (A2).
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.back();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону — «Назад» (не подтверждение).
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+        TouchArea {
+            clicked => { root.back(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 43.png (~540 DIP); в ТЗ R43 указано
+                // ~420 — расхождение в пользу эталона (как в R29–R42).
+                width: 545px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Новое правило · предпросмотр";
+                VerticalLayout {
+                    spacing: 0;
+                    // Заголовок 19 Semibold.
+                    VerticalLayout {
+                        padding-bottom: 12px;
+                        Text {
+                            text: "Новое правило · предпросмотр";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                    }
+                    // Строки «Сейчас»/«После применения»/«Если VPN недоступен»:
+                    // 15 Semibold + 13 вторичным, разделитель 1 DIP после каждой.
+                    VerticalLayout {
+                        spacing: 0;
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "Сейчас";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.current;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    VerticalLayout {
+                        spacing: 0;
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "После применения";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.after;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    VerticalLayout {
+                        spacing: 0;
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "Если VPN недоступен";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.if-vpn-down;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    // Вложенный блок с accent-рамкой: копия профиля.
+                    Rectangle {
+                        height: 16px;
+                        background: transparent;
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        VerticalLayout {
+                            padding: 12px;
+                            Text {
+                                text: "Создадим копию «" + root.copy-name + "». Другие правила сохранятся.";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if root.banner != "" : Rectangle {
+                        height: 16px;
+                        background: transparent;
+                    }
+                    if root.banner != "" : StateBanner {
+                        text: root.banner;
+                        dark: root.dark;
+                        tone: 2;
+                    }
+                    // Низ: справа outlined «Назад» и primary «Создать копию».
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Назад";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.back(); }
+                        }
+                        ActionButton {
+                            text: root.submitting ? "Создаём…" : "Создать копию";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.submitting;
+                            clicked => { root.create(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Диалог 31 «Профиль ожидает применения» (ТЗ R40, эталон 31.png): поверх
 // затемнённого экрана 01. Клик по фону НЕ подтверждает перезапуск — «Позже»
 // единственный путь без restart; Esc = «Позже».
@@ -9330,6 +9514,17 @@ export component AppShell inherits Window {
     callback why-apply();
     callback why-cancel();
     callback why-reread();
+    // Диалог 43 «Новое правило · предпросмотр» (ТЗ R43): тексты и признаки
+    // формы; «Назад»/Esc возвращают в шторку 29, «Создать копию» отправляет.
+    in property <bool> rule-preview-open: false;
+    in property <string> rule-preview-current: "";
+    in property <string> rule-preview-after: "";
+    in property <string> rule-preview-if-vpn-down: "";
+    in property <string> rule-preview-copy-name: "";
+    in property <bool> rule-preview-submitting: false;
+    in property <string> rule-preview-banner: "";
+    callback rule-preview-back();
+    callback rule-preview-create();
     // Мастер «Создать профиль» (ТЗ R25, экраны 19–22): черновик в свойствах.
     in property <bool> show-wizard: false;
     in property <int> wz-step: 0;
@@ -10812,5 +11007,19 @@ export component AppShell inherits Window {
         banner: root.pending-banner;
         later => { root.pending-later(); }
         restart => { root.pending-restart(); }
+    }
+    // Экран 43 (ТЗ R43): поверх всех слоёв — предпросмотр правила перед
+    // созданием копии профиля; клик по фону не подтверждает.
+    RulePreviewDialog {
+        dark: root.dark;
+        open: root.rule-preview-open;
+        current: root.rule-preview-current;
+        after: root.rule-preview-after;
+        if-vpn-down: root.rule-preview-if-vpn-down;
+        copy-name: root.rule-preview-copy-name;
+        submitting: root.rule-preview-submitting;
+        banner: root.rule-preview-banner;
+        back => { root.rule-preview-back(); }
+        create => { root.rule-preview-create(); }
     }
 }

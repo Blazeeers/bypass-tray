@@ -82,6 +82,13 @@ pub enum QueuedIntent {
     WhyRule {
         patch: Value,
     },
+    /// `profiles.apply` копии профиля диалога 43 (ТЗ R43): новая копия
+    /// встроенного шаблона; operation_id и ревизия навешиваются шлюзом.
+    ProfileCopy {
+        copy_id: String,
+        source_id: String,
+        expected_config_rev: u64,
+    },
     /// Перечитывание read-метода после сохранения (ТЗ R12/A6).
     Query(String),
     /// `updater.check` экрана 17 (ТЗ R24): ручная проверка обновлений.
@@ -164,6 +171,9 @@ pub struct Shared {
     /// Шторка 29: «Повторить» — ожидание ответа `reachability.status`
     /// (время «Последняя проверка» ставится по моменту ответа).
     pub why_retry_pending: bool,
+    /// Диалог 43 «Новое правило · предпросмотр» (ТЗ R43): подтверждение
+    /// правила перед созданием копии профиля.
+    pub rule_preview: model::RulePreviewDialog,
     /// Экран 04 (ТЗ R12): локальная форма и последнее сохранённое состояние,
     /// признак изменений, ожидание ответа `settings.patch` (Busy) и баннер
     /// устаревшей ревизии (STALE_REVISION).
@@ -496,6 +506,10 @@ async fn client_peek(
                             // Шторка 29 (ТЗ R38): закрытие/баннер/тост ставит
                             // why_ack; общий тост не нужен.
                             model::why_ack(&mut shared.lock().unwrap(), &result);
+                        } else if kind == "ProfileCopy" {
+                            // Диалог 43 (ТЗ R43): закрытие/баннер/тост ставит
+                            // rule_preview_ack; общий тост не нужен.
+                            model::rule_preview_ack(&mut shared.lock().unwrap(), &result);
                         } else if kind == "ApplyProfile" {
                             // Диалог 30 (ТЗ R39): закрытие/баннер/тост ставит
                             // profile_switch_ack; общий тост не нужен.
@@ -729,6 +743,7 @@ async fn drain_intents(
             QueuedIntent::SettingsPatch { .. } => "SettingsPatch",
             QueuedIntent::SettingsPatch15 { .. } => "SettingsPatch15",
             QueuedIntent::WhyRule { .. } => "WhyRule",
+            QueuedIntent::ProfileCopy { .. } => "ProfileCopy",
             QueuedIntent::UpdaterCheck => "UpdaterCheck",
             QueuedIntent::RespondAction { .. } => "RespondAction",
             QueuedIntent::RoutesApply { .. } => "RoutesApply",
@@ -767,6 +782,13 @@ async fn drain_intents(
             | QueuedIntent::WhyRule { patch } => {
                 call_wire("settings.patch", patch, expected_rev, id.clone())
             }
+            // Диалог 43 (ТЗ R43): копия профиля через allow-list; метод
+            // profiles.apply (в белом списке), ревизия — на уровне намерения.
+            QueuedIntent::ProfileCopy {
+                copy_id,
+                source_id,
+                expected_config_rev,
+            } => profile_copy_wire(&copy_id, &source_id, expected_config_rev, id.clone()),
             // Контракт `updater.check`: params пустые (operation_id необязателен),
             // operation_id и ревизия — на уровне намерения (ТЗ R24).
             QueuedIntent::UpdaterCheck => Intent::Call {
@@ -806,6 +828,28 @@ pub fn call_wire(method: &str, patch: Value, expected_rev: u64, operation_id: St
             "operation_id": operation_id,
             "patch": patch,
             "expected_config_rev": expected_rev,
+        }),
+        expected_config_rev: Some(expected_rev),
+    }
+}
+
+/// Wire-намерение `profiles.apply` копии профиля (ТЗ R43): метод из белого
+/// списка шлюза; создание копии в контракте не описано — `profile_id` — новая
+/// копия, `copy_of` — источник (соглашение UI, docs/core-gaps).
+pub fn profile_copy_wire(
+    copy_id: &str,
+    source_id: &str,
+    expected_rev: u64,
+    operation_id: String,
+) -> Intent {
+    Intent::Call {
+        operation_id: operation_id.clone(),
+        method: "profiles.apply".to_string(),
+        params: serde_json::json!({
+            "operation_id": operation_id,
+            "expected_config_rev": expected_rev,
+            "profile_id": copy_id,
+            "copy_of": source_id,
         }),
         expected_config_rev: Some(expected_rev),
     }

@@ -313,6 +313,18 @@ pub fn apply_why(ui: &AppShell, drawer: &model::WhyDrawer) {
     ui.set_why_stale(drawer.stale);
 }
 
+/// Данные диалога 43 «Новое правило · предпросмотр» из модели в свойства
+/// Slint (capture и опрос).
+pub fn apply_rule_preview(ui: &AppShell, dialog: &model::RulePreviewDialog) {
+    ui.set_rule_preview_open(dialog.open);
+    ui.set_rule_preview_current(dialog.current.clone().into());
+    ui.set_rule_preview_after(dialog.after.clone().into());
+    ui.set_rule_preview_if_vpn_down(dialog.if_vpn_down.clone().into());
+    ui.set_rule_preview_copy_name(dialog.copy_name.clone().into());
+    ui.set_rule_preview_submitting(dialog.submitting);
+    ui.set_rule_preview_banner(dialog.banner.clone().into());
+}
+
 /// Данные диалога 30 «Переход на игровой профиль» из модели в свойства
 /// Slint (capture и опрос).
 pub fn apply_profile_switch(ui: &AppShell, dialog: &model::ProfileSwitchDialog) {
@@ -1559,8 +1571,16 @@ fn main() {
                 shared.toast = model::WHY_DENIED_TOAST.to_string();
             }
             model::WhyApply::Send(patch) => {
-                shared.why.submitting = true;
-                shared.queue.push_back(QueuedIntent::WhyRule { patch });
+                // ТЗ R43: правило встроенного шаблона в копии профиля — не
+                // шлём settings.patch вслепую, открываем предпросмотр 43.
+                let copy = shared.why.save_mode == 0;
+                let connection = shared.why.connection;
+                if copy && model::rule_preview_builtin(&profile_id) {
+                    model::rule_preview_open(&mut shared.rule_preview, connection);
+                } else {
+                    shared.why.submitting = true;
+                    shared.queue.push_back(QueuedIntent::WhyRule { patch });
+                }
             }
         }
     });
@@ -1575,6 +1595,43 @@ fn main() {
         let mut shared = shared_why.lock().unwrap();
         if shared.why.open {
             model::why_reread(&mut shared);
+        }
+    });
+    // Диалог 43 (ТЗ R43): «Назад»/Esc возвращают в шторку 29 без отправки;
+    // «Создать копию» шлёт одну команду ProfileCopy.
+    let ui_weak = ui.as_weak();
+    let shared_preview = Arc::clone(&shared);
+    ui.on_rule_preview_back(move || {
+        let mut shared = shared_preview.lock().unwrap();
+        model::rule_preview_back(&mut shared.rule_preview);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_rule_preview(&ui, &shared.rule_preview);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_preview = Arc::clone(&shared);
+    ui.on_rule_preview_create(move || {
+        let mut shared = shared_preview.lock().unwrap();
+        let rev = shared
+            .snapshot
+            .as_ref()
+            .and_then(|value| value["config_rev"].as_u64())
+            .unwrap_or(0);
+        let source_id = shared
+            .snapshot
+            .as_ref()
+            .and_then(|value| value["profile"]["id"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let copy_id = format!("{source_id}-copy");
+        let crate::pipe::Shared {
+            rule_preview,
+            queue,
+            ..
+        } = &mut *shared;
+        model::rule_preview_submit(rule_preview, queue, copy_id, source_id, rev);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_rule_preview(&ui, rule_preview);
         }
     });
     // Переключатель вида экрана 01 (ТЗ R35/R36/R37): «Схема» — экран 01,
@@ -3102,6 +3159,8 @@ fn main() {
                 ui.set_why_open(shared.why.open);
                 ui.set_why_closing(why_closing);
                 ui.set_why_animate(shared.settings.motion_idx != 2);
+                // Диалог 43 (ТЗ R43): предпросмотр правила перед копией.
+                apply_rule_preview(&ui, &shared.rule_preview);
                 // Диалог 30 (ТЗ R39): подтверждение перехода на профиль
                 // поверх экрана 03; ack ставит закрытие/баннер/тост.
                 apply_profile_switch(&ui, &shared.profile_switch);

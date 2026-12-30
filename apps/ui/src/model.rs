@@ -1144,6 +1144,150 @@ pub fn why_reread(shared: &mut crate::pipe::Shared) {
         .push_back(crate::pipe::QueuedIntent::Query("state.get".to_string()));
 }
 
+// ---- Диалог 43 «Новое правило · предпросмотр» (ТЗ R43) ----
+// Подтверждение правила ПЕРЕД копией профиля: встроенный шаблон неизменяем,
+// ядро не перезаписывается вслепую — правило применяется только созданием
+// копии профиля. «Создать копию» шлёт одну команду (profiles.apply копии);
+// «Назад»/Esc возвращают в шторку 29 без отправки.
+
+/// Имя копии профиля и тексты предпросмотра (ТЗ R43, эталон 43.png).
+pub const RULE_PREVIEW_COPY_NAME: &str = "Повседневный · мой";
+pub const RULE_PREVIEW_CURRENT: &str = "YouTube → обход DPI";
+pub const RULE_PREVIEW_DONE_TOAST: &str = "Создана копия профиля «Повседневный · мой»";
+pub const RULE_PREVIEW_STALE_BANNER: &str = "Профиль изменён в другом окне";
+
+/// Предпросмотр правила: «Сейчас»/«После применения»/последствие и имя копии.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RulePreviewDialog {
+    pub open: bool,
+    pub current: String,
+    pub after: String,
+    pub if_vpn_down: String,
+    pub copy_name: String,
+    pub submitting: bool,
+    pub banner: String,
+}
+
+/// Текст «После применения» и последствия для выбранного способа
+/// (порядок — [`WHY_CONNECTIONS`]): «Только VPN» блокирует, «Без VPN»
+/// оставляет прямым, «Автоматически» выбирает путь ядро.
+pub fn rule_preview_texts(connection: usize) -> (String, String) {
+    // Первая буква строчная, остальное как в [`WHY_CONNECTIONS`] («только VPN»).
+    let label = WHY_CONNECTIONS[connection.min(WHY_CONNECTIONS.len() - 1)];
+    let mut chars = label.chars();
+    let label = match chars.next() {
+        Some(first) => first.to_lowercase().to_string() + chars.as_str(),
+        None => String::new(),
+    };
+    let after = format!("YouTube → {label}");
+    let if_vpn_down = match connection {
+        2 => "Подключение останется прямым".to_string(),
+        3 => "Подключение будет заблокировано".to_string(),
+        _ => "Ядро выберет доступный путь".to_string(),
+    };
+    (after, if_vpn_down)
+}
+
+/// Профиль — встроенный шаблон (каталог экрана 03): правило такого профиля
+/// применяется только копией (встроенный шаблон неизменяем).
+pub fn rule_preview_builtin(profile_id: &str) -> bool {
+    let catalog = fixtures::profiles03();
+    catalog["templates"]
+        .as_array()
+        .map(|templates| {
+            templates
+                .iter()
+                .any(|template| template["id"].as_str().unwrap_or_default() == profile_id)
+        })
+        .unwrap_or(false)
+}
+
+/// Открыть предпросмотр: тексты «Сейчас»/«После применения»/последствие из
+/// [`rule_preview_texts`], имя копии — [`RULE_PREVIEW_COPY_NAME`].
+pub fn rule_preview_open(dialog: &mut RulePreviewDialog, connection: usize) {
+    let (after, if_vpn_down) = rule_preview_texts(connection);
+    *dialog = RulePreviewDialog {
+        open: true,
+        current: RULE_PREVIEW_CURRENT.to_string(),
+        after,
+        if_vpn_down,
+        copy_name: RULE_PREVIEW_COPY_NAME.to_string(),
+        ..Default::default()
+    };
+}
+
+/// Закрыть предпросмотр без отправки (блокировка и баннер сброшены).
+pub fn rule_preview_close(dialog: &mut RulePreviewDialog) {
+    *dialog = RulePreviewDialog::default();
+}
+
+/// «Создать копию»: одна команда `ProfileCopy` с ревизией текущего снимка;
+/// пока отправка в полёте — блокировка (повторный клик не шлёт второй запрос).
+pub fn rule_preview_submit(
+    dialog: &mut RulePreviewDialog,
+    queue: &mut std::collections::VecDeque<crate::pipe::QueuedIntent>,
+    copy_id: String,
+    source_id: String,
+    config_rev: u64,
+) {
+    if !dialog.open || dialog.submitting {
+        return;
+    }
+    dialog.submitting = true;
+    queue.push_back(crate::pipe::QueuedIntent::ProfileCopy {
+        copy_id,
+        source_id,
+        expected_config_rev: config_rev,
+    });
+}
+
+/// «Назад»/Esc: закрыть предпросмотр, вернуть в шторку 29 (выбор сохраняется),
+/// ничего не отправлять.
+pub fn rule_preview_back(dialog: &mut RulePreviewDialog) {
+    rule_preview_close(dialog);
+}
+
+/// Итог «Создать копию»: `Applied` — закрыть шторку 29 и 43, тост с именем
+/// копии; `StaleRevision` — баннер и перечитывание без слепого повтора;
+/// `Busy` — кнопки остаются заблокированными; `Failed`/`Denied`/
+/// `OutcomeUnknown` — баннер с итогом.
+pub fn rule_preview_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
+    if !shared.rule_preview.open {
+        return;
+    }
+    match outcome {
+        Outcome::Applied { .. } => {
+            rule_preview_close(&mut shared.rule_preview);
+            why_close(&mut shared.why);
+            shared.why_close_at = Some(std::time::Instant::now());
+            shared.toast = RULE_PREVIEW_DONE_TOAST.to_string();
+        }
+        Outcome::StaleRevision { .. } => {
+            shared.rule_preview.submitting = false;
+            shared.rule_preview.banner = RULE_PREVIEW_STALE_BANNER.to_string();
+            shared.queue.push_back(crate::pipe::QueuedIntent::Query(
+                "profiles.list".to_string(),
+            ));
+            shared
+                .queue
+                .push_back(crate::pipe::QueuedIntent::Query("state.get".to_string()));
+        }
+        Outcome::Busy => {}
+        Outcome::Failed { message, .. } => {
+            shared.rule_preview.submitting = false;
+            shared.rule_preview.banner = format!("Ошибка: {message}");
+        }
+        Outcome::Denied { reason } => {
+            shared.rule_preview.submitting = false;
+            shared.rule_preview.banner = format!("Отклонено: {reason}");
+        }
+        Outcome::OutcomeUnknown { reconciled } => {
+            shared.rule_preview.submitting = false;
+            shared.rule_preview.banner = format!("Исход неизвестен, сеанс: {reconciled}");
+        }
+    }
+}
+
 /// Модалка «Подробнее» шаблона экрана 03: заголовок, описание и текст
 /// «Что изменится» из каталога; индекс вне каталога — пустые строки.
 pub fn template_modal_03(index: usize) -> (String, String, String) {
@@ -8532,5 +8676,133 @@ mod tests {
         shared.why.connection = 1;
         assert_eq!(why_apply(&shared.why, "tolko-vpn"), WhyApply::Denied);
         assert!(shared.queue.is_empty());
+    }
+
+    /// Текст последствия для «Только VPN»/«Без VPN»/«Автоматически» (ТЗ R43).
+    #[test]
+    fn rule_preview_texts_by_method() {
+        let (after, if_vpn_down) = rule_preview_texts(3); // Только VPN
+        assert_eq!(after, "YouTube → только VPN");
+        assert_eq!(if_vpn_down, "Подключение будет заблокировано");
+        let (after, if_vpn_down) = rule_preview_texts(2); // Без VPN
+        assert_eq!(after, "YouTube → без VPN");
+        assert_eq!(if_vpn_down, "Подключение останется прямым");
+        let (after, if_vpn_down) = rule_preview_texts(0); // Автоматически
+        assert_eq!(after, "YouTube → автоматически");
+        assert_eq!(if_vpn_down, "Ядро выберет доступный путь");
+    }
+
+    /// Открытие предпросмотра: тексты фикстуры и имя копии (ТЗ R43).
+    #[test]
+    fn rule_preview_open_fixture_texts() {
+        let mut dialog = RulePreviewDialog::default();
+        rule_preview_open(&mut dialog, 3);
+        assert!(dialog.open);
+        assert_eq!(dialog.current, RULE_PREVIEW_CURRENT);
+        assert_eq!(dialog.after, "YouTube → только VPN");
+        assert_eq!(dialog.if_vpn_down, "Подключение будет заблокировано");
+        assert_eq!(dialog.copy_name, RULE_PREVIEW_COPY_NAME);
+        assert!(!dialog.submitting);
+        assert!(dialog.banner.is_empty());
+    }
+
+    /// «Создать копию» — одна команда с operation_id и expected_config_rev;
+    /// повторный клик не дублирует (ТЗ R43).
+    #[test]
+    fn rule_preview_submit_one_command_and_no_duplicate() {
+        let mut shared = crate::pipe::Shared::new();
+        rule_preview_open(&mut shared.rule_preview, 3);
+        rule_preview_submit(
+            &mut shared.rule_preview,
+            &mut shared.queue,
+            "povsednevny-copy".to_string(),
+            "povsednevny".to_string(),
+            12,
+        );
+        assert_eq!(shared.queue.len(), 1);
+        // Повторный клик при submitting — второй команды нет.
+        rule_preview_submit(
+            &mut shared.rule_preview,
+            &mut shared.queue,
+            "povsednevny-copy".to_string(),
+            "povsednevny".to_string(),
+            12,
+        );
+        assert_eq!(shared.queue.len(), 1);
+        let wire = crate::pipe::profile_copy_wire(
+            "povsednevny-copy",
+            "povsednevny",
+            12,
+            "op-1".to_string(),
+        );
+        let value = serde_json::to_value(&wire).unwrap();
+        assert_eq!(value["type"], "Call");
+        assert_eq!(value["method"], "profiles.apply");
+        assert_eq!(value["operation_id"], "op-1");
+        assert_eq!(value["expected_config_rev"], 12);
+        assert_eq!(value["params"]["profile_id"], "povsednevny-copy");
+        assert_eq!(value["params"]["copy_of"], "povsednevny");
+    }
+
+    /// «Назад» не шлёт команду и закрывает предпросмотр (ТЗ R43).
+    #[test]
+    fn rule_preview_back_sends_nothing() {
+        let mut shared = crate::pipe::Shared::new();
+        rule_preview_open(&mut shared.rule_preview, 3);
+        rule_preview_back(&mut shared.rule_preview);
+        assert!(!shared.rule_preview.open);
+        assert!(shared.queue.is_empty());
+    }
+
+    /// Ack Applied закрывает шторку 29 и 43, тост с именем копии (ТЗ R43).
+    #[test]
+    fn rule_preview_ack_applied_closes_both_with_toast() {
+        let mut shared = crate::pipe::Shared::new();
+        why_open(
+            &mut shared.why,
+            &crate::fixtures::screen_01_youtube_dpi_down(),
+            "youtube",
+            "YouTube",
+        );
+        rule_preview_open(&mut shared.rule_preview, 3);
+        rule_preview_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.rule_preview.open);
+        assert!(!shared.why.open);
+        assert_eq!(shared.toast, RULE_PREVIEW_DONE_TOAST);
+    }
+
+    /// StaleRevision: баннер «Профиль изменён в другом окне», перечитывание
+    /// в очереди, без повторной отправки (ТЗ R43).
+    #[test]
+    fn rule_preview_ack_stale_without_resend() {
+        let mut shared = crate::pipe::Shared::new();
+        rule_preview_open(&mut shared.rule_preview, 3);
+        shared.rule_preview.submitting = true;
+        rule_preview_ack(
+            &mut shared,
+            &Outcome::StaleRevision {
+                config_rev: Some(13),
+            },
+        );
+        assert!(shared.rule_preview.open);
+        assert!(!shared.rule_preview.submitting);
+        assert_eq!(shared.rule_preview.banner, RULE_PREVIEW_STALE_BANNER);
+        assert!(
+            shared
+                .queue
+                .iter()
+                .all(|intent| matches!(intent, crate::pipe::QueuedIntent::Query(_))),
+            "только перечитывание"
+        );
+        assert_eq!(shared.queue.len(), 2);
+    }
+
+    /// Встроенный шаблон — копия; чужой профиль — не встроенный (ТЗ R43).
+    #[test]
+    fn rule_preview_builtin_by_catalog() {
+        assert!(rule_preview_builtin("povsednevny"));
+        assert!(rule_preview_builtin("tolko-vpn"));
+        assert!(!rule_preview_builtin("own-igry"));
+        assert!(!rule_preview_builtin(""));
     }
 }
