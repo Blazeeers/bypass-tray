@@ -4137,6 +4137,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-core"
+version = "0.1.0"
+dependencies = [
+ "core-client",
+ "protocol",
+ "serde",
+ "serde_json",
+ "state",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "text-size"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

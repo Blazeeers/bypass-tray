@@ -31,7 +31,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\graph-check.ps1
 
 ## Юнит-тесты
 
-`cargo test --workspace --locked` — 454 теста (прогон P8, `artifacts\check\p8`):
+`cargo test --workspace --locked` — 473 теста (прогон P6-prep):
 
 | Crate | Тесты |
 |---|---|
@@ -40,6 +40,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\graph-check.ps1
 | state | 34 (автомат, команды, снимок; `tests/app_state.rs`) |
 | ipc-bridge | 30 (12 lib + 13 pipe + 5 query) |
 | graph | 13 (`tests/graph.rs`: CSV-пары G01–G08, G10 + синтетика G09/G11/G12) |
+| test-core | 19 (6 lib + 3 аргументы + 10 протокол) |
 | tray | 34 (меню, выход, аргументы, строка смоука) |
 | ui | 315 (модель экранов, фикстуры, палитра, аргументы, канал) |
 
@@ -54,11 +55,54 @@ UI-модель тестируется как чистые функции (JSON 
   G11, G12 — синтетика в коде тестов. Эталоны посчитаны вручную, допуск 0,05.
 - `state::fake` — фейковое ядро без сокетов.
 
+## Тестовый демон ядра test-core (P6-prep)
+
+`crates/test-core` — TCP-демон, совместимый с `core-client` (JSON-RPC 2.0,
+кадр на строку, `core.hello` с токеном), для живой приёмки GUI (P6, E01–E12)
+без настоящего `bypass-manager` (тот поднимает VPN и трогает системную сеть —
+запрещено). Демон слушает только 127.0.0.1. В архив клиента (`package.ps1`)
+не входит; в зависимости `apps/*` не добавлен.
+
+Сборка и запуск (из корня репозитория):
+
+```pwsh
+cargo build --release -p test-core --locked
+$dir = Join-Path $env:TEMP 'bypasstray-live'
+Start-Process target\release\test-core.exe -ArgumentList '--data-dir', $dir   # [--port 0] [--fixture ui|fake]
+target\release\tray.exe --data-dir $dir    # трей читает endpoint.json демона
+target\release\ui.exe                      # окно получает снимки через pipe трея
+```
+
+- `<dir>\endpoint.json` — эндпоинт (`transport/host/port/token`); при `quit`
+  удаляется. Токен — только там и в параметрах `core.hello`.
+- `<dir>\calls.log` — журнал вызовов (одна строка JSON: `ts/method/params`);
+  токен `core.hello` маскируется (`"***"`) — для независимой проверки E03/E06.
+- `<dir>\test-core-state.json` — состояние (профили, ревизия, сеанс);
+  перезапуск демона данные не теряет (E06).
+- `<dir>\control.txt` (опрос 200 мс, E10): `drop` — разорвать соединения
+  (клиент переподключается), `down` — закрыть listener и удалить
+  `endpoint.json`, `up` — снова слушать и переписать `endpoint.json`,
+  `quit` — выход. Команда выполняется один раз, файл затирается.
+
+Протокол: `core.hello` (проверка токена, иначе ошибка -32004), `state.get`
+(снимок в форме, которую разбирает `state::machine::apply_state`), read- и
+mutate-методы из allow-list `state::gateway` (мутации — `{ok:true,
+operation_id, config_rev}` + изменение состояния + событие `event`),
+неизвестный метод — ошибка -32601 без разрыва соединения. Фикстура `ui`
+(по умолчанию) отдаёт формы чтений из `apps/ui/src/fixtures.rs`; `fake` —
+минимальный снимок как у `state::fake`.
+
+Тесты демона (без GUI): `cargo test -p test-core --locked` — 19 тестов
+(6 lib + 3 аргументы + 10 протокол: hello верный/неверный токен, разбор
+снимка краем `state`, мутации, `calls.log`, drop/down/up, неизвестный метод,
+персистентность после рестарта). На машине разработчика loopback-отказ на
+закрытом порту приходит ~2 с — это сеть машины, не демон.
+
 ## Ограничения
 
 - Живое ядро (bypass-manager) на машине разработчика не запущено: режимы
   `tray-connected`/`window-graph` в bench — NOT RUN; интеграционные проверки
-  с демоном не выполняются.
+  с настоящим демоном не выполняются (тестовый демон `test-core` — см. выше).
 - UI-канал и захваты проверяются без ядра (состояние «нет подключения» —
   честное, симуляции в пользовательской сборке нет).
 - Интерактивная приёмка мышью и cua-driver — отдельный этап, в автотесты не
