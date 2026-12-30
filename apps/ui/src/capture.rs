@@ -55,6 +55,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "23"
             | "24"
             | "28"
+            | "33"
             | "40"
             | "14"
             | "18"
@@ -232,6 +233,21 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
             ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+        }
+        "33" => {
+            // Экран 33 «Добро пожаловать» (ТЗ R29): экран 01 в состоянии
+            // фикстуры + модалка первого запуска (эталон 33.png).
+            nav.set_section(0);
+            let snapshot = fixtures::snapshot();
+            let profiles_list = fixtures::data()["profiles.list"].clone();
+            ui.set_show_01(true);
+            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+                crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
+                ui.set_disable_text(model::disable_scope_text(&data.paths).into());
+            }
+            ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+            crate::apply_welcome_texts(&ui);
+            ui.set_welcome_visible(true);
         }
         "02" => {
             nav.set_section(0);
@@ -514,8 +530,8 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
             });
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
-        | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "28" | "40"
-        | "14" | "18" => {
+        | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "28" | "33"
+        | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

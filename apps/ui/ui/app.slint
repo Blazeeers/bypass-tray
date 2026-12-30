@@ -3,7 +3,7 @@
 // Nav): разметка только из свойств и колбэков.
 // Компоненты дизайн-системы — в components.slint (R6).
 import { Palette } from "palette.slint";
-import { ActionButton, EmptyState, Modal, StatusChip, StateBanner } from "components.slint";
+import { ActionButton, EmptyState, Modal, Panel, StatusChip, StateBanner } from "components.slint";
 import { LineEdit, ScrollView } from "std-widgets.slint";
 
 // Логотип: две связанные окружности-кольца (акцент).
@@ -7021,6 +7021,190 @@ component Screen13 inherits Rectangle {
     }
 }
 
+// Экран 33 «Добро пожаловать в Bypass Tray» (ТЗ R29): модалка первого
+// запуска поверх затемнённого экрана; строки с разделителями 1 DIP,
+// автозапуск — локальный тумблер (FIXTURE), Esc и фон не закрывают модалку.
+component WelcomeDialog inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> open: true;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> core-title;
+    in property <string> core-caption;
+    in property <string> core-done;
+    in property <string> profile-title;
+    in property <string> profile-name;
+    in property <string> autostart-title;
+    in property <bool> autostart;
+    in property <string> change-text;
+    in property <string> later-text;
+    in property <string> open-text;
+    in property <[string]> picker-names: [];
+    in property <bool> picker-open: false;
+    callback later();
+    callback open-home();
+    callback change();
+    callback toggle-autostart();
+    callback picker-pick(int);
+    callback picker-close();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Затемнение ~0.55; клик по фону фокус на модалку, но не закрытие.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+        TouchArea {
+            clicked => { welcome-fs.focus(); }
+        }
+    }
+    // Первый фокусируемый элемент: Enter подтверждает «Открыть главную».
+    welcome-fs := FocusScope {
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Return) {
+                root.open-home();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 33.png (~550 DIP): подпись шапки в одну
+                // строку; в ТЗ R29 указано ~410 — расхождение в пользу эталона.
+                width: 550px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: root.title;
+                VerticalLayout {
+                    spacing: 0;
+                    // Шапка: заголовок 19 semibold, подпись 14 вторичным.
+                    VerticalLayout {
+                        spacing: 4px;
+                        padding-bottom: 12px;
+                        Text {
+                            text: root.title;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.subtitle;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    // Строка «Ядро»: справа accent-текст «Готово» (без кнопки).
+                    Row {
+                        dark: root.dark;
+                        title: root.core-title;
+                        subtitle: root.core-caption;
+                        subtitle-size: 13px;
+                        Text {
+                            text: root.core-done;
+                            color: dark ? Palette.dark-accent : Palette.light-accent;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    // Строка «Профиль»: справа outlined-кнопка «Изменить».
+                    Row {
+                        dark: root.dark;
+                        title: root.profile-title;
+                        subtitle: root.profile-name;
+                        ActionButton {
+                            text: root.change-text;
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.change(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    // Строка «Запускать вместе с Windows»: тумблер (ВЫКЛ — серый).
+                    Row {
+                        dark: root.dark;
+                        title: root.autostart-title;
+                        Toggle {
+                            dark: root.dark;
+                            on: root.autostart;
+                            toggled => { root.toggle-autostart(); }
+                        }
+                    }
+                    // Низ: две кнопки справа.
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: root.later-text;
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.later(); }
+                        }
+                        ActionButton {
+                            text: root.open-text;
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            clicked => { root.open-home(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Выбор профиля поверх модалки: список имён, выбор меняет подпись.
+    if root.picker-open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.35;
+        TouchArea {
+            clicked => { root.picker-close(); }
+        }
+        HorizontalLayout {
+            alignment: LayoutAlignment.center;
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                Panel {
+                    dark: root.dark;
+                    width: 320px;
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.profile-title;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            font-weight: 600;
+                        }
+                        for name[idx] in root.picker-names : ActionButton {
+                            text: name;
+                            dark: root.dark;
+                            selected: name == root.profile-name;
+                            clicked => { root.picker-pick(idx); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -7142,6 +7326,22 @@ export component AppShell inherits Window {
     in property <string> s28-profile: "";
     in property <bool> s28-return: false;
     in property <string> s28-banner: "";
+    // Экран 33 «Добро пожаловать» (ТЗ R29): модалка первого запуска.
+    in property <bool> welcome-visible: false;
+    in property <bool> welcome-autostart: false;
+    in property <string> welcome-profile-name: "";
+    in property <bool> welcome-picker-open: false;
+    in property <[string]> welcome-profiles: [];
+    in property <string> welcome-title: "";
+    in property <string> welcome-subtitle: "";
+    in property <string> welcome-core-title: "";
+    in property <string> welcome-core-caption: "";
+    in property <string> welcome-core-done: "";
+    in property <string> welcome-profile-title: "";
+    in property <string> welcome-autostart-title: "";
+    in property <string> welcome-change: "";
+    in property <string> welcome-later: "";
+    in property <string> welcome-open: "";
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -7340,6 +7540,12 @@ export component AppShell inherits Window {
     callback s28-profile-cycle();
     callback s28-toggle-return();
     callback s28-save();
+    callback welcome-close-later();
+    callback welcome-go-home();
+    callback welcome-open-picker();
+    callback welcome-autostart-toggled();
+    callback welcome-picker-picked(int);
+    callback welcome-picker-closed();
     callback s04-chose-picked(int);
     callback s04-fallback-toggled();
     callback s04-ask-toggled();
@@ -8083,5 +8289,30 @@ export component AppShell inherits Window {
             }
         }
         close-requested => { root.s10-export-close(); }
+    }
+    // Экран 33 (ТЗ R29): поверх всех слоёв — модалка первого запуска.
+    WelcomeDialog {
+        dark: root.dark;
+        open: root.welcome-visible;
+        title: root.welcome-title;
+        subtitle: root.welcome-subtitle;
+        core-title: root.welcome-core-title;
+        core-caption: root.welcome-core-caption;
+        core-done: root.welcome-core-done;
+        profile-title: root.welcome-profile-title;
+        profile-name: root.welcome-profile-name;
+        autostart-title: root.welcome-autostart-title;
+        autostart: root.welcome-autostart;
+        change-text: root.welcome-change;
+        later-text: root.welcome-later;
+        open-text: root.welcome-open;
+        picker-names: root.welcome-profiles;
+        picker-open: root.welcome-picker-open;
+        later => { root.welcome-close-later(); }
+        open-home => { root.welcome-go-home(); }
+        change => { root.welcome-open-picker(); }
+        toggle-autostart => { root.welcome-autostart-toggled(); }
+        picker-pick(idx) => { root.welcome-picker-picked(idx); }
+        picker-close => { root.welcome-picker-closed(); }
     }
 }

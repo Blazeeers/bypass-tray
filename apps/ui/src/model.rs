@@ -3267,6 +3267,65 @@ pub fn screen_28_save(data: &mut Screen28Data, path: &std::path::Path) -> std::i
     Ok(())
 }
 
+/// Состояние экрана 33 «Добро пожаловать» (ТЗ R29): признак найденного
+/// ядра, имя профиля, локальный тумблер автозапуска (FIXTURE), выбор
+/// профиля и видимость модалки первого запуска.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WelcomeState {
+    pub core_found: bool,
+    pub profile_name: String,
+    pub autostart: bool,
+    pub profile_picker_open: bool,
+    pub visible: bool,
+}
+
+impl Default for WelcomeState {
+    fn default() -> Self {
+        welcome_init()
+    }
+}
+
+/// Начальное состояние: профиль из фикстуры («Повседневный»), автозапуск
+/// выключен, выбор закрыт; видимость ставит проверка первого запуска
+/// (`first_run`).
+pub fn welcome_init() -> WelcomeState {
+    let fixture = crate::fixtures::screen_33();
+    WelcomeState {
+        core_found: true,
+        profile_name: fixture["profiles"][0]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        autostart: false,
+        profile_picker_open: false,
+        visible: false,
+    }
+}
+
+/// Список профилей выбора: имена из фикстуры (ТЗ R29).
+pub fn welcome_profiles() -> Vec<String> {
+    crate::fixtures::screen_33()["profiles"]
+        .as_array()
+        .map(|profiles| {
+            profiles
+                .iter()
+                .map(|profile| profile.as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Выбор профиля в пикере: подпись меняется, пикер закрывается; индекс вне
+/// списка — без изменения.
+pub fn welcome_pick_profile(state: &mut WelcomeState, index: usize) {
+    let names = welcome_profiles();
+    let Some(name) = names.get(index) else {
+        return;
+    };
+    state.profile_name = name.clone();
+    state.profile_picker_open = false;
+}
+
 /// Проверка черновика (START.md A4): пустое имя, дубликат имени/домена,
 /// отсутствие путей (в том числе у «Авто»), «Другие назначения» не последняя.
 pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
@@ -5125,5 +5184,24 @@ mod tests {
         assert!(shared.queue.is_empty(), "экран 28 не шлёт намерений");
         assert!(shared.pending.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Экран 33 (ТЗ R29): начальное состояние — профиль из фикстуры,
+    /// автозапуск выключен, модалка скрыта; выбор пикера меняет подпись
+    /// и закрывает пикер, индекс вне списка игнорируется.
+    #[test]
+    fn welcome_init_and_pick() {
+        let mut state = welcome_init();
+        assert_eq!(state.profile_name, "Повседневный");
+        assert!(state.core_found);
+        assert!(!state.autostart);
+        assert!(!state.visible);
+        assert!(!state.profile_picker_open);
+        assert_eq!(welcome_profiles().len(), 4);
+        welcome_pick_profile(&mut state, 1);
+        assert_eq!(state.profile_name, "Игровой");
+        assert!(!state.profile_picker_open);
+        welcome_pick_profile(&mut state, 99);
+        assert_eq!(state.profile_name, "Игровой");
     }
 }

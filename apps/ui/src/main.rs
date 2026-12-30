@@ -6,6 +6,7 @@
 mod args;
 mod capture;
 mod data;
+mod first_run;
 mod fixtures;
 mod home_layout;
 mod log;
@@ -422,6 +423,27 @@ pub fn apply_screen_28(ui: &AppShell, data: &model::Screen28Data) {
     );
     ui.set_s28_return(selected.is_some_and(|item| item.return_prev));
     ui.set_s28_banner(data.banner.clone().into());
+}
+
+/// Тексты экрана 33 (ТЗ R29) из фикстуры в свойства Slint (capture и старт).
+pub fn apply_welcome_texts(ui: &AppShell) {
+    let fixture = fixtures::screen_33();
+    let text = |key: &str| fixture[key].as_str().unwrap_or_default().to_string();
+    ui.set_welcome_title(text("title").into());
+    ui.set_welcome_subtitle(text("subtitle").into());
+    ui.set_welcome_core_title(text("core_title").into());
+    ui.set_welcome_core_caption(text("core_caption").into());
+    ui.set_welcome_core_done(text("core_done").into());
+    ui.set_welcome_profile_title(text("profile_title").into());
+    ui.set_welcome_autostart_title(text("autostart_title").into());
+    ui.set_welcome_change(text("change").into());
+    ui.set_welcome_later(text("later").into());
+    ui.set_welcome_open(text("open").into());
+    let profiles: Vec<slint::SharedString> = model::welcome_profiles()
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    ui.set_welcome_profiles(profiles.as_slice().into());
 }
 
 /// Данные экрана 04 из модели в свойства Slint (capture и опрос).
@@ -911,6 +933,12 @@ fn main() {
     );
 
     let shared = Arc::new(Mutex::new(pipe::Shared::new()));
+
+    // Первый запуск (ТЗ R29): нет отметки в ui-first-run.json — показать
+    // модалку «Добро пожаловать»; тексты — из фикстуры.
+    shared.lock().unwrap().welcome.visible =
+        !first_run::first_run_completed(&first_run::default_path());
+    apply_welcome_texts(&ui);
 
     // «Подключить» (экран 40): один start-session; повторный клик блокируется,
     // пока состояние сеанса не изменилось (снимок/ack).
@@ -1491,6 +1519,52 @@ fn main() {
             Ok(()) => shared.toast = shared.screen28.toast.clone(),
             Err(error) => shared.toast = format!("Не удалось сохранить: {error}"),
         }
+    });
+    // Экран 33 (ТЗ R29): «Открыть главную» — отметка атомарно, модалка
+    // закрыта, переход Главная→Схема; «Настроить позже» — отметка, остаться
+    // на текущем экране; тумблер и выбор профиля — локально.
+    let shared_welcome = Arc::clone(&shared);
+    ui.on_welcome_go_home(move || {
+        let mut shared = shared_welcome.lock().unwrap();
+        shared.welcome.visible = false;
+        shared.welcome.profile_picker_open = false;
+        if first_run::mark_completed_atomic(&first_run::default_path()).is_err() {
+            shared.toast = "Не удалось сохранить отметку первого запуска".to_string();
+        }
+        shared.nav.set_section(0);
+        shared.nav.set_tab(0);
+    });
+    let shared_welcome = Arc::clone(&shared);
+    ui.on_welcome_close_later(move || {
+        let mut shared = shared_welcome.lock().unwrap();
+        shared.welcome.visible = false;
+        shared.welcome.profile_picker_open = false;
+        if first_run::mark_completed_atomic(&first_run::default_path()).is_err() {
+            shared.toast = "Не удалось сохранить отметку первого запуска".to_string();
+        }
+    });
+    let shared_welcome = Arc::clone(&shared);
+    ui.on_welcome_autostart_toggled(move || {
+        let mut shared = shared_welcome.lock().unwrap();
+        shared.welcome.autostart = !shared.welcome.autostart;
+    });
+    let shared_welcome = Arc::clone(&shared);
+    ui.on_welcome_open_picker(move || {
+        shared_welcome.lock().unwrap().welcome.profile_picker_open = true;
+    });
+    let shared_welcome = Arc::clone(&shared);
+    ui.on_welcome_picker_picked(move |index| {
+        let mut shared = shared_welcome.lock().unwrap();
+        let names = model::welcome_profiles();
+        let idx = index.max(0) as usize;
+        model::welcome_pick_profile(&mut shared.welcome, idx);
+        if let Some(name) = names.get(idx) {
+            shared.toast = format!("Профиль: {name}");
+        }
+    });
+    let shared_welcome = Arc::clone(&shared);
+    ui.on_welcome_picker_closed(move || {
+        shared_welcome.lock().unwrap().welcome.profile_picker_open = false;
     });
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
@@ -2112,6 +2186,12 @@ fn main() {
                     }
                 }
                 ui.set_toast(shared.toast.clone().into());
+                // Экран 33 (ТЗ R29): видимость, автозапуск и профиль —
+                // локальное состояние; тексты ставятся на старте.
+                ui.set_welcome_visible(shared.welcome.visible);
+                ui.set_welcome_autostart(shared.welcome.autostart);
+                ui.set_welcome_profile_name(shared.welcome.profile_name.clone().into());
+                ui.set_welcome_picker_open(shared.welcome.profile_picker_open);
                 // Навигация (R8): вкладки раздела и экран.
                 let nav = &shared.nav;
                 ui.set_current_section(nav.section as i32);
