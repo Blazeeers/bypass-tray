@@ -220,6 +220,31 @@ pub fn screen_07() -> Value {
     })
 }
 
+/// Данные экрана 08 «Установка» (FIXTURE, ТЗ R16): пакеты со статусами и
+/// типами (порядок как в эталоне 08.png), флаги выбора по умолчанию
+/// (wintun — ВКЛ, extra — ВЫКЛ) и заметка про разрешение Windows. В
+/// контракте нет метода списка пакетов установки — источник только здесь;
+/// в живом режиме статусы сопоставляются по id из `modules.list`.
+pub fn screen_08() -> Value {
+    json!({
+        "packages": [
+            {"id": "core", "name": "Ядро Bypass Manager", "short": "Bypass Manager",
+             "subtitle": "Установлено", "installed": true, "current": true, "kind": "core"},
+            {"id": "xray", "name": "Xray", "short": "Xray",
+             "subtitle": "Установлено", "installed": true, "current": true, "kind": "component"},
+            {"id": "zapret2", "name": "Запрет DPI · zapret2", "short": "zapret2",
+             "subtitle": "Установлено", "installed": true, "current": true, "kind": "component"},
+            {"id": "wintun", "name": "Драйвер Wintun", "short": "Wintun",
+             "subtitle": "Понадобятся права администратора",
+             "installed": false, "current": false, "kind": "driver"},
+            {"id": "extra", "name": "Дополнительные модули", "short": "Дополнительные модули",
+             "subtitle": "По выбору", "installed": false, "current": false, "kind": "module"}
+        ],
+        "selected": {"wintun": true, "extra": false},
+        "note": "Windows запросит разрешение. Отказ оставит прежний режим подключения."
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -463,6 +488,42 @@ mod tests {
         assert_eq!(screen_05(), screen_05());
         assert_eq!(screen_06(), screen_06());
         assert_eq!(screen_07(), screen_07());
+        assert_eq!(screen_08(), screen_08());
+    }
+
+    /// Фикстура экрана 08: пять пакетов в порядке эталона, статусы
+    /// installed/current, типы core/component/driver/module, выбор
+    /// wintun=true/extra=false, заметка про разрешение Windows.
+    #[test]
+    fn screen_08_fixture_values() {
+        let fixture = screen_08();
+        let packages = fixture["packages"].as_array().unwrap();
+        assert_eq!(packages.len(), 5);
+        let ids: Vec<&str> = packages
+            .iter()
+            .map(|package| package["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["core", "xray", "zapret2", "wintun", "extra"]);
+        let kinds: Vec<&str> = packages
+            .iter()
+            .map(|package| package["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            ["core", "component", "component", "driver", "module"]
+        );
+        for package in packages {
+            assert!(package["name"].as_str().unwrap().len() > 2);
+            assert!(package["subtitle"].as_str().unwrap().len() > 2);
+            assert!(package["short"].as_str().unwrap().len() > 2);
+            assert!(package["installed"].is_boolean());
+            assert!(package["current"].is_boolean());
+        }
+        assert_eq!(packages[0]["current"], json!(true));
+        assert_eq!(packages[3]["installed"], json!(false));
+        assert_eq!(fixture["selected"]["wintun"], json!(true));
+        assert_eq!(fixture["selected"]["extra"], json!(false));
+        assert!(fixture["note"].as_str().unwrap().len() > 10);
     }
 
     /// Фикстура экрана 07: пять компонентов в порядке эталона, статусы
@@ -616,6 +677,7 @@ mod tests {
         all.push_str(&serde_json::to_string(&profiles03()).unwrap());
         all.push_str(&serde_json::to_string(&screen_04()).unwrap());
         all.push_str(&serde_json::to_string(&screen_07()).unwrap());
+        all.push_str(&serde_json::to_string(&screen_08()).unwrap());
         let lower = all.to_lowercase();
         for needle in ["token", "password", "secret", "api_key"] {
             assert!(!lower.contains(needle), "секретная подстрока: {needle}");

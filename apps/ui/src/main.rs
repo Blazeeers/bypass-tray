@@ -306,6 +306,74 @@ pub fn apply_screen_07(ui: &AppShell, data: &model::Screen07Data) {
     );
 }
 
+/// Данные экрана 08 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_08(ui: &AppShell, data: &model::Screen08Data) {
+    let names: Vec<slint::SharedString> = data
+        .packages
+        .iter()
+        .map(|package| package.name.clone().into())
+        .collect();
+    ui.set_s08_names(slint::ModelRc::from(names.as_slice()));
+    let subtitles: Vec<slint::SharedString> = data
+        .packages
+        .iter()
+        .map(|package| package.subtitle.clone().into())
+        .collect();
+    ui.set_s08_subtitles(slint::ModelRc::from(subtitles.as_slice()));
+    let status_text: Vec<slint::SharedString> = data
+        .packages
+        .iter()
+        .map(|package| model::install_state_text(package.state).into())
+        .collect();
+    ui.set_s08_status_text(slint::ModelRc::from(status_text.as_slice()));
+    let accent: Vec<bool> = data
+        .packages
+        .iter()
+        .map(|package| package.state == model::InstallState::Current)
+        .collect();
+    ui.set_s08_status_accent(slint::ModelRc::from(accent.as_slice()));
+    let toggle_row: Vec<bool> = data
+        .packages
+        .iter()
+        .map(|package| model::package_selectable(package.kind))
+        .collect();
+    ui.set_s08_toggle_row(slint::ModelRc::from(toggle_row.as_slice()));
+    ui.set_s08_selected(slint::ModelRc::from(data.selected.as_slice()));
+    // Правая панель: выбранные пакеты и счётчик («Всё актуально» при нуле).
+    let targets = model::screen_08_targets(&data.packages, &data.selected);
+    let target_names: Vec<slint::SharedString> = targets
+        .iter()
+        .map(|package| {
+            if package.short.is_empty() {
+                package.name.clone()
+            } else {
+                package.short.clone()
+            }
+            .into()
+        })
+        .collect();
+    ui.set_s08_target_names(slint::ModelRc::from(target_names.as_slice()));
+    let target_subtitles: Vec<slint::SharedString> = targets
+        .iter()
+        .map(|package| format!("{} · Windows x64", model::package_kind_label(package.kind)).into())
+        .collect();
+    ui.set_s08_target_subtitles(slint::ModelRc::from(target_subtitles.as_slice()));
+    ui.set_s08_target_empty(targets.is_empty());
+    let count = if targets.is_empty() {
+        "Всё актуально".to_string()
+    } else {
+        model::packages_count_label(data.target_count)
+    };
+    ui.set_s08_target_count(count.into());
+    ui.set_s08_note(
+        fixtures::screen_08()["note"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s08_install_enabled(!targets.is_empty());
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -801,6 +869,29 @@ fn main() {
         shared.nav.set_tab(2);
     });
 
+    // Экран 08 (ТЗ R16): выбор пакетов — локальный; «Обновить список»
+    // перечитывает modules.list (тост — по ответу запроса); «Проверить и
+    // установить» — тост «Скоро» (операция install появится позже).
+    let shared_s08 = Arc::clone(&shared);
+    ui.on_s08_refresh(move || {
+        let mut shared = shared_s08.lock().unwrap();
+        shared.screen08_refresh_pending = true;
+        shared
+            .queue
+            .push_back(QueuedIntent::Query("modules.list".to_string()));
+    });
+    let shared_s08 = Arc::clone(&shared);
+    ui.on_s08_toggle(move |index| {
+        let mut shared = shared_s08.lock().unwrap();
+        if let Some(slot) = shared.screen08_selected.get_mut(index.max(0) as usize) {
+            *slot = !*slot;
+        }
+    });
+    let shared_s08 = Arc::clone(&shared);
+    ui.on_s08_install(move || {
+        shared_s08.lock().unwrap().toast = "Скоро".to_string();
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -1068,6 +1159,9 @@ fn main() {
                 ui.set_show_05(show05);
                 ui.set_show_06(show06);
                 ui.set_show_07(show07);
+                // Экран 08: вкладка «Установка» без заглушки.
+                let show08 = stub.is_empty() && screen == "08";
+                ui.set_show_08(show08);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -1217,6 +1311,13 @@ fn main() {
                         .unwrap_or_else(|| model::screen_07_default_selected(&rows));
                     let data07 = model::screen_07_data(&rows, selected);
                     apply_screen_07(&ui, &data07);
+                }
+                // Данные экрана 08: строки — фикстура (FIXTURE), состояния —
+                // из кэша modules.list по id; выбор пакетов — локальный.
+                if show08 {
+                    let rows = model::screen_08_rows(shared.data.get("modules.list").as_ref());
+                    let data08 = model::screen_08_data(&rows, &shared.screen08_selected);
+                    apply_screen_08(&ui, &data08);
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

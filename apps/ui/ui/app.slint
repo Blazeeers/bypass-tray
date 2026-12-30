@@ -3042,6 +3042,233 @@ component Screen07 inherits Rectangle {
     }
 }
 
+// Экран 08 «Установка» (ТЗ R16): строки пакетов со статусом или
+// переключателем, правая панель «К установке» с заметкой и кнопкой.
+component Screen08 inherits Rectangle {
+    in property <bool> dark;
+    in property <[string]> names;
+    in property <[string]> subtitles;
+    in property <[string]> status-text;
+    in property <[bool]> status-accent;
+    in property <[bool]> toggle-row;
+    in property <[bool]> selected;
+    in property <[string]> target-names;
+    in property <[string]> target-subtitles;
+    in property <string> target-count;
+    in property <bool> target-empty;
+    in property <string> note;
+    in property <bool> install-enabled;
+    callback refresh();
+    callback toggle(int);
+    callback install();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 24px;
+        // Заголовок и «Обновить список».
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Установка";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Выберите компоненты. Перед изменениями проверьте список.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            ActionButton {
+                text: "Обновить список";
+                dark: root.dark;
+                outlined: true;
+                btn-height: 36px;
+                clicked => { root.refresh(); }
+            }
+        }
+        // Две колонки: «Пакеты для Windows x64» и «К установке».
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            // Левая колонка: строки пакетов высотой 64 с разделителями.
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Пакеты для Windows x64";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    VerticalLayout {
+                        spacing: 0;
+                        for n[idx] in root.names : Rectangle {
+                            height: 64px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 16px;
+                                alignment: LayoutAlignment.space-between;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    alignment: LayoutAlignment.center;
+                                    Text {
+                                        text: n;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: root.subtitles[idx];
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 12px;
+                                    }
+                                }
+                                if root.toggle-row[idx] : Toggle {
+                                    dark: root.dark;
+                                    on: root.selected[idx];
+                                    toggled => { root.toggle(idx); }
+                                }
+                                if !root.toggle-row[idx] : Text {
+                                    text: root.status-text[idx];
+                                    color: root.status-accent[idx]
+                                        ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                        : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                                    font-family: "Segoe UI";
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if idx < root.names.length - 1 : Divider { dark: root.dark; }
+                        }
+                    }
+                }
+            }
+            // Правая колонка: «К установке», заметка и кнопка установки.
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "К установке";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        // Строка выбранных пакетов; при пустом списке —
+                        // подпись «Всё актуально».
+                        if root.target-empty : HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            Text {
+                                text: root.target-count;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if !root.target-empty : HorizontalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            VerticalLayout {
+                                spacing: 8px;
+                                for n[idx] in root.target-names : VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: n;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: root.target-subtitles[idx];
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 12px;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.target-count;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        // Заметка про разрешение Windows (фон #131E24, рамка 1,
+                        // радиус 10, текст 14).
+                        Rectangle {
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            VerticalLayout {
+                                padding: 14px;
+                                Text {
+                                    text: root.note;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 14px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Rectangle { height: 14px; }
+                        // Кнопка во всю ширину панели; активна при выбранных.
+                        ActionButton {
+                            text: "Проверить и установить";
+                            dark: root.dark;
+                            primary: true;
+                            blocked: !root.install-enabled;
+                            btn-width: (root.width - 100px) / 3 - 40px;
+                            clicked => { root.install(); }
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда.
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -3157,6 +3384,20 @@ export component AppShell inherits Window {
     in property <string> s07-detail-state: "";
     in property <string> s07-detail-dependents: "";
     in property <string> s07-detail-control: "";
+    // Экран 08 «Установка».
+    in property <bool> show-08: false;
+    in property <[string]> s08-names: [];
+    in property <[string]> s08-subtitles: [];
+    in property <[string]> s08-status-text: [];
+    in property <[bool]> s08-status-accent: [];
+    in property <[bool]> s08-toggle-row: [];
+    in property <[bool]> s08-selected: [];
+    in property <[string]> s08-target-names: [];
+    in property <[string]> s08-target-subtitles: [];
+    in property <string> s08-target-count: "";
+    in property <bool> s08-target-empty: false;
+    in property <string> s08-note: "";
+    in property <bool> s08-install-enabled: false;
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -3207,6 +3448,9 @@ export component AppShell inherits Window {
     callback s06-auto-toggled();
     callback s07-row-picked(int);
     callback s07-install();
+    callback s08-refresh();
+    callback s08-toggle(int);
+    callback s08-install();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -3439,7 +3683,25 @@ export component AppShell inherits Window {
                     install => { root.s07-install(); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && root.show-08 : Screen08 {
+                    dark: root.dark;
+                    names: root.s08-names;
+                    subtitles: root.s08-subtitles;
+                    status-text: root.s08-status-text;
+                    status-accent: root.s08-status-accent;
+                    toggle-row: root.s08-toggle-row;
+                    selected: root.s08-selected;
+                    target-names: root.s08-target-names;
+                    target-subtitles: root.s08-target-subtitles;
+                    target-count: root.s08-target-count;
+                    target-empty: root.s08-target-empty;
+                    note: root.s08-note;
+                    install-enabled: root.s08-install-enabled;
+                    refresh => { root.s08-refresh(); }
+                    toggle(idx) => { root.s08-toggle(idx); }
+                    install => { root.s08-install(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

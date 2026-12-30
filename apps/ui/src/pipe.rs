@@ -131,6 +131,10 @@ pub struct Shared {
     pub screen06_auto: bool,
     /// Экран 07 (ТЗ R15): локально выбранный компонент (None — дефолт).
     pub screen07_selected: Option<usize>,
+    /// Экран 08 (ТЗ R16): локальный выбор пакетов и ожидающий ответ
+    /// «Обновить список» (тост — по QueryResult `modules.list`).
+    pub screen08_selected: Vec<bool>,
+    pub screen08_refresh_pending: bool,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -146,6 +150,7 @@ impl Shared {
             screen05_selected: model::SCREEN05_DEFAULT_SELECTED,
             screen05_show_on_scheme: true,
             screen06_auto: true,
+            screen08_selected: model::screen_08_selected_default(),
             ..Default::default()
         }
     }
@@ -245,16 +250,32 @@ async fn client_peek(
                     ServerMessage::QueryResult { id, result } => {
                         // Ответ на запрос чтения: метод из реестра полёта.
                         if let Some(query) = pending.remove(&id) {
-                            match result {
+                            let mut shared = shared.lock().unwrap();
+                            // «Обновить список» экрана 08: тост по итогу
+                            // запроса modules.list.
+                            let refresh =
+                                query.method == "modules.list" && shared.screen08_refresh_pending;
+                            let toast = match result {
                                 QueryOutcome::Ok { value } => {
-                                    shared.lock().unwrap().data.set(&query.method, Ok(value));
+                                    shared.data.set(&query.method, Ok(value));
+                                    refresh.then(|| "Список обновлён".to_string())
                                 }
                                 QueryOutcome::Denied { reason } => {
-                                    shared.lock().unwrap().data.set(&query.method, Err(reason));
+                                    let toast = refresh.then(|| format!("Ошибка: {reason}"));
+                                    shared.data.set(&query.method, Err(reason));
+                                    toast
                                 }
                                 QueryOutcome::Failed { message, .. } => {
-                                    shared.lock().unwrap().data.set(&query.method, Err(message));
+                                    let toast = refresh.then(|| format!("Ошибка: {message}"));
+                                    shared.data.set(&query.method, Err(message));
+                                    toast
                                 }
+                            };
+                            if refresh {
+                                shared.screen08_refresh_pending = false;
+                            }
+                            if let Some(toast) = toast {
+                                shared.toast = toast;
                             }
                         }
                     }
@@ -272,7 +293,12 @@ async fn client_peek(
                     .collect();
                 for (id, method) in expired {
                     pending.remove(&id);
-                    shared.lock().unwrap().data.set(&method, Err("timeout".to_string()));
+                    let mut shared = shared.lock().unwrap();
+                    shared.data.set(&method, Err("timeout".to_string()));
+                    if method == "modules.list" && shared.screen08_refresh_pending {
+                        shared.screen08_refresh_pending = false;
+                        shared.toast = "Ошибка: timeout".to_string();
+                    }
                 }
                 drain_intents(&mut client, shared, &mut pending, &counter).await?;
             }

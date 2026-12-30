@@ -993,6 +993,189 @@ pub fn screen_07_data(rows: &[ModuleItem], selected: usize) -> Screen07Data {
     }
 }
 
+/// Состояние пакета установки экрана 08 (ТЗ R16): актуален, установлен,
+/// доступен к установке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallState {
+    Current,
+    Installed,
+    Available,
+}
+
+/// Тип пакета экрана 08 (ТЗ R16): ядро, драйвер, модуль, компонент.
+/// Драйвер и модуль — строки с переключателем, прочие — со статусом.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageKind {
+    Core,
+    Driver,
+    Module,
+    Component,
+}
+
+/// Строка пакета экрана 08 (ТЗ R16): id, названия левой и правой панелей,
+/// подпись, состояние, тип.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallPackage {
+    pub id: String,
+    pub name: String,
+    pub short: String,
+    pub subtitle: String,
+    pub state: InstallState,
+    pub kind: PackageKind,
+}
+
+/// Данные экрана 08 для Slint: пакеты, флаги выбора и число к установке.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen08Data {
+    pub packages: Vec<InstallPackage>,
+    pub selected: Vec<bool>,
+    pub target_count: usize,
+}
+
+/// Строка пакета — с переключателем (driver/module) или со статусом.
+pub fn package_selectable(kind: PackageKind) -> bool {
+    matches!(kind, PackageKind::Driver | PackageKind::Module)
+}
+
+/// Подпись типа пакета для подписи правой панели («Драйвер · Windows x64»).
+pub fn package_kind_label(kind: PackageKind) -> &'static str {
+    match kind {
+        PackageKind::Core => "Ядро",
+        PackageKind::Driver => "Драйвер",
+        PackageKind::Module => "Модуль",
+        PackageKind::Component => "Компонент",
+    }
+}
+
+/// Подпись состояния справа в строке пакета.
+pub fn install_state_text(state: InstallState) -> &'static str {
+    match state {
+        InstallState::Current => "Актуально",
+        InstallState::Installed => "Установлено",
+        InstallState::Available => "Доступно",
+    }
+}
+
+/// Состояние пакета из записи живого `modules.list`: `installed` (bool) и
+/// `current` (bool, опционально); нет `installed` — None (остаётся фикстура).
+fn install_state_from_entry(entry: &Value) -> Option<InstallState> {
+    let installed = entry["installed"].as_bool()?;
+    Some(match (installed, entry["current"].as_bool()) {
+        (true, Some(true)) => InstallState::Current,
+        (true, _) => InstallState::Installed,
+        (false, _) => InstallState::Available,
+    })
+}
+
+/// Строки экрана 08 из фикстуры (порядок как в эталоне); при наличии
+/// `modules.list` состояния сопоставляются по id, остальное — фикстура.
+pub fn screen_08_rows(modules_list: Option<&Value>) -> Vec<InstallPackage> {
+    crate::fixtures::screen_08()["packages"]
+        .as_array()
+        .map(|packages| {
+            packages
+                .iter()
+                .map(|package| {
+                    let id = package["id"].as_str().unwrap_or_default().to_string();
+                    let mut item = InstallPackage {
+                        id: id.clone(),
+                        name: package["name"].as_str().unwrap_or_default().to_string(),
+                        short: package["short"].as_str().unwrap_or_default().to_string(),
+                        subtitle: package["subtitle"].as_str().unwrap_or_default().to_string(),
+                        state: match (
+                            package["installed"].as_bool().unwrap_or(false),
+                            package["current"].as_bool().unwrap_or(false),
+                        ) {
+                            (true, true) => InstallState::Current,
+                            (true, false) => InstallState::Installed,
+                            (false, _) => InstallState::Available,
+                        },
+                        kind: match package["kind"].as_str() {
+                            Some("core") => PackageKind::Core,
+                            Some("driver") => PackageKind::Driver,
+                            Some("module") => PackageKind::Module,
+                            _ => PackageKind::Component,
+                        },
+                    };
+                    if let Some(entry) = modules_list
+                        .and_then(|list| list["modules"].as_array())
+                        .and_then(|modules| {
+                            modules
+                                .iter()
+                                .find(|module| module["id"].as_str() == Some(id.as_str()))
+                        })
+                        .and_then(install_state_from_entry)
+                    {
+                        item.state = entry;
+                    }
+                    item
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Флаги выбора по умолчанию из фикстуры (wintun — ВКЛ, extra — ВЫКЛ).
+pub fn screen_08_selected_default() -> Vec<bool> {
+    let fixture = crate::fixtures::screen_08();
+    let selected = fixture["selected"].as_object();
+    fixture["packages"]
+        .as_array()
+        .map(|packages| {
+            packages
+                .iter()
+                .map(|package| {
+                    selected
+                        .and_then(|selected| {
+                            selected.get(package["id"].as_str().unwrap_or_default())
+                        })
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Данные экрана 08 для Slint: флаги выбора урезаются до размера списка.
+pub fn screen_08_data(rows: &[InstallPackage], selected: &[bool]) -> Screen08Data {
+    let selected: Vec<bool> = rows
+        .iter()
+        .enumerate()
+        .map(|(idx, _)| selected.get(idx).copied().unwrap_or(false))
+        .collect();
+    let target_count = selected.iter().filter(|on| **on).count();
+    Screen08Data {
+        packages: rows.to_vec(),
+        selected,
+        target_count,
+    }
+}
+
+/// Пакеты, выбранные к установке (строки правой панели экрана 08).
+pub fn screen_08_targets(rows: &[InstallPackage], selected: &[bool]) -> Vec<InstallPackage> {
+    rows.iter()
+        .enumerate()
+        .filter(|(idx, _)| selected.get(*idx).copied().unwrap_or(false))
+        .map(|(_, package)| package.clone())
+        .collect()
+}
+
+/// «N пакет(ов)»: русская плюрализация (1/21/31 — пакет, 2–4 — пакета,
+/// 5–20 и 0 — пакетов).
+pub fn packages_count_label(count: usize) -> String {
+    let tail10 = count % 10;
+    let tail100 = count % 100;
+    let word = if tail10 == 1 && tail100 != 11 {
+        "пакет"
+    } else if (2..=4).contains(&tail10) && !(10..=20).contains(&tail100) {
+        "пакета"
+    } else {
+        "пакетов"
+    };
+    format!("{count} {word}")
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -1674,6 +1857,86 @@ mod tests {
         let data = screen_07_data(&rows, 99);
         assert_eq!(data.selected, 4);
         assert!(data.modules[4].selected);
+    }
+
+    /// Строки экрана 08: порядок и состояния фикстуры; живой `modules.list`
+    /// меняет состояние по id; переключатель — у driver/module.
+    #[test]
+    fn screen_08_rows_and_live() {
+        let rows = screen_08_rows(None);
+        assert_eq!(rows.len(), 5);
+        let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Ядро Bypass Manager",
+                "Xray",
+                "Запрет DPI · zapret2",
+                "Драйвер Wintun",
+                "Дополнительные модули"
+            ]
+        );
+        assert_eq!(rows[0].state, InstallState::Current);
+        assert_eq!(rows[3].state, InstallState::Available);
+        assert_eq!(rows[4].kind, PackageKind::Module);
+        assert!(package_selectable(rows[3].kind));
+        assert!(!package_selectable(rows[0].kind));
+        // Живой modules.list: wintun установлен и не актуален.
+        let rows = screen_08_rows(Some(&json!({"modules": [
+            {"id": "wintun", "installed": true, "current": false}
+        ]})));
+        assert_eq!(rows[3].state, InstallState::Installed);
+        assert_eq!(rows[0].state, InstallState::Current);
+        // Нет поля installed — состояние остаётся фикстурным.
+        let rows = screen_08_rows(Some(&json!({"modules": [{"id": "wintun"}]})));
+        assert_eq!(rows[3].state, InstallState::Available);
+    }
+
+    /// «N пакет(ов)»: 1/21 — пакет, 2/4 — пакета, 5/11/0 — пакетов.
+    #[test]
+    fn packages_count_label_plural() {
+        assert_eq!(packages_count_label(1), "1 пакет");
+        assert_eq!(packages_count_label(2), "2 пакета");
+        assert_eq!(packages_count_label(5), "5 пакетов");
+        assert_eq!(packages_count_label(0), "0 пакетов");
+        assert_eq!(packages_count_label(11), "11 пакетов");
+        assert_eq!(packages_count_label(21), "21 пакет");
+    }
+
+    /// Данные экрана 08: пересчёт выбранных («1 пакет», «2 пакета»),
+    /// «Дополнительные модули» добавляет пакет, при 0 — список пуст,
+    /// выбор Wintun меняет строки правой панели.
+    #[test]
+    fn screen_08_data_selection() {
+        let rows = screen_08_rows(None);
+        let selected = screen_08_selected_default();
+        assert_eq!(selected, vec![false, false, false, true, false]);
+        let data = screen_08_data(&rows, &selected);
+        assert_eq!(data.target_count, 1);
+        assert_eq!(packages_count_label(data.target_count), "1 пакет");
+        let mut both = selected.clone();
+        both[4] = true;
+        let data = screen_08_data(&rows, &both);
+        assert_eq!(data.target_count, 2);
+        assert_eq!(packages_count_label(data.target_count), "2 пакета");
+        let none = vec![false; 5];
+        let data = screen_08_data(&rows, &none);
+        assert_eq!(data.target_count, 0);
+        assert!(screen_08_targets(&rows, &data.selected).is_empty());
+        // Выбор Wintun меняет список справа.
+        let targets = screen_08_targets(&rows, &selected);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].short, "Wintun");
+        assert_eq!(
+            format!("{} · Windows x64", package_kind_label(targets[0].kind)),
+            "Драйвер · Windows x64"
+        );
+        // Флаги длиннее списка урезаются, короче — дополняются false.
+        let data = screen_08_data(&rows, &[true, true, true, true, true, true]);
+        assert_eq!(data.selected.len(), 5);
+        assert_eq!(data.target_count, 5);
+        let data = screen_08_data(&rows, &[]);
+        assert_eq!(data.selected, vec![false; 5]);
     }
 
     #[test]
