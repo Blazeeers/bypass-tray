@@ -28,7 +28,10 @@ const SETTLE_MS: u64 = 1000;
 
 /// Точка входа `--capture`: код возврата процесса.
 pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
-    if !matches!(spec.target.as_str(), "shell" | "components") {
+    if !matches!(
+        spec.target.as_str(),
+        "shell" | "components" | "40" | "14" | "18"
+    ) {
         eprintln!("capture: screen {} not implemented", spec.target);
         return 2;
     }
@@ -84,20 +87,23 @@ fn populate_shell(dark: bool, spec: &CaptureArgs) -> crate::AppShell {
     ui.set_screen("shell".into());
     ui.set_win_width(spec.width as f32);
     ui.set_win_height(spec.height as f32);
-    let snapshot = fixtures::snapshot();
-    let link = model::link_chip(&snapshot["link"]);
-    ui.set_link_chip(link.clone().into());
-    ui.set_session_chip(model::session_chip(&snapshot["session"]).into());
-    ui.set_core_state(link.into());
-    ui.set_core_version(
-        fixtures::data()["core.hello"]["core_version"]
-            .as_str()
-            .unwrap_or_default()
-            .into(),
-    );
-    ui.set_session_running(true);
-    ui.set_loading(false);
-    ui.set_profiles(profiles_from_fixtures().as_slice().into());
+    let sections: Vec<slint::SharedString> = crate::nav::SECTIONS
+        .iter()
+        .map(|name| (*name).into())
+        .collect();
+    ui.set_sections(sections.as_slice().into());
+    let titles: Vec<slint::SharedString> = crate::nav::Nav::default()
+        .tab_titles()
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    ui.set_tabs(titles.as_slice().into());
+    // «Главная → Схема»: сеанс остановлен — экран 40 (ТЗ R8).
+    ui.set_show_40(true);
+    ui.set_link_chip(model::link_chip(&fixtures::snapshot_stopped()["link"]).into());
+    ui.set_profile_name("Повседневный".into());
+    ui.set_routing_text("Автоматически".into());
+    ui.set_capture_text("Системный прокси".into());
     ui
 }
 
@@ -173,6 +179,68 @@ fn populate_gallery(dark: bool, spec: &CaptureArgs) -> crate::Gallery {
     ui
 }
 
+/// Оболочка на экране Атласа (ТЗ R8): навигация + экран «40»/«14»/«18»
+/// на фикстурах (`snapshot_stopped` для «40»).
+fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppShell {
+    let ui = crate::AppShell::new().expect("окно UI не создано");
+    ui.set_dark(dark);
+    ui.set_frameless(true);
+    ui.set_screen(target.into());
+    ui.set_win_width(spec.width as f32);
+    ui.set_win_height(spec.height as f32);
+    let sections: Vec<slint::SharedString> = crate::nav::SECTIONS
+        .iter()
+        .map(|name| (*name).into())
+        .collect();
+    ui.set_sections(sections.as_slice().into());
+    let mut nav = crate::nav::Nav::default();
+    match target {
+        "40" => {
+            nav.set_section(0);
+            let snapshot = fixtures::snapshot_stopped();
+            ui.set_show_40(true);
+            ui.set_profile_name(
+                snapshot["profile"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+            );
+            ui.set_routing_text(model::routing_mode_text(&snapshot["routing_mode"]).into());
+            ui.set_capture_text("Системный прокси".into());
+            ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+        }
+        "14" => {
+            nav.set_section(4);
+            ui.set_show_14(true);
+            ui.set_autostart_on(true);
+            ui.set_tray_on(true);
+            ui.set_developer_on(false);
+            ui.set_theme_chip("Тёмная".into());
+            ui.set_motion_chip("Системное".into());
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot_stopped()["link"]).into());
+        }
+        _ => {
+            nav.set_section(4);
+            nav.set_tab(4);
+            ui.set_show_18(true);
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot_stopped()["link"]).into());
+            ui.set_client_version(env!("CARGO_PKG_VERSION").into());
+            ui.set_core_version(
+                fixtures::data()["core.hello"]["core_version"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+            );
+            ui.set_ipc_compatible(true);
+        }
+    }
+    ui.set_current_section(nav.section as i32);
+    ui.set_current_tab(nav.current_tab() as i32);
+    let titles: Vec<slint::SharedString> = nav.tab_titles().into_iter().map(Into::into).collect();
+    ui.set_tabs(titles.as_slice().into());
+    ui
+}
+
 fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
     // Масштаб пикселей: бэкенд читает переменную один раз при создании окна.
     // SAFETY: процесс однопоточен до `run_event_loop`, гонки нет.
@@ -181,6 +249,22 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
     match spec.target.as_str() {
         "shell" => {
             let ui = populate_shell(dark, spec);
+            let window = ui.window();
+            window
+                .show()
+                .map_err(|error| format!("окно не показано: {error}"))?;
+            let ui_weak = ui.as_weak();
+            let spec = spec.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(SETTLE_MS));
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak.upgrade() else { return };
+                    finish(ui.window(), &spec, dark);
+                });
+            });
+        }
+        "40" | "14" | "18" => {
+            let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window
                 .show()

@@ -1,7 +1,7 @@
-//! apps/ui — Slint-оболочка (R4): подключение к трею по pipe, снимки
-//! [`StateSnapshot`], намерения кнопок. Логика — в Rust-модулях; разметка
-//! `ui/app.slint` только из свойств и колбэков. Канал чтения (R7): запросы
-//! `core.hello`/`routing.state` и кэш [`data::UiData`].
+//! apps/ui — Slint-оболочка (R4/R8): подключение к трею по pipe, снимки
+//! [`StateSnapshot`], намерения кнопок, навигация [`nav::Nav`]. Логика —
+//! в Rust-модулях; разметка `ui/app.slint` только из свойств и колбэков.
+//! Канал чтения (R7): запросы `core.hello`/`routing.state` и кэш [`data::UiData`].
 
 mod args;
 mod capture;
@@ -9,6 +9,7 @@ mod data;
 mod fixtures;
 mod log;
 mod model;
+mod nav;
 mod pipe;
 mod single_instance;
 mod theme;
@@ -60,6 +61,23 @@ fn select_platform(renderer: RendererChoice, log: &log::UiLog) -> &'static str {
     panic!("рендерер недоступен: ни программный, ни аппаратный");
 }
 
+/// Подпись темы для чипа экрана 14: выбор пользователя либо «Системная».
+fn theme_chip(choice: ThemeChoice) -> &'static str {
+    match choice {
+        ThemeChoice::Dark => "Тёмная",
+        ThemeChoice::Light => "Светлая",
+        ThemeChoice::System => "Системная",
+    }
+}
+
+/// Подпись движения для чипа экрана 14 (ТЗ R8).
+fn motion_chip(index: usize) -> &'static str {
+    ["Системное", "Полное", "Уменьшенное"]
+        .get(index)
+        .copied()
+        .unwrap_or("Системное")
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -98,125 +116,257 @@ fn main() {
     let window = ui.window();
     ui.set_dark(dark);
     ui.set_sections(
-        [
-            "Главная".into(),
-            "Маршруты".into(),
-            "Подключения".into(),
-            "Диагностика".into(),
-            "Настройки".into(),
-        ]
-        .into(),
+        nav::SECTIONS
+            .iter()
+            .map(|name| (*name).into())
+            .collect::<Vec<slint::SharedString>>()
+            .as_slice()
+            .into(),
     );
 
     let shared = Arc::new(Mutex::new(pipe::Shared::new()));
 
-    // Кнопки → очередь намерений (поток pipe отправляет их трею).
-    let shared_start = Arc::clone(&shared);
-    ui.on_start_session(move || {
-        shared_start
-            .lock()
-            .unwrap()
-            .queue
-            .push_back(QueuedIntent::StartSession)
-    });
-    let shared_stop = Arc::clone(&shared);
-    ui.on_stop_session(move || {
-        shared_stop
-            .lock()
-            .unwrap()
-            .queue
-            .push_back(QueuedIntent::StopSession)
-    });
-    let shared_refresh = Arc::clone(&shared);
-    ui.on_refresh(move || {
-        shared_refresh
-            .lock()
-            .unwrap()
-            .queue
-            .push_back(QueuedIntent::Refresh)
-    });
-    let shared_apply = Arc::clone(&shared);
-    ui.on_apply_profile(move |id| {
-        shared_apply
-            .lock()
-            .unwrap()
-            .queue
-            .push_back(QueuedIntent::ApplyProfile(id.to_string()))
+    // «Подключить» (экран 40): один start-session; повторный клик блокируется,
+    // пока состояние сеанса не изменилось (снимок/ack).
+    let shared_connect = Arc::clone(&shared);
+    ui.on_connect(move || {
+        let mut shared = shared_connect.lock().unwrap();
+        if !shared.connect_pending {
+            shared.connect_pending = true;
+            shared.queue.push_back(QueuedIntent::StartSession);
+        }
     });
 
-    // Кнопка темы в шапке: ручной выбор тёмной/светлой.
+    // Навигация (R8): раздел и вкладка — память процесса.
+    let shared_section = Arc::clone(&shared);
+    ui.on_section_changed(move |index| {
+        shared_section
+            .lock()
+            .unwrap()
+            .nav
+            .set_section(index as usize);
+    });
+    let shared_tab = Arc::clone(&shared);
+    ui.on_tab_changed(move |index| {
+        shared_tab.lock().unwrap().nav.set_tab(index as usize);
+    });
+
+    // Экран 14: сохранение/сброс — локально в памяти модели (тост).
+    let shared_save = Arc::clone(&shared);
+    ui.on_settings_save(move || {
+        shared_save.lock().unwrap().toast = "Сохранено".to_string();
+    });
+    let shared_reset = Arc::clone(&shared);
+    ui.on_settings_reset(move || {
+        let mut shared = shared_reset.lock().unwrap();
+        shared.settings = nav::Settings::default();
+        shared.nav.set_developer(false);
+        shared.toast = "Сброшено".to_string();
+    });
+    let shared_autostart = Arc::clone(&shared);
+    ui.on_toggle_autostart(move || {
+        let mut shared = shared_autostart.lock().unwrap();
+        let current = shared.settings.autostart.unwrap_or(true);
+        shared.settings.autostart = Some(!current);
+    });
+    let shared_tray = Arc::clone(&shared);
+    ui.on_toggle_tray(move || {
+        let mut shared = shared_tray.lock().unwrap();
+        let current = shared.settings.tray_on_close.unwrap_or(true);
+        shared.settings.tray_on_close = Some(!current);
+    });
+    let shared_developer = Arc::clone(&shared);
+    ui.on_toggle_developer(move || {
+        let mut shared = shared_developer.lock().unwrap();
+        let current = shared.settings.developer.unwrap_or(false);
+        shared.settings.developer = Some(!current);
+        shared.nav.set_developer(!current);
+    });
+    let shared_motion = Arc::clone(&shared);
+    ui.on_motion_chosen(move |index| {
+        shared_motion.lock().unwrap().settings.motion_idx = index.max(0) as usize;
+    });
+
+    // Выбор темы (экран 14): применяется сразу.
     let ui_weak = ui.as_weak();
     let theme_choice = Arc::new(Mutex::new(theme_choice));
-    let theme_choice_toggle = Arc::clone(&theme_choice);
-    ui.on_theme_toggled(move || {
-        let Some(ui) = ui_weak.upgrade() else { return };
-        let next_dark = !ui.get_dark();
-        *theme_choice_toggle.lock().unwrap() = if next_dark {
-            ThemeChoice::Dark
-        } else {
-            ThemeChoice::Light
+    let theme_choice_write = Arc::clone(&theme_choice);
+    ui.on_theme_chosen(move |index| {
+        let choice = match index {
+            0 => ThemeChoice::Dark,
+            1 => ThemeChoice::Light,
+            _ => ThemeChoice::System,
         };
-        ui.set_dark(next_dark);
-    });
-
-    // Кнопка «Разделы» (<900 DIP): показать/скрыть вкладки разделов.
-    let ui_weak = ui.as_weak();
-    ui.on_sections_toggled(move || {
+        *theme_choice_write.lock().unwrap() = choice;
         if let Some(ui) = ui_weak.upgrade() {
-            ui.set_sections_open(!ui.get_sections_open());
+            let system_light = theme::system_is_light(&theme::read_windows_apps_use_light_theme);
+            ui.set_dark(theme::resolve(choice, system_light));
         }
     });
 
-    // Вкладки разделов: последний экран раздела — в памяти процесса.
+    // Модальные слои: открытие/закрытие.
     let ui_weak = ui.as_weak();
-    let mut current_section = 0usize;
-    let mut section_screens = [0usize; 5];
-    ui.on_section_changed(move |index| {
-        section_screens[current_section] = 0;
-        current_section = index.max(0) as usize;
+    ui.on_theme_pick(move || {
         if let Some(ui) = ui_weak.upgrade() {
-            ui.set_current_section(index);
-            ui.set_page_title("Схема подключения".into());
+            ui.set_theme_modal_open(true);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_close_theme_modal(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_theme_modal_open(false);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_motion_pick(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_motion_modal_open(true);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_close_motion_modal(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_motion_modal_open(false);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_client_info(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_client_modal_open(true);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    ui.on_close_client_modal(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_client_modal_open(false);
         }
     });
 
-    // Опрашивание общего состояния: снимок/баннер/тост → свойства UI.
+    // Кнопки без экрана и заглушки: тост «Скоро» / переход на заглушку.
+    let shared_soon = Arc::clone(&shared);
+    ui.on_soon(move || {
+        shared_soon.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_stub = Arc::clone(&shared);
+    ui.on_open_stub(move |title| {
+        shared_stub.lock().unwrap().nav.open_stub(&title);
+    });
+    // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
+    let shared_version = Arc::clone(&shared);
+    ui.on_core_version_request(move || {
+        let mut shared = shared_version.lock().unwrap();
+        let version = shared
+            .data
+            .get("core.hello")
+            .and_then(|hello| hello["core_version"].as_str().map(str::to_string));
+        shared.toast = match version {
+            Some(version) => format!("Ядро: {version}"),
+            None => "Ядро: недоступно".to_string(),
+        };
+    });
+
+    // Опрашивание общего состояния: снимок/баннер/тост/навигация → свойства UI.
     // Опрос общего состояния: поток шлёт обновления в цикл событий
     // (`invoke_from_event_loop`); `Timer::start` вне контекста компонента не работает.
     let ui_weak = ui.as_weak();
     let shared_poll = Arc::clone(&shared);
+    let theme_choice_poll = Arc::clone(&theme_choice);
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(100));
             let ui_weak = ui_weak.clone();
             let shared_poll = Arc::clone(&shared_poll);
+            let theme_choice_poll = Arc::clone(&theme_choice_poll);
             if slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak.upgrade() else { return };
-                let shared = shared_poll.lock().unwrap();
+                let mut shared = shared_poll.lock().unwrap();
                 let ui_model = shared.ui_model();
+                let snapshot = shared.snapshot.clone();
+                // Блокировка «Подключить» снимается при изменении сеанса.
+                if shared.connect_pending
+                    && snapshot
+                        .as_ref()
+                        .and_then(|value| value["session"].as_str())
+                        != Some("stopped")
+                {
+                    shared.connect_pending = false;
+                }
                 ui.set_link_chip(ui_model.link_chip.into());
-                ui.set_session_chip(ui_model.session_chip.into());
                 ui.set_banner_text(ui_model.banner_text.into());
                 ui.set_banner_tone(i32::from(ui_model.banner_tone));
                 ui.set_link_lost(ui_model.link_lost);
                 ui.set_snapshot_stale(ui_model.snapshot_stale);
                 ui.set_toast(shared.toast.clone().into());
-                ui.set_core_state(ui_model.core_state.into());
-                ui.set_core_version(ui_model.core_version.into());
-                ui.set_session_running(ui_model.session_running);
-                ui.set_loading(shared.loading);
-                ui.set_profiles(
-                    ui_model
-                        .profiles
-                        .iter()
-                        .map(|profile| ProfileItem {
-                            id: profile.id.clone().into(),
-                            name: profile.name.clone().into(),
-                            active: profile.active,
-                        })
-                        .collect::<Vec<_>>()
-                        .as_slice()
+                // Навигация (R8): вкладки раздела и экран.
+                let nav = &shared.nav;
+                ui.set_current_section(nav.section as i32);
+                ui.set_current_tab(nav.current_tab() as i32);
+                let titles: Vec<slint::SharedString> =
+                    nav.tab_titles().into_iter().map(Into::into).collect();
+                ui.set_tabs(titles.as_slice().into());
+                let show_40 = snapshot
+                    .as_ref()
+                    .map(|value| model::screen_40(&value["link"], &value["session"]))
+                    .unwrap_or(false);
+                let screen = nav.screen();
+                let (show40, show14, show18, stub) = match nav.stub.clone() {
+                    Some(stub) => (false, false, false, stub),
+                    None => match screen {
+                        "40" => (show_40, false, false, String::new()),
+                        "14" => (false, true, false, String::new()),
+                        "18" => (false, false, true, String::new()),
+                        _ => (
+                            false,
+                            false,
+                            false,
+                            nav.tabs()[nav.current_tab()].title.to_string(),
+                        ),
+                    },
+                };
+                ui.set_show_40(show40);
+                ui.set_show_14(show14);
+                ui.set_show_18(show18);
+                ui.set_stub_title(stub.into());
+                // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
+                if let Some(value) = snapshot.as_ref() {
+                    ui.set_profile_name(
+                        value["profile"]["name"].as_str().unwrap_or_default().into(),
+                    );
+                    ui.set_routing_text(model::routing_mode_text(&value["routing_mode"]).into());
+                }
+                let capture = shared
+                    .data
+                    .get("settings.get")
+                    .and_then(|settings| settings["capture"].as_str().map(str::to_string));
+                ui.set_capture_text(capture.unwrap_or_else(|| "Системный прокси".into()).into());
+                // Данные экрана 14: локальные значения поверх settings.get.
+                let settings_get = shared.data.get("settings.get");
+                let autostart = shared.settings.autostart.or_else(|| {
+                    settings_get
+                        .as_ref()
+                        .and_then(|value| value["autostart"].as_bool())
+                });
+                ui.set_autostart_on(autostart.unwrap_or(true));
+                ui.set_tray_on(shared.settings.tray_on_close.unwrap_or(true));
+                ui.set_developer_on(shared.settings.developer.unwrap_or(false));
+                ui.set_theme_chip(theme_chip(*theme_choice_poll.lock().unwrap()).into());
+                ui.set_motion_chip(motion_chip(shared.settings.motion_idx).into());
+                // Данные экрана 18: версия клиента из build env, ядра из кэша.
+                ui.set_client_version(env!("CARGO_PKG_VERSION").into());
+                let hello = shared.data.get("core.hello");
+                ui.set_core_version(
+                    hello
+                        .as_ref()
+                        .and_then(|value| value["core_version"].as_str())
+                        .unwrap_or_default()
                         .into(),
+                );
+                ui.set_ipc_compatible(
+                    hello
+                        .as_ref()
+                        .and_then(|value| value["api_version"].as_u64())
+                        .map(|version| version == 1)
+                        .unwrap_or(false),
                 );
             })
             .is_err()
@@ -247,13 +397,6 @@ fn main() {
                 return;
             }
         }
-    });
-
-    // «Загрузка…» показывать только первые 180 мс (A2).
-    let shared_loading = Arc::clone(&shared);
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(180));
-        shared_loading.lock().unwrap().loading = false;
     });
 
     // Автотест запуска: окно + срез, выход через ms со строкой SMOKE.
@@ -296,5 +439,15 @@ mod tests {
             renderer_order(RendererChoice::Hardware),
             vec!["femtovg", "software"]
         );
+    }
+
+    #[test]
+    fn chips_for_theme_and_motion() {
+        assert_eq!(theme_chip(ThemeChoice::Dark), "Тёмная");
+        assert_eq!(theme_chip(ThemeChoice::Light), "Светлая");
+        assert_eq!(theme_chip(ThemeChoice::System), "Системная");
+        assert_eq!(motion_chip(0), "Системное");
+        assert_eq!(motion_chip(2), "Уменьшенное");
+        assert_eq!(motion_chip(9), "Системное");
     }
 }

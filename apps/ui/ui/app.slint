@@ -1,25 +1,194 @@
-// Оболочка R4: шапка 68, второй ряд вкладок 56, StateBanner, срез «Главная».
-// Логика — в Rust (UiModel): разметка только из свойств и колбэков.
+// Оболочка R8: шапка 68 (логотип, навигация разделов, чип ядра), второй ряд 56
+// (вкладки раздела), экраны 40/14/18 и заглушки. Логика — в Rust (UiModel,
+// Nav): разметка только из свойств и колбэков.
 // Компоненты дизайн-системы — в components.slint (R6).
 import { Palette } from "palette.slint";
-import {
-    ActionButton,
-    Card,
-    ProfileItem,
-    SectionTabs,
-    StateBanner,
-    StatusChip,
-} from "components.slint";
+import { ActionButton, Modal, StatusChip, StateBanner } from "components.slint";
 
-// Цвета темы (A1) — тернарные выражения по Palette.dark-*/light-*.
-// Табличные цифры: Slint 1.19 не даёт font-features шрифта — не включены.
+// Логотип: две связанные окружности-кольца (акцент).
+component Logo inherits Rectangle {
+    in property <bool> dark;
+    in property <color> bg;
+    width: 30px;
+    height: 24px;
+    Rectangle {
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        border-width: 4px;
+        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+        background: Colors.transparent;
+    }
+    Rectangle {
+        x: 8px;
+        y: 1px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        border-width: 4px;
+        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+        background: root.bg;
+    }
+}
 
-// Экран-заглушка раздела (контент — следующие этапы).
+// Пункт навигации разделов: активный — фон панели, текст акцентом.
+component NavItem inherits Rectangle {
+    in property <bool> dark;
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    height: 36px;
+    width: label.preferred-width + 32px;
+    border-radius: Palette.radius-control;
+    background: root.active
+        ? (dark ? Palette.dark-panel : Palette.light-inset)
+        : Colors.transparent;
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        label := Text {
+            text: root.text;
+            color: root.active
+                ? (dark ? Palette.dark-accent : Palette.light-accent)
+                : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+            font-family: "Segoe UI";
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Второй ряд 56: вкладки раздела, активная — текст акцентом и подчёркивание 2 DIP.
+component SubTabs inherits Rectangle {
+    in property <[string]> tabs;
+    in property <int> current;
+    in property <bool> dark;
+    callback changed(int);
+    height: Palette.tabs-height;
+    HorizontalLayout {
+        padding-left: 40px;
+        padding-right: 40px;
+        spacing: 24px;
+        alignment: LayoutAlignment.start;
+        for t[idx] in root.tabs : Rectangle {
+            width: label.preferred-width;
+            VerticalLayout {
+                spacing: 6px;
+                label := Text {
+                    text: t;
+                    color: idx == root.current
+                        ? (dark ? Palette.dark-accent : Palette.light-accent)
+                        : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    height: 2px;
+                    background: idx == root.current
+                        ? (dark ? Palette.dark-accent : Palette.light-accent)
+                        : Colors.transparent;
+                }
+            }
+            TouchArea {
+                clicked => { root.changed(idx); }
+            }
+        }
+    }
+}
+
+// Панель: радиус 16, фон панели, рамка 1; отступ 20, вертикальный поток без spacing.
+component PanelBox inherits Rectangle {
+    in property <bool> dark;
+    VerticalLayout {
+        padding: 20px;
+        spacing: 0;
+        @children
+    }
+    border-radius: Palette.radius-panel;
+    background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+}
+
+// Строка настройки: заголовок 15 Semibold + подпись 14 вторичным, справа слот.
+component Row inherits Rectangle {
+    in property <bool> dark;
+    in property <string> title;
+    in property <string> subtitle: "";
+    VerticalLayout {
+        spacing: 0;
+        HorizontalLayout {
+            padding-top: 14px;
+            padding-bottom: 14px;
+            spacing: 16px;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 4px;
+                alignment: LayoutAlignment.center;
+                Text {
+                    text: root.title;
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    font-weight: 600;
+                }
+                if root.subtitle != "" : Text {
+                    text: root.subtitle;
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            @children
+        }
+    }
+}
+
+// Разделитель строк: 1 DIP цвет рамки.
+component Divider inherits Rectangle {
+    in property <bool> dark;
+    height: 1px;
+    background: dark ? Palette.dark-border : Palette.light-border;
+}
+
+// Переключатель: on — фон акцента, круг справа (цвет текста акцента);
+// off — серый фон, круг слева белый. Анимация 140 мс.
+component Toggle inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> on;
+    callback toggled();
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.on
+        ? (dark ? Palette.dark-accent : Palette.light-accent)
+        : (dark ? Palette.dark-border : Palette.light-border);
+    animate background { duration: 140ms; }
+    Rectangle {
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        y: 4px;
+        x: root.on ? root.width - 20px : 4px;
+        animate x { duration: 140ms; }
+        background: root.on
+            ? (dark ? Palette.dark-accent-text : Colors.white)
+            : Colors.white;
+    }
+    TouchArea {
+        clicked => { root.toggled(); }
+    }
+}
+
+// Экран-заглушка раздела/экрана (контент — следующие этапы).
 component SectionStub inherits Rectangle {
     in property <string> title;
     in property <bool> dark;
     VerticalLayout {
-        padding: Palette.gap-lg;
+        padding: 40px;
         spacing: Palette.gap;
         Text {
             text: root.title;
@@ -37,145 +206,560 @@ component SectionStub inherits Rectangle {
     }
 }
 
-component SessionCard inherits Rectangle {
+// Экран 40 «Подключение остановлено» (Главная → Схема, сеанс не запущен).
+component Screen40 inherits Rectangle {
     in property <bool> dark;
-    in property <bool> session-running;
-    in property <bool> loading;
-    in property <bool> snapshot-stale;
-    Card {
-        title: "Сеанс";
-        dark: root.dark;
-        VerticalLayout {
-            spacing: Palette.gap;
-            Text {
-                text: root.loading ? "Загрузка…" : (root.snapshot-stale ? "Сеанс работает — данные неактуальны" : (root.session-running ? "Сеанс работает" : "Сеанс остановлен"));
-                color: root.dark ? Palette.dark-text : Palette.light-text;
-                font-family: "Segoe UI";
-                font-size: 15px;
-            }
-        }
-    }
-}
-
-component ProfilesCard inherits Rectangle {
-    in property <bool> dark;
-    in property <[ProfileItem]> profiles;
-    callback apply-profile(string);
-    Card {
-        title: "Профили";
-        dark: root.dark;
-        VerticalLayout {
-            spacing: Palette.gap;
-            if root.profiles.length == 0 : Text {
-                text: "Нет данных";
-                color: root.dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
-                font-family: "Segoe UI";
-                font-size: 14px;
-            }
-            for p in root.profiles : HorizontalLayout {
-                spacing: Palette.gap;
+    in property <string> profile-name;
+    in property <string> routing-text;
+    in property <string> capture-text;
+    callback connect();
+    callback soon();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 24px;
+        HorizontalLayout {
+            spacing: 16px;
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
                 Text {
-                    text: p.active ? "✓ " + p.name : p.name;
-                    color: p.active
-                        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
-                        : (root.dark ? Palette.dark-text : Palette.light-text);
+                    text: "Подключение остановлено";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Ядро доступно. Когда будете готовы, запустите сеанс.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
                     font-family: "Segoe UI";
                     font-size: 15px;
-                    vertical-alignment: center;
                 }
+            }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
                 ActionButton {
-                    text: "Применить";
+                    text: "Подключить";
                     dark: root.dark;
-                    outlined: true;
-                    clicked => { root.apply-profile(p.id); }
+                    primary: true;
+                    btn-height: 36px;
+                    clicked => { root.connect(); }
                 }
             }
-        }
-    }
-}
-
-component CoreCard inherits Rectangle {
-    in property <bool> dark;
-    in property <string> core-state;
-    in property <string> core-version;
-    in property <bool> loading;
-    Card {
-        title: "Ядро";
-        dark: root.dark;
-        VerticalLayout {
-            spacing: Palette.gap;
-            Text {
-                text: root.loading ? "Загрузка…" : root.core-state;
-                color: root.dark ? Palette.dark-text : Palette.light-text;
-                font-family: "Segoe UI";
-                font-size: 15px;
-            }
-            if root.core-version != "" : Text {
-                text: "Версия: " + root.core-version;
-                color: root.dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
-                font-family: "Segoe UI";
-                font-size: 12px;
-            }
-        }
-    }
-}
-
-// Срез «Главная» (UI01 частично): Сеанс / Профили / Ядро + «Проверить всё».
-component MainSlice inherits Rectangle {
-    in property <bool> dark;
-    in property <string> page-title;
-    in property <bool> session-running;
-    in property <[ProfileItem]> profiles;
-    in property <string> core-state;
-    in property <string> core-version;
-    in property <bool> snapshot-stale;
-    in property <bool> loading;
-    callback start-session();
-    callback stop-session();
-    callback apply-profile(string);
-    callback refresh();
-    VerticalLayout {
-        padding: root.width < 900px ? 16px : (root.width < 1150px ? 24px : Palette.gap-lg);
-        spacing: Palette.gap-lg;
-        Text {
-            text: root.page-title;
-            color: dark ? Palette.dark-text : Palette.light-text;
-            font-family: "Segoe UI";
-            font-size: 30px;
-            font-weight: 600;
         }
         HorizontalLayout {
-            spacing: Palette.gap;
-            ActionButton {
-                text: root.session-running ? "Остановить сеанс" : "Начать сеанс";
+            spacing: 20px;
+            vertical-stretch: 0;
+            PanelBox {
                 dark: root.dark;
-                primary: true;
-                clicked => {
-                    if (root.session-running) {
-                        root.stop-session();
-                    } else {
-                        root.start-session();
+                // 2/3 ширины контента (поля 40, промежуток 20) — ТЗ R8.
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Перед запуском";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    Row {
+                        dark: root.dark;
+                        title: "Профиль";
+                        subtitle: root.profile-name;
+                        ActionButton {
+                            text: "Изменить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Режим";
+                        subtitle: root.routing-text;
+                        ActionButton {
+                            text: "Изменить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Захват";
+                        subtitle: root.capture-text;
+                        ActionButton {
+                            text: "Настроить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.soon(); }
+                        }
                     }
                 }
             }
-            ActionButton {
-                text: "Проверить всё";
-                dark: root.dark;
-                outlined: true;
-                clicked => { root.refresh(); }
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    vertical-stretch: 0;
+                    VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Нет активных потоков";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle {
+                            border-radius: Palette.radius-control;
+                            background: dark ? Palette.dark-inset : Palette.light-inset;
+                            border-width: Palette.border-width;
+                            border-color: dark ? Palette.dark-border : Palette.light-border;
+                            VerticalLayout {
+                                padding: 16px;
+                                Text {
+                                    text: "После запуска здесь появятся маршруты, которые видит ядро.";
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
             }
         }
-        if root.width < 900px : VerticalLayout {
-            spacing: Palette.gap-lg;
-            SessionCard { dark: root.dark; session-running: root.session-running; loading: root.loading; snapshot-stale: root.snapshot-stale; }
-            ProfilesCard { dark: root.dark; profiles: root.profiles; apply-profile(id) => { root.apply-profile(id); } }
-            CoreCard { dark: root.dark; core-state: root.core-state; core-version: root.core-version; loading: root.loading; }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
         }
-        if root.width >= 900px : HorizontalLayout {
-            spacing: Palette.gap-lg;
-            SessionCard { dark: root.dark; session-running: root.session-running; loading: root.loading; snapshot-stale: root.snapshot-stale; }
-            ProfilesCard { dark: root.dark; profiles: root.profiles; apply-profile(id) => { root.apply-profile(id); } }
-            CoreCard { dark: root.dark; core-state: root.core-state; core-version: root.core-version; loading: root.loading; }
+    }
+}
+
+// Экран 14 «Общие настройки» (Настройки → Общие).
+component Screen14 inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> autostart-on;
+    in property <bool> tray-on;
+    in property <bool> developer-on;
+    in property <string> theme-chip;
+    in property <string> motion-chip;
+    callback settings-save();
+    callback settings-reset();
+    callback toggle-autostart();
+    callback toggle-tray();
+    callback toggle-developer();
+    callback theme-pick();
+    callback motion-pick();
+    callback open-stub(string);
+    callback soon();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 24px;
+        HorizontalLayout {
+            spacing: 16px;
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Общие настройки";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Внешний вид, запуск и поведение окна";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                }
+            }
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: LayoutAlignment.end;
+                    ActionButton {
+                        text: "Сбросить";
+                        dark: root.dark;
+                        outlined: true;
+                        clicked => { root.settings-reset(); }
+                    }
+                    ActionButton {
+                        text: "Сохранить";
+                        dark: root.dark;
+                        primary: true;
+                        clicked => { root.settings-save(); }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Приложение";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    Row {
+                        dark: root.dark;
+                        title: "Запускать вместе с Windows";
+                        subtitle: "В трее, без открытия главного окна";
+                        Toggle {
+                            dark: root.dark;
+                            on: root.autostart-on;
+                            toggled => { root.toggle-autostart(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Закрывать окно в трей";
+                        subtitle: "Сеанс продолжит работать";
+                        Toggle {
+                            dark: root.dark;
+                            on: root.tray-on;
+                            toggled => { root.toggle-tray(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Уведомления";
+                        subtitle: "Ошибки и важные изменения";
+                        ActionButton {
+                            text: "Настроить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.open-stub("Уведомления"); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Для разработчика";
+                        subtitle: "Маркеры, испытания и контракт";
+                        Toggle {
+                            dark: root.dark;
+                            on: root.developer-on;
+                            toggled => { root.toggle-developer(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Первый запуск";
+                        subtitle: "Повторно пройти настройку";
+                        ActionButton {
+                            text: "Запустить мастер";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.open-stub("Первый запуск"); }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 20px;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                width: (root.width - 100px) / 3;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Оформление";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        Row {
+                            dark: root.dark;
+                            title: "Тема интерфейса";
+                            ActionButton {
+                                text: root.theme-chip + " ▾";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.theme-pick(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Движение";
+                            subtitle: "Учитывать настройки Windows";
+                            ActionButton {
+                                text: root.motion-chip + " ▾";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.motion-pick(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        Row {
+                            dark: root.dark;
+                            title: "Главная страница";
+                            ActionButton {
+                                text: "Настроить";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.open-stub("Настроить главную"); }
+                            }
+                        }
+                    }
+                }
+                // Кнопка-строка во всю ширину колонки.
+                Rectangle {
+                    height: Palette.field-height;
+                    border-radius: Palette.radius-control;
+                    background: dark ? Palette.dark-panel : Palette.light-panel;
+                    border-width: Palette.border-width;
+                    border-color: dark ? Palette.dark-border : Palette.light-border;
+                    Text {
+                        text: "Горячие клавиши";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        clicked => { root.soon(); }
+                    }
+                }
+                // Спейсер: остаток высоты — сюда.
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
+// Экран 18 «О программе» (Настройки → О программе).
+component Screen18 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> client-version;
+    in property <string> core-version;
+    in property <bool> ipc-compatible;
+    callback client-info();
+    callback core-version-request();
+    callback soon();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 24px;
+        VerticalLayout {
+            spacing: 8px;
+            vertical-stretch: 0;
+            Text {
+                text: "О программе";
+                color: dark ? Palette.dark-text : Palette.light-text;
+                font-family: "Segoe UI";
+                font-size: 30px;
+                font-weight: 600;
+            }
+            Text {
+                text: "Сведения о сборке и поддержка";
+                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                font-family: "Segoe UI";
+                font-size: 15px;
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        padding-bottom: 8px;
+                        Logo {
+                            dark: root.dark;
+                            bg: dark ? Palette.dark-panel : Palette.light-panel;
+                        }
+                        Text {
+                            text: "Bypass Tray";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "Управление подключениями и профилями для Windows.";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 14px;
+                    }
+                    Rectangle { height: 6px; }
+                    Row {
+                        dark: root.dark;
+                        title: "Клиент";
+                        subtitle: "Windows x64 · Rust + Slint";
+                        ActionButton {
+                            text: "Сведения";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.client-info(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Ядро";
+                        subtitle: "Bypass Manager · отдельный компонент";
+                        ActionButton {
+                            text: "Версия";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.core-version-request(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Интерфейс ядра";
+                        subtitle: "IPC v1";
+                        Text {
+                            text: root.ipc-compatible ? "Совместимо" : "Несовместимо";
+                            color: root.ipc-compatible
+                                ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                : (dark ? Palette.dark-error : Palette.light-error);
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    vertical-stretch: 0;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Помощь";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    Row {
+                        dark: root.dark;
+                        title: "Руководство";
+                        subtitle: "Первые шаги";
+                        ActionButton {
+                            text: "Открыть";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Лицензии";
+                        subtitle: "Сторонние компоненты";
+                        ActionButton {
+                            text: "Открыть";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row {
+                        dark: root.dark;
+                        title: "Диагностический отчёт";
+                        subtitle: "Просмотреть перед сохранением";
+                        ActionButton {
+                            text: "Подготовить";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
         }
     }
 }
@@ -188,29 +772,58 @@ export component AppShell inherits Window {
     in property <bool> frameless: false;
     in property <length> win-width: 1360px;
     in property <length> win-height: 900px;
-    in property <string> link-chip: "Ядро недоступно";
-    in property <string> session-chip: "Нет данных";
     in property <[string]> sections: ["Главная", "Маршруты", "Подключения", "Диагностика", "Настройки"];
     in property <int> current-section: 0;
-    in property <bool> sections-open: true;
+    in property <[string]> tabs: [];
+    in property <int> current-tab: 0;
+    in property <string> link-chip: "Ядро недоступно";
     in property <string> banner-text: "";
     in property <int> banner-tone: 0;
     in property <bool> link-lost: false;
     in property <bool> snapshot-stale: false;
     in property <string> toast: "";
-    in property <[ProfileItem]> profiles: [];
-    in property <string> core-state: "Ядро недоступно";
+    // Экран 40 «Подключение остановлено».
+    in property <bool> show-40: false;
+    in property <string> profile-name: "";
+    in property <string> routing-text: "";
+    in property <string> capture-text: "";
+    // Экран 14 «Общие настройки».
+    in property <bool> show-14: false;
+    in property <bool> autostart-on: true;
+    in property <bool> tray-on: true;
+    in property <bool> developer-on: false;
+    in property <string> theme-chip: "Тёмная";
+    in property <string> motion-chip: "Системное";
+    // Экран 18 «О программе».
+    in property <bool> show-18: false;
+    in property <string> client-version: "";
     in property <string> core-version: "";
-    in property <bool> session-running: false;
-    in property <bool> loading: true;
-    in property <string> page-title: "Схема подключения";
+    in property <bool> ipc-compatible: false;
+    // Заглушка (вкладки и кнопки без экрана).
+    in property <string> stub-title: "";
+    // Модальные слои экрана 14/18.
+    in property <bool> theme-modal-open: false;
+    in property <bool> motion-modal-open: false;
+    in property <bool> client-modal-open: false;
     callback section-changed(int);
-    callback sections-toggled();
-    callback theme-toggled();
-    callback apply-profile(string);
-    callback start-session();
-    callback stop-session();
-    callback refresh();
+    callback tab-changed(int);
+    callback connect();
+    callback settings-save();
+    callback settings-reset();
+    callback toggle-autostart();
+    callback toggle-tray();
+    callback toggle-developer();
+    callback theme-chosen(int);
+    callback motion-chosen(int);
+    callback open-stub(string);
+    callback soon();
+    callback theme-pick();
+    callback motion-pick();
+    callback client-info();
+    callback core-version-request();
+    callback close-theme-modal();
+    callback close-motion-modal();
+    callback close-client-modal();
 
     no-frame: root.frameless;
     width: root.win-width;
@@ -219,17 +832,20 @@ export component AppShell inherits Window {
 
     VerticalLayout {
         spacing: 0;
-        // Шапка 68 DIP: название, чипы ядра и сеанса, кнопка темы.
+        // Шапка 68 DIP: логотип, навигация разделов, чип ядра.
         Rectangle {
             height: Palette.header-height;
-            background: dark ? Palette.dark-panel : Palette.light-panel;
+            background: dark ? Palette.dark-bg : Palette.light-bg;
             border-width: Palette.border-width;
             border-color: dark ? Palette.dark-border : Palette.light-border;
             HorizontalLayout {
-                padding-left: Palette.gap-lg;
-                padding-right: Palette.gap-lg;
-                spacing: Palette.gap;
-                alignment: LayoutAlignment.space-between;
+                padding-left: 40px;
+                padding-right: 40px;
+                spacing: 24px;
+                Logo {
+                    dark: root.dark;
+                    bg: dark ? Palette.dark-bg : Palette.light-bg;
+                }
                 Text {
                     text: "Bypass Tray";
                     color: dark ? Palette.dark-text : Palette.light-text;
@@ -238,43 +854,39 @@ export component AppShell inherits Window {
                     font-weight: 600;
                     vertical-alignment: center;
                 }
-                HorizontalLayout {
-                    spacing: Palette.gap;
-                    alignment: LayoutAlignment.end;
-                    if root.width < 900px : ActionButton {
-                        text: "Разделы";
-                        dark: root.dark;
-                        outlined: true;
-                        clicked => { root.sections-toggled(); }
-                    }
-                    StatusChip { text: root.link-chip; dark: root.dark; }
-                    StatusChip { text: root.session-chip; dark: root.dark; dot: dark ? Palette.dark-data2 : Palette.light-data2; }
-                    ActionButton {
-                        text: root.dark ? "Светлая" : "Тёмная";
-                        dark: root.dark;
-                        outlined: true;
-                        clicked => { root.theme-toggled(); }
-                    }
+                for s[idx] in root.sections : NavItem {
+                    dark: root.dark;
+                    text: s;
+                    active: idx == root.current-section;
+                    clicked => { root.section-changed(idx); }
                 }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                StatusChip { text: root.link-chip; dark: root.dark; }
             }
         }
-        // Второй ряд 56 DIP: вкладки разделов.
-        if root.sections-open || root.width >= 900px : SectionTabs {
-            tabs: root.sections;
-            current: root.current-section;
-            dark: root.dark;
-            scrollable: root.width < 900px;
-            changed(idx) => { root.section-changed(idx); }
+        // Второй ряд 56 DIP: вкладки текущего раздела.
+        Rectangle {
+            height: Palette.tabs-height;
+            border-width: Palette.border-width;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+            SubTabs {
+                tabs: root.tabs;
+                current: root.current-tab;
+                dark: root.dark;
+                changed(idx) => { root.tab-changed(idx); }
+            }
         }
-        // Контент: баннер, тост, экран раздела; при потере связи — затенение.
+        // Контент: баннер, тост, экран; при потере связи — затенение.
         Rectangle {
             background: dark ? Palette.dark-bg : Palette.light-bg;
             VerticalLayout {
                 spacing: 0;
                 if root.banner-text != "" : HorizontalLayout {
                     height: 56px;
-                    padding-left: Palette.gap-lg;
-                    padding-right: Palette.gap-lg;
+                    padding-left: 40px;
+                    padding-right: 40px;
                     padding-top: Palette.gap;
                     StateBanner {
                         text: root.banner-text;
@@ -284,8 +896,8 @@ export component AppShell inherits Window {
                 }
                 if root.toast != "" : HorizontalLayout {
                     height: 40px;
-                    padding-left: Palette.gap-lg;
-                    padding-right: Palette.gap-lg;
+                    padding-left: 40px;
+                    padding-right: 40px;
                     Text {
                         text: root.toast;
                         color: dark ? Palette.dark-data2 : Palette.light-data2;
@@ -294,22 +906,42 @@ export component AppShell inherits Window {
                         vertical-alignment: center;
                     }
                 }
-                if root.current-section == 0 : MainSlice {
+                if root.show-40 : Screen40 {
                     dark: root.dark;
-                    page-title: root.page-title;
-                    session-running: root.session-running;
-                    profiles: root.profiles;
-                    core-state: root.core-state;
-                    core-version: root.core-version;
-                    snapshot-stale: root.snapshot-stale;
-                    loading: root.loading;
-                    start-session => { root.start-session(); }
-                    stop-session => { root.stop-session(); }
-                    apply-profile(id) => { root.apply-profile(id); }
-                    refresh => { root.refresh(); }
+                    profile-name: root.profile-name;
+                    routing-text: root.routing-text;
+                    capture-text: root.capture-text;
+                    connect => { root.connect(); }
+                    soon => { root.soon(); }
                 }
-                if root.current-section != 0 : SectionStub {
-                    title: root.sections[root.current-section];
+                if !root.show-40 && root.show-14 : Screen14 {
+                    dark: root.dark;
+                    autostart-on: root.autostart-on;
+                    tray-on: root.tray-on;
+                    developer-on: root.developer-on;
+                    theme-chip: root.theme-chip;
+                    motion-chip: root.motion-chip;
+                    settings-save => { root.settings-save(); }
+                    settings-reset => { root.settings-reset(); }
+                    toggle-autostart => { root.toggle-autostart(); }
+                    toggle-tray => { root.toggle-tray(); }
+                    toggle-developer => { root.toggle-developer(); }
+                    theme-pick => { root.theme-pick(); }
+                    motion-pick => { root.motion-pick(); }
+                    open-stub(title) => { root.open-stub(title); }
+                    soon => { root.soon(); }
+                }
+                if !root.show-40 && !root.show-14 && root.show-18 : Screen18 {
+                    dark: root.dark;
+                    client-version: root.client-version;
+                    core-version: root.core-version;
+                    ipc-compatible: root.ipc-compatible;
+                    client-info => { root.client-info(); }
+                    core-version-request => { root.core-version-request(); }
+                    soon => { root.soon(); }
+                }
+                if !root.show-40 && !root.show-14 && !root.show-18 : SectionStub {
+                    title: root.stub-title;
                     dark: root.dark;
                 }
             }
@@ -321,5 +953,53 @@ export component AppShell inherits Window {
                 opacity: root.link-lost ? 0.35 : 0;
             }
         }
+    }
+    // Выбор темы интерфейса (экран 14): применяется сразу.
+    Modal {
+        title: "Тема интерфейса";
+        button-texts: ["Тёмная", "Светлая", "Системная"];
+        open: root.theme-modal-open;
+        dark: root.dark;
+        Text {
+            text: "Выбор применяется сразу.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.theme-chosen(idx); root.close-theme-modal(); }
+        close-requested => { root.close-theme-modal(); }
+    }
+    // Выбор движения (экран 14).
+    Modal {
+        title: "Движение";
+        button-texts: ["Системное", "Полное", "Уменьшенное"];
+        open: root.motion-modal-open;
+        dark: root.dark;
+        Text {
+            text: "Учитывать настройки Windows.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.motion-chosen(idx); root.close-motion-modal(); }
+        close-requested => { root.close-motion-modal(); }
+    }
+    // Сведения о клиенте (экран 18): версия из build env.
+    Modal {
+        title: "Сведения о клиенте";
+        button-texts: ["Закрыть"];
+        open: root.client-modal-open;
+        dark: root.dark;
+        Text {
+            text: "Bypass Tray " + root.client-version;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(_) => { root.close-client-modal(); }
+        close-requested => { root.close-client-modal(); }
     }
 }

@@ -45,10 +45,10 @@ fn variant_key(value: &Value) -> String {
     String::new()
 }
 
-/// Чип статуса ядра: все [`LinkState`](state::LinkState).
+/// Чип статуса ядра в шапке: все [`LinkState`](state::LinkState).
 pub fn link_chip(link: &Value) -> String {
     match variant_key(link).as_str() {
-        "connected" => "Подключено к ядру".to_string(),
+        "connected" => "Ядро доступно".to_string(),
         "connecting" => "Подключение…".to_string(),
         "reconnecting" => "Переподключение…".to_string(),
         // "disconnected" и неизвестные виды — ядро недоступно.
@@ -132,6 +132,23 @@ pub fn map_snapshot(snapshot: Option<&Value>, pipe_connected: bool, data: &UiDat
     }
 }
 
+/// Подпись режима маршрутизации на экране 40 (ТЗ R8): automatic/profile/manual.
+pub fn routing_mode_text(mode: &Value) -> String {
+    match mode.as_str() {
+        Some("automatic") => "Автоматически".to_string(),
+        Some("profile") => "По профилю".to_string(),
+        Some("manual") => "Вручную".to_string(),
+        // Неизвестное значение — как в эталоне: автоматический режим.
+        _ => "Автоматически".to_string(),
+    }
+}
+
+/// Экран 40 «Подключение остановлено»: ядро подключено и сеанс остановлен
+/// (ТЗ R8). Сеанс работает — экран 40 не показывается.
+pub fn screen_40(link: &Value, session: &Value) -> bool {
+    variant_key(link) == "connected" && variant_key(session) == "stopped"
+}
+
 /// Версия ядра: из `core.hello` в кэше чтений, если есть; иначе пусто
 /// (в снимке `state.get` версии нет — как и раньше).
 fn core_version(data: &UiData) -> String {
@@ -198,7 +215,7 @@ mod tests {
     #[test]
     fn link_chips_for_all_link_states() {
         let connected = json!("connected");
-        assert_eq!(link_chip(&connected), "Подключено к ядру");
+        assert_eq!(link_chip(&connected), "Ядро доступно");
         assert_eq!(link_chip(&json!("connecting")), "Подключение…");
         assert_eq!(link_chip(&json!("disconnected")), "Ядро недоступно");
         let reconnecting = json!({"reconnecting": {"attempt": 2, "next_retry_ms": 1000}});
@@ -329,6 +346,21 @@ mod tests {
             ),
             "Ошибка: нет связи"
         );
+    }
+
+    #[test]
+    fn routing_mode_texts() {
+        assert_eq!(routing_mode_text(&json!("automatic")), "Автоматически");
+        assert_eq!(routing_mode_text(&json!("profile")), "По профилю");
+        assert_eq!(routing_mode_text(&json!("manual")), "Вручную");
+        assert_eq!(routing_mode_text(&json!(null)), "Автоматически");
+    }
+
+    #[test]
+    fn screen_40_only_when_stopped_and_connected() {
+        assert!(screen_40(&json!("connected"), &json!("stopped")));
+        assert!(!screen_40(&json!("connected"), &json!("running")));
+        assert!(!screen_40(&json!("disconnected"), &json!("stopped")));
     }
 
     #[test]

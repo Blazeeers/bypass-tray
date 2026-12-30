@@ -21,6 +21,7 @@ pub const SCREEN_IDS: &[&str] = &[
 
 /// Типичный `StateSnapshot` (ключи — по serde-полям `state::StateSnapshot`):
 /// ядро подключено, сеанс работает, профиль «Повседневный», ревизия 12.
+#[allow(dead_code)] // в R8 оболочка использует snapshot_stopped; snapshot — для будущих экранов
 pub fn snapshot() -> Value {
     json!({
         "seq": 1,
@@ -35,6 +36,26 @@ pub fn snapshot() -> Value {
         "profile": {"id": "povsednevny", "name": "Повседневный", "active": true},
         "mode": null,
         "routing_mode": "profile",
+        "last_error": null,
+    })
+}
+
+/// Снимок для экрана 40 «Подключение остановлено» (ТЗ R8): ядро подключено,
+/// сеанс остановлен, профиль «Повседневный», режим automatic.
+pub fn snapshot_stopped() -> Value {
+    json!({
+        "seq": 1,
+        "link": "connected",
+        "session": "stopped",
+        "stale": false,
+        "last_success_at": 1767139200,
+        "config_rev": 12,
+        "generation": 1,
+        "instance_id": "fixture-instance",
+        "session_generation": null,
+        "profile": {"id": "povsednevny", "name": "Повседневный", "active": true},
+        "mode": null,
+        "routing_mode": "automatic",
         "last_error": null,
     })
 }
@@ -168,6 +189,7 @@ pub fn data() -> BTreeMap<&'static str, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model;
 
     /// Ключи снимка — ровно serde-поля `StateSnapshot` (сериализация initial()).
     #[test]
@@ -241,6 +263,34 @@ mod tests {
         }
         assert_eq!(SCREEN_IDS[0], "01");
         assert_eq!(SCREEN_IDS[47], "48");
+    }
+
+    /// Снимок 40: те же ключи, что у `snapshot()`, но сеанс stopped и
+    /// режим automatic; профиль активен и совпадает с `profiles.list`.
+    #[test]
+    fn snapshot_stopped_valid() {
+        let snap = snapshot_stopped();
+        let mut keys: Vec<&str> = snap
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        let initial = serde_json::to_value(state::StateSnapshot::initial()).unwrap();
+        let mut expected: Vec<&str> = initial
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(keys, expected);
+        assert_eq!(snap["link"], json!("connected"));
+        assert_eq!(snap["session"], json!("stopped"));
+        assert_eq!(snap["routing_mode"], json!("automatic"));
+        assert_eq!(snap["profile"]["name"], json!("Повседневный"));
+        assert!(model::screen_40(&snap["link"], &snap["session"]));
     }
 
     #[test]

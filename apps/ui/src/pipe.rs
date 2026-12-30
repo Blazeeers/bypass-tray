@@ -16,6 +16,7 @@ use tokio::time::Instant;
 use crate::data::UiData;
 use crate::log::UiLog;
 use crate::model;
+use crate::nav::{Nav, Settings};
 
 /// Тайм-аут запроса чтения в полёте (ТЗ R7): нет ответа за 5 с — ошибка в [`UiData`].
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -53,6 +54,8 @@ pub fn session_id(pipe: Option<&str>) -> u32 {
 }
 
 /// Намерение из очереди UI (id операции генерируется при отправке).
+// StopSession/Refresh/ApplyProfile — кнопки других экранов, следующие этапы.
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueuedIntent {
     StartSession,
@@ -74,10 +77,14 @@ pub struct Shared {
     pub pending: HashMap<String, String>,
     /// Очередь намерений от кнопок UI.
     pub queue: VecDeque<QueuedIntent>,
-    /// «Загрузка…» показывать только первые 180 мс (таймер в main).
-    pub loading: bool,
     /// Кэш данных чтений (ТЗ R7): последний ответ по методу.
     pub data: UiData,
+    /// Навигация оболочки (ТЗ R8): разделы, вкладки, режим разработчика.
+    pub nav: Nav,
+    /// Локальные настройки экрана 14 в памяти процесса (ТЗ R8).
+    pub settings: Settings,
+    /// «Подключить» на экране 40: блокировка до изменения состояния сеанса.
+    pub connect_pending: bool,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -88,10 +95,7 @@ struct PendingQuery {
 
 impl Shared {
     pub fn new() -> Self {
-        Self {
-            loading: true,
-            ..Default::default()
-        }
+        Self::default()
     }
 
     /// Модель экрана для Slint-потока.

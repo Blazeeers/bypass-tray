@@ -85,8 +85,10 @@ export component ActionButton inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> outlined: false;
     in property <bool> selected: false;
+    // Высота кнопки: по умолчанию поле 40 DIP; экраны Атласа местами 36.
+    in property <length> btn-height: Palette.field-height;
     callback clicked();
-    height: Palette.field-height;
+    height: root.btn-height;
     width: label.preferred-width + 32px;
     border-radius: Palette.radius-control;
     background: root.primary
