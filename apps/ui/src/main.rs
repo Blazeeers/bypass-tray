@@ -12,6 +12,7 @@ mod log;
 mod model;
 mod nav;
 mod pipe;
+mod scenarios;
 mod single_instance;
 mod theme;
 
@@ -379,6 +380,48 @@ pub fn apply_screen_24(ui: &AppShell, data: &model::Screen24Data) {
         .map(|tile| tile.title.clone().into())
         .collect();
     ui.set_s24_preview_tiles(preview.as_slice().into());
+}
+
+/// Данные экрана 28 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_28(ui: &AppShell, data: &model::Screen28Data) {
+    let rows: Vec<crate::ScenarioRow> = data
+        .items
+        .iter()
+        .map(|item| crate::ScenarioRow {
+            title: item.title.clone().into(),
+            caption: item.caption.clone().into(),
+            enabled: item.enabled,
+            selected: item.selected,
+        })
+        .collect();
+    ui.set_s28_rows(slint::ModelRc::from(rows.as_slice()));
+    let selected = data.items.get(data.selected);
+    ui.set_s28_title(
+        selected
+            .map(|item| item.title.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s28_trigger(
+        selected
+            .map(|item| item.trigger.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s28_action(
+        selected
+            .map(|item| item.action.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s28_profile(
+        selected
+            .map(|item| item.profile.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_s28_return(selected.is_some_and(|item| item.return_prev));
+    ui.set_s28_banner(data.banner.clone().into());
 }
 
 /// Данные экрана 04 из модели в свойства Slint (capture и опрос).
@@ -1398,6 +1441,57 @@ fn main() {
     ui.on_s24_open_rest(move || {
         shared_s24.lock().unwrap().toast = "Скоро".to_string();
     });
+    // Экран 28 «Сценарии» (ТЗ R28): список и редактор — локально, хранение
+    // в `%LOCALAPPDATA%\BypassTray\scenarios.json`; сетевых команд нет.
+    let shared_s28 = Arc::clone(&shared);
+    ui.on_s28_create(move || {
+        shared_s28.lock().unwrap().toast = "Скоро".to_string();
+    });
+    let shared_s28 = Arc::clone(&shared);
+    ui.on_s28_select(move |index| {
+        model::screen_28_select(
+            &mut shared_s28.lock().unwrap().screen28,
+            index.max(0) as usize,
+        );
+    });
+    let shared_s28 = Arc::clone(&shared);
+    ui.on_s28_toggle(move |index| {
+        model::screen_28_toggle(
+            &mut shared_s28.lock().unwrap().screen28,
+            index.max(0) as usize,
+        );
+    });
+    let shared_s28 = Arc::clone(&shared);
+    ui.on_s28_trigger_cycle(move || {
+        let mut shared = shared_s28.lock().unwrap();
+        let (triggers, _actions, _profiles) = model::screen_28_catalogs(&fixtures::screen_28());
+        model::screen_28_cycle_trigger(&mut shared.screen28, &triggers);
+    });
+    let shared_s28 = Arc::clone(&shared);
+    ui.on_s28_action_cycle(move || {
+        let mut shared = shared_s28.lock().unwrap();
+        let (_triggers, actions, _profiles) = model::screen_28_catalogs(&fixtures::screen_28());
+        model::screen_28_cycle_action(&mut shared.screen28, &actions);
+    });
+    let shared_s28 = Arc::clone(&shared);
+    ui.on_s28_profile_cycle(move || {
+        let mut shared = shared_s28.lock().unwrap();
+        let (_triggers, _actions, profiles) = model::screen_28_catalogs(&fixtures::screen_28());
+        model::screen_28_cycle_profile(&mut shared.screen28, &profiles);
+    });
+    let shared_s28 = Arc::clone(&shared);
+    ui.on_s28_toggle_return(move || {
+        model::screen_28_toggle_return(&mut shared_s28.lock().unwrap().screen28);
+    });
+    let shared_s28 = Arc::clone(&shared);
+    ui.on_s28_save(move || {
+        let path = scenarios::default_path();
+        let mut shared = shared_s28.lock().unwrap();
+        match model::screen_28_save(&mut shared.screen28, &path) {
+            Ok(()) => shared.toast = shared.screen28.toast.clone(),
+            Err(error) => shared.toast = format!("Не удалось сохранить: {error}"),
+        }
+    });
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -2008,6 +2102,15 @@ fn main() {
                         shared.toast = String::new();
                     }
                 }
+                // Тост экрана 28 (ТЗ R28): «Сохранено» показывается 3 с.
+                if let Some(at) = shared.screen28.toast_at
+                    && at.elapsed() >= Duration::from_secs(3)
+                {
+                    shared.screen28.toast_at = None;
+                    if shared.toast == shared.screen28.toast {
+                        shared.toast = String::new();
+                    }
+                }
                 ui.set_toast(shared.toast.clone().into());
                 // Навигация (R8): вкладки раздела и экран.
                 let nav = &shared.nav;
@@ -2246,6 +2349,20 @@ fn main() {
                             false,
                             String::new(),
                         ),
+                        // «Сценарии» (ТЗ R28): экран 28, заглушки нет.
+                        "28" => (
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            String::new(),
+                        ),
                         _ => (
                             false,
                             false,
@@ -2301,6 +2418,9 @@ fn main() {
                 // Экран 24 «Настроить главную» (ТЗ R27): вкладка «Настроить
                 // главную»; раскладка локальная, сетевых команд нет.
                 let show24 = stub.is_empty() && screen == "24";
+                // Экран 28 «Сценарии» (ТЗ R28): вкладка «Сценарии»; список
+                // локальный, сетевых команд нет.
+                let show28 = stub.is_empty() && screen == "28";
                 ui.set_stub_title(stub.into());
                 // Мастер «Создать профиль» (ТЗ R25): поверх экрана 03;
                 // черновик и меню — в памяти процесса. Экран 23 (ТЗ R26)
@@ -2313,6 +2433,10 @@ fn main() {
                 ui.set_show_24(show24);
                 if show24 {
                     apply_screen_24(&ui, &shared.home24);
+                }
+                ui.set_show_28(show28);
+                if show28 {
+                    apply_screen_28(&ui, &shared.screen28);
                 }
                 if shared.wizard_open {
                     apply_wizard(&ui, &shared.wizard_draft, shared.wizard_menu);

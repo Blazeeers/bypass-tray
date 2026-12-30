@@ -32,6 +32,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R25 | 139db5c | Qwen Code CLI | DONE | apps/ui/src/{model,pipe,main,capture}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 19/20/21/22 (dark) + 22 (light), регрессия 01/02/03/04/05/14/18/40 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint); test: 231 passed (108 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=40164 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 19`–`22` (dark), `22` (light) и регрессия: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; контракты ядра на сохранение/применение профиля |
 | R26 | e4aaaa7 | Qwen Code CLI | DONE | apps/ui/src/{model,pipe,main,capture}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 23 (dark+light), регрессия 03/19/20/21/22 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint); test: 240 passed (117 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=18056 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 23` (dark+light) и регрессия: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; контракты ядра на сохранение правил |
 | R27 | 061f79b | Qwen Code CLI | DONE | apps/ui/src/{home_layout,model,pipe,main,capture,fixtures}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 24 (dark+light), регрессия 01/14/40/10 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint); test: 252 passed (129 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=24000 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 24` (dark+light) и регрессия: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R28 | 34a24d2 | Qwen Code CLI | DONE | apps/ui/src/{scenarios,model,pipe,main,capture,fixtures}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 28 (dark+light), регрессия 01/03/04/05/10/24 | fmt: 0; clippy: 0 (предсуществующий warning slint «padding» app.slint); test: 260 passed (137 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=3284 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 28` (dark+light) и регрессия: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра; контракты ядра на сценарии (scenarios.*) |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -501,3 +502,32 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   «Выше»/«Ниже»/«Убрать» (в эталоне их нет, ТЗ требует действия в блоке
   «Параметры»); составы пресетов кроме «Простого» — фикстура (ТЗ задаёт
   только количество плиток).
+
+Примечания к R28:
+
+- Экран 28 «Сценарии» (ТЗ R28, раздел «Маршруты» → вкладка «Сценарии»,
+  id «28» уже был в `nav.rs`): поведение локальное (FIXTURE) — в контракте
+  ядра (registry.json, 79 методов) методов scenarios.* нет. Соответствие
+  ядру (core-gaps): каталог профилей поля «Профиль» — `profiles.list`,
+  применение профиля действием «Применить профиль» — `profiles.apply`,
+  поток событий — `events.subscribe`; ни один не вызывается экраном:
+  триггеры — события Windows (заметка в панели), хранение — локальный
+  файл, намерений в очередь не кладётся (тест `screen_28_is_zero_network`).
+- Файл сценариев `%LOCALAPPDATA%\BypassTray\scenarios.json` (`scenarios`):
+  схема `{schema: 1, scenarios: [{id, enabled, trigger, action, profile,
+  return_prev, priority}]}`; запись атомарная (`.tmp` → rename);
+  повреждённый/незнакомый файл — дефолтные три сценария и баннер
+  «Сценарии восстановлены по умолчанию»; сценарий с неизвестным
+  триггером/действием/профилем отбрасывается, лишние поля игнорируются.
+  При первом запуске без файла создаются три сценария фикстуры (первый и
+  второй включены, третий выключен — демонстрация эталона 28.png); новые
+  сценарии по правилу A5 всегда выключены (`scenarios::new_scenario`,
+  создание — экран 44, сейчас тост «Скоро»). Тумблер списка сразу меняет
+  `enabled`, изменения фиксируются кнопкой «Сохранить»; подпись строки
+  пересчитывается из полей при сохранении; тост «Сохранено» гаснет через 3 с.
+- Отклонения от ТЗ/эталона 28.png: ширины колонок 0.655/0.345 контента
+  (эталон ≈830/430 при 1360 DIP, ТЗ — ≈630/330), как на экранах 02/04/…/24;
+  панели одной высоты (эталон: левая панель — по контенту); кнопка
+  «Сохранить» всегда активна (флаг изменений ведётся в модели, но не
+  блокирует кнопку); заметка про события Windows — внутри левой панели
+  (в эталоне её нет).

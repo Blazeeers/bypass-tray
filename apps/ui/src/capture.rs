@@ -54,6 +54,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "22"
             | "23"
             | "24"
+            | "28"
             | "40"
             | "14"
             | "18"
@@ -439,6 +440,15 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_24(&ui, &model::screen_24_fixture());
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "28" => {
+            // Экран 28 «Сценарии» (ТЗ R28): фикстура — три сценария,
+            // выбран «Начало трансляции» (эталон 28.png).
+            nav.set_section(1);
+            nav.set_tab(3);
+            ui.set_show_28(true);
+            crate::apply_screen_28(&ui, &model::screen_28_fixture());
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         "19" | "20" | "21" | "22" => {
             // Мастер «Создать профиль» (ТЗ R25): шаг по id цели, черновик —
             // состояние по умолчанию (эталон 19–22.png).
@@ -504,8 +514,8 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
             });
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
-        | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "40" | "14"
-        | "18" => {
+        | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "28" | "40"
+        | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

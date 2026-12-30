@@ -196,6 +196,9 @@ pub struct Shared {
     /// Экран 24 «Настроить главную» (ТЗ R27): локальная раскладка главной
     /// (пресет, плитки, библиотека, флаг изменений); сетевых команд нет.
     pub home24: model::Screen24Data,
+    /// Экран 28 «Сценарии» (ТЗ R28): локальный список сценариев (флаг
+    /// изменений, баннер восстановления); сетевых команд нет.
+    pub screen28: model::Screen28Data,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -223,6 +226,10 @@ impl Shared {
             screen12_rows: model::screen_12_rows(),
             screen17_auto_check: true,
             home24: model::home24_init(&fixtures::screen_24()),
+            screen28: model::screen_28_init(
+                &fixtures::screen_28(),
+                &crate::scenarios::default_path(),
+            ),
             ..Default::default()
         }
     }

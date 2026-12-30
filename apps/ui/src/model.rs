@@ -2985,6 +2985,288 @@ pub fn home24_preset_title<'a>(data: &'a Screen24Data, preset_id: &str) -> &'a s
         .map_or("Простой", |preset| preset.title.as_str())
 }
 
+// ---- Экран 28 «Сценарии» (ТЗ R28) ----
+// Предложение профиля при запуске программы или смене сети: список
+// сценариев с тумблерами и редактор выбранного. В контракте ядра методов
+// scenarios.* нет — поведение локальное (FIXTURE), хранение локальное
+// (`scenarios`); сетевых команд нет.
+
+/// Строка списка «Мои сценарии»: заголовок, подпись (пересчитывается из
+/// полей), тумблер `enabled` и признак выбранной строки.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScenarioItem {
+    pub id: String,
+    pub title: String,
+    pub caption: String,
+    pub enabled: bool,
+    pub trigger: String,
+    pub action: String,
+    pub profile: String,
+    pub return_prev: bool,
+    pub selected: bool,
+}
+
+/// Данные экрана 28: список, индекс выбранного, флаг изменений, баннер
+/// восстановления и тост (со временем показа — 3 с).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Screen28Data {
+    pub items: Vec<ScenarioItem>,
+    pub selected: usize,
+    pub dirty: bool,
+    pub banner: String,
+    pub toast: String,
+    pub toast_at: Option<std::time::Instant>,
+}
+
+/// Каталоги фикстуры экрана 28: триггеры, действия, профили.
+pub fn screen_28_catalogs(fixture: &Value) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let strings = |key: &str| {
+        fixture[key]
+            .as_array()
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    (strings("triggers"), strings("actions"), strings("profiles"))
+}
+
+/// Строка списка из сохранённого сценария: заголовок — из каталога
+/// фикстуры по id (неизвестный id — сам id), подпись пересчитана.
+fn screen_28_item(fixture: &Value, scenario: &crate::scenarios::StoredScenario) -> ScenarioItem {
+    let title = fixture["scenarios"]
+        .as_array()
+        .and_then(|scenarios| {
+            scenarios.iter().find_map(|item| {
+                (item["id"].as_str() == Some(scenario.id.as_str()))
+                    .then(|| item["title"].as_str().unwrap_or_default().to_string())
+            })
+        })
+        .unwrap_or_else(|| scenario.id.clone());
+    ScenarioItem {
+        id: scenario.id.clone(),
+        title,
+        caption: crate::scenarios::caption(&scenario.trigger, &scenario.action, &scenario.profile),
+        enabled: scenario.enabled,
+        trigger: scenario.trigger.clone(),
+        action: scenario.action.clone(),
+        profile: scenario.profile.clone(),
+        return_prev: scenario.return_prev,
+        selected: false,
+    }
+}
+
+/// Файл из строк списка: priority — позиция в списке.
+fn screen_28_store(data: &Screen28Data) -> crate::scenarios::ScenarioStore {
+    crate::scenarios::ScenarioStore {
+        schema: crate::scenarios::SCHEMA,
+        scenarios: data
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| crate::scenarios::StoredScenario {
+                id: item.id.clone(),
+                enabled: item.enabled,
+                trigger: item.trigger.clone(),
+                action: item.action.clone(),
+                profile: item.profile.clone(),
+                return_prev: item.return_prev,
+                priority: (index + 1) as u64,
+            })
+            .collect(),
+    }
+}
+
+/// Эталонное состояние 28.png: три сценария (первый выбран; первый и второй
+/// включены, третий выключен), изменений нет.
+pub fn screen_28_fixture() -> Screen28Data {
+    let fixture = fixtures::screen_28();
+    let mut data = Screen28Data {
+        items: fixture["scenarios"]
+            .as_array()
+            .map(|scenarios| {
+                scenarios
+                    .iter()
+                    .map(|scenario| ScenarioItem {
+                        id: scenario["id"].as_str().unwrap_or_default().to_string(),
+                        title: scenario["title"].as_str().unwrap_or_default().to_string(),
+                        caption: crate::scenarios::caption(
+                            scenario["trigger"].as_str().unwrap_or_default(),
+                            scenario["action"].as_str().unwrap_or_default(),
+                            scenario["profile"].as_str().unwrap_or_default(),
+                        ),
+                        enabled: scenario["enabled"].as_bool().unwrap_or(false),
+                        trigger: scenario["trigger"].as_str().unwrap_or_default().to_string(),
+                        action: scenario["action"].as_str().unwrap_or_default().to_string(),
+                        profile: scenario["profile"].as_str().unwrap_or_default().to_string(),
+                        return_prev: scenario["return_prev"].as_bool().unwrap_or(false),
+                        selected: false,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        selected: 0,
+        dirty: false,
+        banner: String::new(),
+        toast: String::new(),
+        toast_at: None,
+    };
+    screen_28_sync_selected(&mut data);
+    data
+}
+
+/// Флаг selected следует за `selected`.
+fn screen_28_sync_selected(data: &mut Screen28Data) {
+    for (index, item) in data.items.iter_mut().enumerate() {
+        item.selected = index == data.selected;
+    }
+}
+
+/// Начальное состояние: сохранённые сценарии либо дефолт фикстуры;
+/// повреждённый файл — дефолт и баннер восстановления.
+pub fn screen_28_init(fixture: &Value, path: &std::path::Path) -> Screen28Data {
+    let (triggers, actions, profiles) = screen_28_catalogs(fixture);
+    let triggers: Vec<&str> = triggers.iter().map(String::as_str).collect();
+    let actions: Vec<&str> = actions.iter().map(String::as_str).collect();
+    let profiles: Vec<&str> = profiles.iter().map(String::as_str).collect();
+    let fallback = crate::scenarios::ScenarioStore {
+        schema: crate::scenarios::SCHEMA,
+        scenarios: fixtures::screen_28()["scenarios"]
+            .as_array()
+            .map(|scenarios| {
+                scenarios
+                    .iter()
+                    .map(|scenario| crate::scenarios::StoredScenario {
+                        id: scenario["id"].as_str().unwrap_or_default().to_string(),
+                        enabled: scenario["enabled"].as_bool().unwrap_or(false),
+                        trigger: scenario["trigger"].as_str().unwrap_or_default().to_string(),
+                        action: scenario["action"].as_str().unwrap_or_default().to_string(),
+                        profile: scenario["profile"].as_str().unwrap_or_default().to_string(),
+                        return_prev: scenario["return_prev"].as_bool().unwrap_or(false),
+                        priority: scenario["priority"].as_u64().unwrap_or(0),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    let (store, restored) = crate::scenarios::load(path, &triggers, &actions, &profiles, &fallback);
+    let mut data = Screen28Data {
+        items: store
+            .scenarios
+            .iter()
+            .map(|scenario| screen_28_item(fixture, scenario))
+            .collect(),
+        selected: 0,
+        dirty: false,
+        banner: if restored {
+            "Сценарии восстановлены по умолчанию".to_string()
+        } else {
+            String::new()
+        },
+        toast: String::new(),
+        toast_at: None,
+    };
+    screen_28_sync_selected(&mut data);
+    data
+}
+
+/// Клик по строке списка: выбор (одна выбранная).
+pub fn screen_28_select(data: &mut Screen28Data, index: usize) {
+    if index >= data.items.len() {
+        return;
+    }
+    data.selected = index;
+    screen_28_sync_selected(data);
+}
+
+/// Тумблер списка: сразу меняет `enabled`; изменения сохраняются кнопкой
+/// «Сохранить» (флаг dirty).
+pub fn screen_28_toggle(data: &mut Screen28Data, index: usize) {
+    let Some(item) = data.items.get_mut(index) else {
+        return;
+    };
+    item.enabled = !item.enabled;
+    data.dirty = true;
+}
+
+/// Циклическая смена поля выбранного сценария (поле-выбор «▼»): значение
+/// переходит в следующее каталога; изменений много.
+fn screen_28_cycle(
+    data: &mut Screen28Data,
+    options: &[String],
+    current: &str,
+    set: impl Fn(&mut ScenarioItem, String),
+) {
+    let Some(item) = data.items.get_mut(data.selected) else {
+        return;
+    };
+    if options.is_empty() {
+        return;
+    }
+    let index = options
+        .iter()
+        .position(|option| option == current)
+        .unwrap_or(0);
+    set(item, options[(index + 1) % options.len()].clone());
+    data.dirty = true;
+}
+
+/// Поле «Когда»: следующий триггер.
+pub fn screen_28_cycle_trigger(data: &mut Screen28Data, options: &[String]) {
+    let current = data
+        .items
+        .get(data.selected)
+        .map(|item| item.trigger.clone())
+        .unwrap_or_default();
+    screen_28_cycle(data, options, &current, |item, value| item.trigger = value);
+}
+
+/// Поле «Действие»: следующее действие.
+pub fn screen_28_cycle_action(data: &mut Screen28Data, options: &[String]) {
+    let current = data
+        .items
+        .get(data.selected)
+        .map(|item| item.action.clone())
+        .unwrap_or_default();
+    screen_28_cycle(data, options, &current, |item, value| item.action = value);
+}
+
+/// Поле «Профиль»: следующий профиль.
+pub fn screen_28_cycle_profile(data: &mut Screen28Data, options: &[String]) {
+    let current = data
+        .items
+        .get(data.selected)
+        .map(|item| item.profile.clone())
+        .unwrap_or_default();
+    screen_28_cycle(data, options, &current, |item, value| item.profile = value);
+}
+
+/// Тумблер «Вернуть предыдущий» в редакторе.
+pub fn screen_28_toggle_return(data: &mut Screen28Data) {
+    let Some(item) = data.items.get_mut(data.selected) else {
+        return;
+    };
+    item.return_prev = !item.return_prev;
+    data.dirty = true;
+}
+
+/// «Сохранить»: атомарная запись файла, пересчёт подписей строк, тост
+/// «Сохранено» на 3 с, изменений нет.
+pub fn screen_28_save(data: &mut Screen28Data, path: &std::path::Path) -> std::io::Result<()> {
+    crate::scenarios::save_atomic(path, &screen_28_store(data))?;
+    for item in data.items.iter_mut() {
+        item.caption = crate::scenarios::caption(&item.trigger, &item.action, &item.profile);
+    }
+    data.toast = "Сохранено".to_string();
+    data.toast_at = Some(std::time::Instant::now());
+    data.dirty = false;
+    Ok(())
+}
+
 /// Проверка черновика (START.md A4): пустое имя, дубликат имени/домена,
 /// отсутствие путей (в том числе у «Авто»), «Другие назначения» не последняя.
 pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
@@ -4739,6 +5021,109 @@ mod tests {
         assert_eq!(data.preset, "simple");
         assert_eq!(data.tiles.len(), 3);
         assert_eq!(data.banner, "Раскладка восстановлена по умолчанию");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Фикстура экрана 28: три сценария как в эталоне 28.png (первый и
+    /// второй включены, третий выключен), выбран первый, подписи — как в
+    /// эталоне, изменений нет.
+    #[test]
+    fn screen_28_fixture_matches_atlas() {
+        let data = screen_28_fixture();
+        let titles: Vec<&str> = data.items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Начало трансляции", "Игра запущена", "В рабочей сети"]
+        );
+        let captions: Vec<&str> = data
+            .items
+            .iter()
+            .map(|item| item.caption.as_str())
+            .collect();
+        assert_eq!(
+            captions,
+            [
+                "OBS запущен → предложить Стриминг",
+                "Избранная игра → предложить Игровой",
+                "При подключении → предложить Рабочий"
+            ]
+        );
+        assert_eq!(
+            data.items
+                .iter()
+                .map(|item| item.enabled)
+                .collect::<Vec<bool>>(),
+            [true, true, false]
+        );
+        assert!(data.items[0].selected);
+        assert_eq!(data.selected, 0);
+        assert!(!data.dirty);
+        assert!(data.banner.is_empty());
+    }
+
+    /// Правка редактора помечает изменения; «Сохранить» пересчитывает
+    /// подпись строки из полей и пишет файл.
+    #[test]
+    fn screen_28_edit_dirty_and_save_recalculates_caption() {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-model-28-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("scenarios.json");
+        let fixture = fixtures::screen_28();
+        let (_triggers, _actions, profiles) = screen_28_catalogs(&fixture);
+        let mut data = screen_28_fixture();
+        screen_28_select(&mut data, 0);
+        screen_28_cycle_profile(&mut data, &profiles);
+        assert!(data.dirty);
+        assert_eq!(data.items[0].profile, "Игровой");
+        screen_28_toggle(&mut data, 2);
+        assert!(data.items[2].enabled);
+        screen_28_save(&mut data, &path).unwrap();
+        assert_eq!(data.toast, "Сохранено");
+        assert!(data.toast_at.is_some());
+        assert!(!data.dirty);
+        assert_eq!(data.items[0].caption, "OBS запущен → предложить Игровой");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"schema\":1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Экран 28 (ТЗ R28): ни одна операция не отправляет намерений —
+    /// очередь и полёт остаются пустыми (zero network commands).
+    #[test]
+    fn screen_28_is_zero_network() {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-main-28-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("scenarios.json");
+        let fixture = fixtures::screen_28();
+        let (triggers, actions, profiles) = screen_28_catalogs(&fixture);
+        let mut shared = crate::pipe::Shared {
+            screen28: screen_28_fixture(),
+            ..Default::default()
+        };
+        screen_28_select(&mut shared.screen28, 1);
+        screen_28_toggle(&mut shared.screen28, 1);
+        screen_28_cycle_trigger(&mut shared.screen28, &triggers);
+        screen_28_cycle_action(&mut shared.screen28, &actions);
+        screen_28_cycle_profile(&mut shared.screen28, &profiles);
+        screen_28_toggle_return(&mut shared.screen28);
+        screen_28_save(&mut shared.screen28, &path).unwrap();
+        assert_eq!(shared.screen28.toast, "Сохранено");
+        assert!(shared.queue.is_empty(), "экран 28 не шлёт намерений");
+        assert!(shared.pending.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

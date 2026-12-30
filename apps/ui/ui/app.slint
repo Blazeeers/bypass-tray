@@ -2116,6 +2116,15 @@ export struct HomeLibrary24Item {
     added: bool,
 }
 
+// Строка списка «Мои сценарии» экрана 28 (ТЗ R28); enabled — тумблер,
+// selected — выбранная строка (фон чуть светлее).
+export struct ScenarioRow {
+    title: string,
+    caption: string,
+    enabled: bool,
+    selected: bool,
+}
+
 // Строка экрана 02: заголовок Semibold 15 + подпись 13 вторичным, справа слот.
 component Row02 inherits Rectangle {
     in property <bool> dark;
@@ -4112,6 +4121,271 @@ component Screen24 inherits Rectangle {
             }
         }
         close-requested => { root.preview-close(); }
+    }
+}
+
+// Поле-выбор экрана 28 (ТЗ R28): подпись 12 вторичным сверху, поле 40 DIP
+// с рамкой и фоном inset, значение и «▼» справа; клик — циклическая смена.
+component Field28 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> label;
+    in property <string> value;
+    callback picked();
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: root.label;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 12px;
+        }
+        Rectangle {
+            height: Palette.field-height;
+            border-radius: Palette.radius-control;
+            border-width: Palette.border-width;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+            background: dark ? Palette.dark-inset : Palette.light-inset;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                alignment: LayoutAlignment.space-between;
+                Text {
+                    text: root.value;
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "▼";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea {
+                clicked => { root.picked(); }
+            }
+        }
+    }
+}
+
+// Экран 28 «Сценарии» (ТЗ R28): раздел «Маршруты» → вкладка «Сценарии».
+// Левая панель — список сценариев с тумблерами (выбранная строка — фон
+// чуть светлее), правая — редактор выбранного; хранение локальное.
+component Screen28 inherits Rectangle {
+    in property <bool> dark;
+    in property <[ScenarioRow]> rows: [];
+    in property <string> title: "";
+    in property <string> trigger: "";
+    in property <string> action: "";
+    in property <string> profile: "";
+    in property <bool> return-on: false;
+    in property <string> banner: "";
+    callback create();
+    callback select(int);
+    callback toggle(int);
+    callback trigger-cycle();
+    callback action-cycle();
+    callback profile-cycle();
+    callback toggle-return();
+    callback save();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 20px;
+        // Шапка: заголовок и подпись слева, «+ Создать сценарий» справа.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Сценарии";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Предлагать профиль при запуске программы или смене сети.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            ActionButton {
+                text: "+ Создать сценарий";
+                dark: root.dark;
+                primary: true;
+                clicked => { root.create(); }
+            }
+        }
+        // Баннер восстановления после повреждённого файла.
+        if root.banner != "" : StateBanner {
+            vertical-stretch: 0;
+            text: root.banner;
+            tone: 1;
+            dark: root.dark;
+        }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 20px;
+            alignment: LayoutAlignment.start;
+            // Левая панель: список сценариев; клик по строке выбирает её,
+            // тумблер меняет enabled (сохраняется кнопкой «Сохранить»).
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Мои сценарии";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 12px; }
+                    for r[idx] in root.rows : VerticalLayout {
+                        spacing: 0;
+                        Rectangle {
+                            // Выбранная строка — фон чуть светлее панели;
+                            // клик выбирает строку, тумблер ниже по слою.
+                            background: r.selected
+                                ? (dark ? #1E2B34 : Palette.light-inset)
+                                : Colors.transparent;
+                            border-radius: Palette.radius-control;
+                            TouchArea {
+                                clicked => { root.select(idx); }
+                            }
+                            HorizontalLayout {
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 16px;
+                                alignment: LayoutAlignment.space-between;
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    alignment: LayoutAlignment.center;
+                                    Text {
+                                        text: r.title;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: r.caption;
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 12px;
+                                    }
+                                }
+                                Toggle {
+                                    dark: root.dark;
+                                    on: r.enabled;
+                                    toggled => { root.toggle(idx); }
+                                }
+                            }
+                        }
+                        if idx < root.rows.length - 1 : Divider { dark: root.dark; }
+                    }
+                    Rectangle { height: 12px; }
+                    Text {
+                        text: "Сценарии используют события Windows и не опрашивают систему по таймеру";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    // Остаток высоты панели — сюда: строки прижаты к заголовку.
+                    Rectangle {
+                        vertical-stretch: 1;
+                        horizontal-stretch: 0;
+                    }
+                }
+            }
+            // Правая панель: редактор выбранного сценария — поля-выборы,
+            // тумблер «Вернуть предыдущий» и «Сохранить» справа внизу.
+            VerticalLayout {
+                width: root.width - 100px - (root.width - 100px) * 0.655;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: root.title;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 16px; }
+                        Field28 {
+                            dark: root.dark;
+                            label: "Когда";
+                            value: root.trigger;
+                            picked => { root.trigger-cycle(); }
+                        }
+                        Rectangle { height: 12px; }
+                        Field28 {
+                            dark: root.dark;
+                            label: "Действие";
+                            value: root.action;
+                            picked => { root.action-cycle(); }
+                        }
+                        Rectangle { height: 12px; }
+                        Field28 {
+                            dark: root.dark;
+                            label: "Профиль";
+                            value: root.profile;
+                            picked => { root.profile-cycle(); }
+                        }
+                        Rectangle { height: 12px; }
+                        Row {
+                            dark: root.dark;
+                            title: "Вернуть предыдущий";
+                            subtitle: "При закрытии программы";
+                            Toggle {
+                                dark: root.dark;
+                                on: root.return-on;
+                                toggled => { root.toggle-return(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        HorizontalLayout {
+                            padding-top: 14px;
+                            alignment: LayoutAlignment.end;
+                            ActionButton {
+                                text: "Сохранить";
+                                dark: root.dark;
+                                primary: true;
+                                clicked => { root.save(); }
+                            }
+                        }
+                        // Остаток высоты панели — сюда: поля прижаты к заголовку.
+                        Rectangle {
+                            vertical-stretch: 1;
+                            horizontal-stretch: 0;
+                        }
+                    }
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (как в Screen24).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
     }
 }
 
@@ -6859,6 +7133,15 @@ export component AppShell inherits Window {
     in property <bool> s24-save-enabled: false;
     in property <bool> s24-preview-open: false;
     in property <[string]> s24-preview-tiles: [];
+    // Экран 28 «Сценарии» (ТЗ R28): список и редактор в свойствах.
+    in property <bool> show-28: false;
+    in property <[ScenarioRow]> s28-rows: [];
+    in property <string> s28-title: "";
+    in property <string> s28-trigger: "";
+    in property <string> s28-action: "";
+    in property <string> s28-profile: "";
+    in property <bool> s28-return: false;
+    in property <string> s28-banner: "";
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -7049,6 +7332,14 @@ export component AppShell inherits Window {
     callback s24-preview-save();
     callback s24-find();
     callback s24-open-rest();
+    callback s28-create();
+    callback s28-select(int);
+    callback s28-toggle(int);
+    callback s28-trigger-cycle();
+    callback s28-action-cycle();
+    callback s28-profile-cycle();
+    callback s28-toggle-return();
+    callback s28-save();
     callback s04-chose-picked(int);
     callback s04-fallback-toggled();
     callback s04-ask-toggled();
@@ -7365,6 +7656,26 @@ export component AppShell inherits Window {
                     find => { root.s24-find(); }
                     open-rest => { root.s24-open-rest(); }
                 }
+                // Экран 28 «Сценарии» (ТЗ R28): вкладка «Сценарии» раздела
+                // Маршруты; список и редактор локальные, сетевых команд нет.
+                if root.show-28 : Screen28 {
+                    dark: root.dark;
+                    rows: root.s28-rows;
+                    title: root.s28-title;
+                    trigger: root.s28-trigger;
+                    action: root.s28-action;
+                    profile: root.s28-profile;
+                    return-on: root.s28-return;
+                    banner: root.s28-banner;
+                    create => { root.s28-create(); }
+                    select(idx) => { root.s28-select(idx); }
+                    toggle(idx) => { root.s28-toggle(idx); }
+                    trigger-cycle => { root.s28-trigger-cycle(); }
+                    action-cycle => { root.s28-action-cycle(); }
+                    profile-cycle => { root.s28-profile-cycle(); }
+                    toggle-return => { root.s28-toggle-return(); }
+                    save => { root.s28-save(); }
+                }
                 if !root.show-wizard && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && root.show-03 : Screen03 {
                     dark: root.dark;
                     templates: root.s03-templates;
@@ -7553,7 +7864,7 @@ export component AppShell inherits Window {
                     update-later => { root.s17-update-later(); }
                     toggle-auto => { root.s17-toggle-auto(); }
                 }
-                if !root.show-wizard && !root.show-23 && !root.show-24 && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
+                if !root.show-wizard && !root.show-23 && !root.show-24 && !root.show-28 && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
