@@ -812,6 +812,114 @@ pub fn template_modal_03(index: usize) -> (String, String, String) {
     )
 }
 
+// ---- Диалог 30 «Переход на игровой профиль» (ТЗ R39) ----
+
+/// Подтверждение перехода на шаблон, отличный от активного: цель, изменения
+/// из фикстуры, блокировка отправки (`submitting` — двойной клик не шлёт
+/// второй запрос), баннер устаревшей ревизии и «Прочитать заново».
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProfileSwitchDialog {
+    pub open: bool,
+    pub target_id: String,
+    pub target_title: String,
+    pub changes: Vec<(String, String)>,
+    pub submitting: bool,
+    pub banner: String,
+    pub stale: bool,
+}
+
+/// Тост после Ack Applied диалога 30.
+const PROFILE_SWITCH_DONE_TOAST: &str = "Профиль применён";
+
+/// Баннер устаревшей ревизии: слепой повтор запрещён, предлагается
+/// перечитывание (ТЗ R39).
+const PROFILE_STALE_BANNER: &str =
+    "Профиль изменён в другом месте. Перечитайте состояние и повторите.";
+
+/// Открыть диалог для шаблона, отличного от активного; активный шаблон —
+/// диалог не открывается (подтверждать нечего).
+pub fn profile_switch_open(dialog: &mut ProfileSwitchDialog, target_id: &str, active_id: &str) {
+    if target_id.is_empty() || target_id == active_id {
+        return;
+    }
+    *dialog = ProfileSwitchDialog {
+        open: true,
+        target_id: target_id.to_string(),
+        target_title: fixtures::profile_switch_title(target_id),
+        changes: fixtures::profile_changes(target_id),
+        ..Default::default()
+    };
+}
+
+/// Закрыть без отправки: блокировка и баннер сброшены.
+pub fn profile_switch_close(dialog: &mut ProfileSwitchDialog) {
+    *dialog = ProfileSwitchDialog::default();
+}
+
+/// «Применить»: один `ApplyProfile` с ревизией текущего снимка; пока
+/// отправка в полёте — блокировка (двойной клик не шлёт второй запрос).
+pub fn profile_switch_submit(
+    dialog: &mut ProfileSwitchDialog,
+    queue: &mut std::collections::VecDeque<crate::pipe::QueuedIntent>,
+    config_rev: u64,
+) {
+    if !dialog.open || dialog.submitting {
+        return;
+    }
+    dialog.submitting = true;
+    queue.push_back(crate::pipe::QueuedIntent::ApplyProfile {
+        profile_id: dialog.target_id.clone(),
+        expected_config_rev: config_rev,
+    });
+}
+
+/// «Прочитать заново» после устаревшей ревизии: баннер снят, перечитывание
+/// профилей и состояния в очереди (без повтора команды).
+pub fn profile_switch_reread(shared: &mut crate::pipe::Shared) {
+    shared.profile_switch.stale = false;
+    shared.profile_switch.banner.clear();
+    shared.queue.push_back(crate::pipe::QueuedIntent::Query(
+        "profiles.list".to_string(),
+    ));
+    shared
+        .queue
+        .push_back(crate::pipe::QueuedIntent::Query("state.get".to_string()));
+}
+
+/// Итог «Применить» диалога 30: `Applied` — закрытие с тостом;
+/// `StaleRevision` — баннер и «Прочитать заново» без слепого повтора;
+/// `Busy` — кнопки остаются заблокированными; `Failed`/`Denied`/
+/// `OutcomeUnknown` — баннер с итогом.
+pub fn profile_switch_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
+    if !shared.profile_switch.open {
+        return;
+    }
+    match outcome {
+        Outcome::Applied { .. } => {
+            profile_switch_close(&mut shared.profile_switch);
+            shared.toast = PROFILE_SWITCH_DONE_TOAST.to_string();
+        }
+        Outcome::StaleRevision { .. } => {
+            shared.profile_switch.submitting = false;
+            shared.profile_switch.stale = true;
+            shared.profile_switch.banner = PROFILE_STALE_BANNER.to_string();
+        }
+        Outcome::Busy => {}
+        Outcome::Failed { message, .. } => {
+            shared.profile_switch.submitting = false;
+            shared.profile_switch.banner = format!("Ошибка: {message}");
+        }
+        Outcome::Denied { reason } => {
+            shared.profile_switch.submitting = false;
+            shared.profile_switch.banner = format!("Отклонено: {reason}");
+        }
+        Outcome::OutcomeUnknown { reconciled } => {
+            shared.profile_switch.submitting = false;
+            shared.profile_switch.banner = format!("Исход неизвестен, сеанс: {reconciled}");
+        }
+    }
+}
+
 /// Форма экрана 04 «Автоматика» (ТЗ R12): локальные значения полей.
 /// `chose` — радио «Кто выбирает путь» (0/1/2); переключатели и чипы —
 /// «Если связь прервётся» и «Нагрузка на сеть».
@@ -4962,6 +5070,117 @@ mod tests {
         assert_eq!(title, "");
         assert_eq!(description, "");
         assert_eq!(explain, "");
+    }
+
+    /// Диалог 30 (ТЗ R39): «Игровой» относительно «Повседневного» — строки
+    /// эталона 30.png; активный шаблон — диалог не открывается.
+    #[test]
+    fn profile_switch_open_igrovoy_rows() {
+        let mut dialog = ProfileSwitchDialog::default();
+        profile_switch_open(&mut dialog, "igrovoy", "povsednevny");
+        assert!(dialog.open);
+        assert_eq!(dialog.target_id, "igrovoy");
+        assert_eq!(dialog.target_title, "Переход на игровой профиль");
+        assert_eq!(
+            dialog.changes,
+            vec![
+                (
+                    "Игровые серверы".to_string(),
+                    "Автоматически → предпочтительно напрямую".to_string()
+                ),
+                (
+                    "Фоновые проверки".to_string(),
+                    "Обычные → экономичные".to_string()
+                ),
+                (
+                    "Активный сеанс".to_string(),
+                    "Может потребоваться перезапуск".to_string()
+                ),
+            ]
+        );
+        let mut same = ProfileSwitchDialog::default();
+        profile_switch_open(&mut same, "povsednevny", "povsednevny");
+        assert!(!same.open, "активный шаблон — диалог не открывается");
+    }
+
+    /// Диалог 30: другой шаблон даёт свои изменения и заголовок.
+    #[test]
+    fn profile_switch_open_other_template() {
+        let mut dialog = ProfileSwitchDialog::default();
+        profile_switch_open(&mut dialog, "striming", "povsednevny");
+        assert_eq!(dialog.target_title, "Переход на профиль «Стриминг»");
+        assert_eq!(dialog.changes, fixtures::profile_changes("striming"));
+        assert!(!dialog.changes.is_empty());
+    }
+
+    /// «Применить»: один `ApplyProfile` с profile_id и ревизией снимка;
+    /// повторный клик не шлёт второй запрос.
+    #[test]
+    fn profile_switch_submit_single_intent() {
+        let mut shared = crate::pipe::Shared::new();
+        profile_switch_open(&mut shared.profile_switch, "igrovoy", "povsednevny");
+        profile_switch_submit(&mut shared.profile_switch, &mut shared.queue, 12);
+        profile_switch_submit(&mut shared.profile_switch, &mut shared.queue, 12);
+        assert_eq!(shared.queue.len(), 1, "двойной клик не шлёт второй запрос");
+        assert_eq!(
+            shared.queue[0],
+            crate::pipe::QueuedIntent::ApplyProfile {
+                profile_id: "igrovoy".to_string(),
+                expected_config_rev: 12,
+            }
+        );
+        assert!(shared.profile_switch.submitting);
+    }
+
+    /// Ack Busy держит блокировку; Applied закрывает диалог с тостом
+    /// «Профиль применён».
+    #[test]
+    fn profile_switch_ack_applied_and_busy() {
+        let mut shared = crate::pipe::Shared::new();
+        profile_switch_open(&mut shared.profile_switch, "igrovoy", "povsednevny");
+        profile_switch_submit(&mut shared.profile_switch, &mut shared.queue, 12);
+        profile_switch_ack(&mut shared, &Outcome::Busy);
+        assert!(shared.profile_switch.submitting, "Busy держит блокировку");
+        assert!(shared.profile_switch.open);
+        profile_switch_ack(&mut shared, &Outcome::Applied { value: json!({}) });
+        assert!(!shared.profile_switch.open);
+        assert_eq!(shared.toast, "Профиль применён");
+    }
+
+    /// StaleRevision — баннер и «Прочитать заново» без слепого повтора;
+    /// перечитывание ставит profiles.list и state.get.
+    #[test]
+    fn profile_switch_ack_stale_reread() {
+        let mut shared = crate::pipe::Shared::new();
+        profile_switch_open(&mut shared.profile_switch, "igrovoy", "povsednevny");
+        profile_switch_submit(&mut shared.profile_switch, &mut shared.queue, 12);
+        profile_switch_ack(
+            &mut shared,
+            &Outcome::StaleRevision {
+                config_rev: Some(13),
+            },
+        );
+        assert!(!shared.profile_switch.submitting);
+        assert!(shared.profile_switch.stale);
+        assert!(!shared.profile_switch.banner.is_empty());
+        assert_eq!(shared.queue.len(), 1, "слепой повтор запрещён");
+        profile_switch_reread(&mut shared);
+        assert!(!shared.profile_switch.stale);
+        assert_eq!(shared.profile_switch.banner, "");
+        assert_eq!(shared.queue.len(), 3);
+    }
+
+    /// Закрытие (Отмена/Esc/фон): ничего не отправляется — очередь пуста,
+    /// диалог и блокировка сброшены.
+    #[test]
+    fn profile_switch_close_resets() {
+        let mut shared = crate::pipe::Shared::new();
+        profile_switch_open(&mut shared.profile_switch, "igrovoy", "povsednevny");
+        profile_switch_close(&mut shared.profile_switch);
+        assert!(!shared.profile_switch.open);
+        assert!(!shared.profile_switch.submitting);
+        assert!(shared.profile_switch.changes.is_empty());
+        assert!(shared.queue.is_empty(), "Отмена не шлёт");
     }
 
     /// Шторка 37 (ТЗ R33): шесть строк из каталога шаблонов экрана 03,

@@ -63,7 +63,12 @@ pub enum QueuedIntent {
     StopSession,
     RestartSession,
     Refresh,
-    ApplyProfile(String),
+    /// `profiles.apply` диалога 30 (ТЗ R39): шаблон и ревизия снимка
+    /// на момент клика.
+    ApplyProfile {
+        profile_id: String,
+        expected_config_rev: u64,
+    },
     /// `settings.patch` экрана 04 (ТЗ R12): тело — только изменённые ключи.
     SettingsPatch {
         patch: Value,
@@ -124,12 +129,11 @@ pub struct Shared {
     /// Экран 02: кэш uptime секунд и время последнего тика (раз в 30 с).
     pub s02_uptime: Option<u64>,
     pub uptime_shown_at: Option<SystemTime>,
-    /// Экран 03: локальный выбор карточки, индекс шаблона в модалке
-    /// «Подробнее» и ожидающий ApplyProfile (блокировка повторного клика;
-    /// снятие — по ack ApplyProfile).
-    pub screen03_selected: Option<usize>,
+    /// Экран 03: индекс шаблона в модалке «Подробнее».
     pub screen03_modal: Option<usize>,
-    pub screen03_apply_pending: Option<String>,
+    /// Диалог 30 «Переход на игровой профиль» (ТЗ R39): подтверждение
+    /// перехода на шаблон, отличный от активного.
+    pub profile_switch: model::ProfileSwitchDialog,
     /// Шторка 37 «Сравнение профилей» (ТЗ R33): открыта/закрыта и список
     /// из каталога; `compare_close_at` — момент закрытия для анимации
     /// исчезновения 170 мс (корень держится видимым это время).
@@ -411,11 +415,6 @@ async fn client_peek(
                         if kind == "StopSession" {
                             apply_stop_ack(&mut shared.lock().unwrap(), &result);
                         }
-                        // Ack ApplyProfile снимает блокировку «Применить»
-                        // на экране 03 (успех или отказ — команда закрыта).
-                        if kind == "ApplyProfile" {
-                            shared.lock().unwrap().screen03_apply_pending = None;
-                        }
                         // Ack `updater.check` экрана 17 (ТЗ R24): кандидат
                         // сохраняется в кэш подписей; при ошибке кэш прежний.
                         if kind == "UpdaterCheck"
@@ -475,6 +474,10 @@ async fn client_peek(
                             // Шторка 29 (ТЗ R38): закрытие/баннер/тост ставит
                             // why_ack; общий тост не нужен.
                             model::why_ack(&mut shared.lock().unwrap(), &result);
+                        } else if kind == "ApplyProfile" {
+                            // Диалог 30 (ТЗ R39): закрытие/баннер/тост ставит
+                            // profile_switch_ack; общий тост не нужен.
+                            model::profile_switch_ack(&mut shared.lock().unwrap(), &result);
                         } else {
                             shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                         }
@@ -691,7 +694,7 @@ async fn drain_intents(
             QueuedIntent::StopSession => "StopSession",
             QueuedIntent::RestartSession => "RestartSession",
             QueuedIntent::Refresh => "Refresh",
-            QueuedIntent::ApplyProfile(_) => "ApplyProfile",
+            QueuedIntent::ApplyProfile { .. } => "ApplyProfile",
             QueuedIntent::SettingsPatch { .. } => "SettingsPatch",
             QueuedIntent::SettingsPatch15 { .. } => "SettingsPatch15",
             QueuedIntent::WhyRule { .. } => "WhyRule",
@@ -717,10 +720,13 @@ async fn drain_intents(
                 operation_id: id.clone(),
             },
             QueuedIntent::Refresh => Intent::Refresh,
-            QueuedIntent::ApplyProfile(profile_id) => Intent::ApplyProfile {
+            QueuedIntent::ApplyProfile {
+                profile_id,
+                expected_config_rev,
+            } => Intent::ApplyProfile {
                 operation_id: id.clone(),
                 profile_id,
-                expected_config_rev: expected_rev,
+                expected_config_rev,
             },
             // Контракт settings.patch: operation_id, patch и ревизия внутри
             // params; ревизия снимка — для сверки шлюзом до вызова ядра.

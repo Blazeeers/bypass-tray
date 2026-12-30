@@ -155,6 +155,62 @@ pub fn profiles03() -> Value {
     })
 }
 
+/// Строки «Что изменится» диалога 30 «Переход на игровой профиль» (ТЗ R39):
+/// изменения шаблона относительно активного профиля (1–3 строки); строки
+/// «Игрового» — по эталону 30.png. Неизвестный шаблон — пустой список.
+pub fn profile_changes(kind: &str) -> Vec<(String, String)> {
+    let rows: &[(&str, &str)] = match kind {
+        "igrovoy" => &[
+            (
+                "Игровые серверы",
+                "Автоматически → предпочтительно напрямую",
+            ),
+            ("Фоновые проверки", "Обычные → экономичные"),
+            ("Активный сеанс", "Может потребоваться перезапуск"),
+        ],
+        "striming" => &[
+            ("Путь эфира", "Автоматически → удерживается"),
+            ("Перезапуски", "Немедленно → в паузе трафика"),
+        ],
+        "rabochiy" => &[
+            ("Локальные ресурсы", "По умолчанию → только VPN"),
+            ("Рабочие порталы", "Автоматически → свои правила"),
+        ],
+        "tolko-vpn" => &[
+            ("Прямой путь", "Доступен → выключен"),
+            ("Сбой VPN", "Обход → блокировка охваченного"),
+        ],
+        "bez-vpn" => &[
+            ("VPN", "Включён → выключен"),
+            ("Обходы DPI", "Недоступны → доступны"),
+        ],
+        "povsednevny" => &[("Выбор маршрута", "Ручной → автоматический")],
+        _ => &[],
+    };
+    rows.iter()
+        .map(|(title, value)| (title.to_string(), value.to_string()))
+        .collect()
+}
+
+/// Заголовок диалога 30: «Игровой» — прилагательное форма из эталона 30.png,
+/// остальные шаблоны — имя из каталога экрана 03.
+pub fn profile_switch_title(kind: &str) -> String {
+    if kind == "igrovoy" {
+        return "Переход на игровой профиль".to_string();
+    }
+    let catalog = profiles03();
+    let name = catalog["templates"]
+        .as_array()
+        .and_then(|templates| {
+            templates
+                .iter()
+                .find(|template| template["id"].as_str() == Some(kind))
+        })
+        .and_then(|template| template["name"].as_str())
+        .unwrap_or(kind);
+    format!("Переход на профиль «{name}»")
+}
+
 /// Данные экрана 05 «Сервисы» (FIXTURE, ТЗ R13): список правил профиля с
 /// сервисами, применимыми действиями (порядок как в мини-меню эталона) и
 /// адресом для правой панели. Реальных методов для списка сервисов в
@@ -1058,6 +1114,47 @@ mod tests {
         assert_eq!(own.len(), 1);
         assert_eq!(own[0]["name"], json!("Игры с друзьями"));
         assert_eq!(own[0]["pinned"], json!(true));
+    }
+
+    /// Диалог 30 (ТЗ R39): строки «Игрового» — как в эталоне 30.png; у
+    /// остальных шаблонов каталога 1–3 строки; неизвестный шаблон — пусто.
+    #[test]
+    fn profile_changes_rows() {
+        assert_eq!(
+            profile_changes("igrovoy"),
+            vec![
+                (
+                    "Игровые серверы".to_string(),
+                    "Автоматически → предпочтительно напрямую".to_string()
+                ),
+                (
+                    "Фоновые проверки".to_string(),
+                    "Обычные → экономичные".to_string()
+                ),
+                (
+                    "Активный сеанс".to_string(),
+                    "Может потребоваться перезапуск".to_string()
+                ),
+            ]
+        );
+        for template in profiles03()["templates"].as_array().unwrap() {
+            let kind = template["id"].as_str().unwrap();
+            let rows = profile_changes(kind);
+            assert!(!rows.is_empty() && rows.len() <= 3, "{kind}");
+        }
+        assert!(profile_changes("unknown").is_empty());
+        assert_eq!(
+            profile_switch_title("igrovoy"),
+            "Переход на игровой профиль"
+        );
+        assert_eq!(
+            profile_switch_title("striming"),
+            "Переход на профиль «Стриминг»"
+        );
+        assert_eq!(
+            profile_switch_title("unknown"),
+            "Переход на профиль «unknown»"
+        );
     }
 
     /// Фикстура экрана 02: uptime 84 мин, три изменения, режим automatic.

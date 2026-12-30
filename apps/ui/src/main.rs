@@ -308,6 +308,28 @@ pub fn apply_why(ui: &AppShell, drawer: &model::WhyDrawer) {
     ui.set_why_stale(drawer.stale);
 }
 
+/// Данные диалога 30 «Переход на игровой профиль» из модели в свойства
+/// Slint (capture и опрос).
+pub fn apply_profile_switch(ui: &AppShell, dialog: &model::ProfileSwitchDialog) {
+    let titles: Vec<slint::SharedString> = dialog
+        .changes
+        .iter()
+        .map(|(title, _)| title.clone().into())
+        .collect();
+    let values: Vec<slint::SharedString> = dialog
+        .changes
+        .iter()
+        .map(|(_, value)| value.clone().into())
+        .collect();
+    ui.set_pswitch_open(dialog.open);
+    ui.set_pswitch_title(dialog.target_title.clone().into());
+    ui.set_pswitch_change_titles(slint::ModelRc::from(titles.as_slice()));
+    ui.set_pswitch_change_values(slint::ModelRc::from(values.as_slice()));
+    ui.set_pswitch_submitting(dialog.submitting);
+    ui.set_pswitch_banner(dialog.banner.clone().into());
+    ui.set_pswitch_stale(dialog.stale);
+}
+
 /// Данные мастера 19–22 из черновика в свойства Slint (capture и опрос).
 pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usize>) {
     ui.set_wz_step(draft.step.index() as i32);
@@ -1601,8 +1623,10 @@ fn main() {
             Some(idx)
         };
     });
-    // Экран 03: выбор карточки — локальный; «Подробнее» открывает модалку
-    // из каталога; «Применить» шлёт ApplyProfile с блокировкой до ack.
+    // Экран 03: клик по неактивной карточке шаблона открывает диалог 30
+    // (ТЗ R39) с изменениями относительно активного профиля; активный —
+    // локальный выбор (подтверждать нечего).
+    let ui_weak = ui.as_weak();
     let shared_card = Arc::clone(&shared);
     ui.on_s03_card_picked(move |index| {
         let mut shared = shared_card.lock().unwrap();
@@ -1618,9 +1642,14 @@ fn main() {
             .snapshot
             .as_ref()
             .and_then(|value| value["profile"]["id"].as_str())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .to_string();
         if id != active {
-            shared.screen03_selected = Some(idx);
+            let crate::pipe::Shared { profile_switch, .. } = &mut *shared;
+            model::profile_switch_open(profile_switch, id, active.as_str());
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_profile_switch(&ui, &shared.profile_switch);
         }
     });
     let ui_weak = ui.as_weak();
@@ -1644,16 +1673,16 @@ fn main() {
             ui.set_s03_modal_open(false);
         }
     });
+    // «Применить» в модалке «Подробнее» открывает диалог 30 (ТЗ R39):
+    // отправка происходит из диалога.
     let ui_weak = ui.as_weak();
     let shared_apply = Arc::clone(&shared);
     ui.on_s03_apply(move || {
         let mut shared = shared_apply.lock().unwrap();
-        if shared.screen03_apply_pending.is_some() {
-            return;
-        }
         let Some(idx) = shared.screen03_modal else {
             return;
         };
+        shared.screen03_modal = None;
         let catalog = fixtures::profiles03();
         let Some(id) = catalog["templates"]
             .get(idx)
@@ -1665,16 +1694,62 @@ fn main() {
             .snapshot
             .as_ref()
             .and_then(|value| value["profile"]["id"].as_str())
-            .unwrap_or_default();
-        if id == active {
-            return;
-        }
-        shared.screen03_apply_pending = Some(id.to_string());
-        shared
-            .queue
-            .push_back(QueuedIntent::ApplyProfile(id.to_string()));
+            .unwrap_or_default()
+            .to_string();
+        let crate::pipe::Shared { profile_switch, .. } = &mut *shared;
+        model::profile_switch_open(profile_switch, id, active.as_str());
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_s03_modal_open(false);
+            apply_profile_switch(&ui, profile_switch);
+        }
+    });
+    // Диалог 30 (ТЗ R39): отмена, схема, отправка и перечитывание.
+    let ui_weak = ui.as_weak();
+    let shared_switch = Arc::clone(&shared);
+    ui.on_pswitch_cancel(move || {
+        let mut shared = shared_switch.lock().unwrap();
+        model::profile_switch_close(&mut shared.profile_switch);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_profile_switch(&ui, &shared.profile_switch);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_switch = Arc::clone(&shared);
+    ui.on_pswitch_scheme(move || {
+        let mut shared = shared_switch.lock().unwrap();
+        model::profile_switch_close(&mut shared.profile_switch);
+        shared.nav.section = 0;
+        shared.nav.set_tab(0);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_profile_switch(&ui, &shared.profile_switch);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_switch = Arc::clone(&shared);
+    ui.on_pswitch_apply(move || {
+        let mut shared = shared_switch.lock().unwrap();
+        let rev = shared
+            .snapshot
+            .as_ref()
+            .and_then(|value| value["config_rev"].as_u64())
+            .unwrap_or(0);
+        let crate::pipe::Shared {
+            profile_switch,
+            queue,
+            ..
+        } = &mut *shared;
+        model::profile_switch_submit(profile_switch, queue, rev);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_profile_switch(&ui, profile_switch);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_switch = Arc::clone(&shared);
+    ui.on_pswitch_reread(move || {
+        let mut shared = shared_switch.lock().unwrap();
+        model::profile_switch_reread(&mut shared);
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_profile_switch(&ui, &shared.profile_switch);
         }
     });
     // Шторка 37 «Сравнение профилей» (ТЗ R33): «Сравнить» открывает,
@@ -2959,6 +3034,9 @@ fn main() {
                 ui.set_why_open(shared.why.open);
                 ui.set_why_closing(why_closing);
                 ui.set_why_animate(shared.settings.motion_idx != 2);
+                // Диалог 30 (ТЗ R39): подтверждение перехода на профиль
+                // поверх экрана 03; ack ставит закрытие/баннер/тост.
+                apply_profile_switch(&ui, &shared.profile_switch);
                 // Навигация (R8): вкладки раздела и экран.
                 let nav = &shared.nav;
                 ui.set_current_section(nav.section as i32);
@@ -3444,11 +3522,7 @@ fn main() {
                 // «Мои профили» — из кэша profiles.list (не-builtin).
                 if show03 {
                     let profiles_list = shared.data.get("profiles.list");
-                    let data03 = model::screen_03(
-                        snapshot.as_ref(),
-                        profiles_list.as_ref(),
-                        shared.screen03_selected,
-                    );
+                    let data03 = model::screen_03(snapshot.as_ref(), profiles_list.as_ref(), None);
                     apply_screen_03(&ui, &data03);
                 }
                 // Данные экрана 04: источник — снимок и settings.get; пока

@@ -59,6 +59,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "27"
             | "28"
             | "29"
+            | "30"
             | "33"
             | "34"
             | "35"
@@ -361,6 +362,20 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             model::exc_refresh(&mut dialog, &draft, &rules.rules);
             crate::apply_exception_dialog(&ui, &dialog, None);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
+        "30" => {
+            // Экран 30 «Переход на игровой профиль» (ТЗ R39): экран 03 в
+            // состоянии фикстуры + диалог подтверждения (эталон 30.png);
+            // изменения — «Игровой» относительно активного «Повседневный».
+            nav.set_section(1);
+            let snapshot = fixtures::snapshot();
+            ui.set_show_03(true);
+            let data = model::screen_03(Some(&snapshot), None, None);
+            crate::apply_screen_03(&ui, &data);
+            ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
+            let mut dialog = model::ProfileSwitchDialog::default();
+            model::profile_switch_open(&mut dialog, "igrovoy", "povsednevny");
+            crate::apply_profile_switch(&ui, &dialog);
         }
         "02" => {
             nav.set_section(0);
@@ -708,7 +723,8 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         }
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26"
-        | "27" | "28" | "29" | "33" | "34" | "35" | "36" | "37" | "38" | "40" | "14" | "18" => {
+        | "27" | "28" | "29" | "30" | "33" | "34" | "35" | "36" | "37" | "38" | "40" | "14"
+        | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

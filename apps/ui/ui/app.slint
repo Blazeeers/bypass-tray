@@ -7241,6 +7241,166 @@ component WelcomeDialog inherits Rectangle {
     }
 }
 
+// Диалог 30 «Переход на игровой профиль» (ТЗ R39, эталон 30.png):
+// подтверждение перехода на шаблон, отличный от активного, поверх
+// затемнённого экрана 03; Esc и клик по фону отменяют без отправки.
+component ProfileSwitchDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> title;
+    in property <[string]> change-titles: [];
+    in property <[string]> change-values: [];
+    in property <bool> submitting: false;
+    in property <string> banner: "";
+    in property <bool> stale: false;
+    callback cancel();
+    callback scheme();
+    callback apply();
+    callback reread();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc отменяет переход без отправки (A2).
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.cancel();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону — отмена (не опасное действие).
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+        TouchArea {
+            clicked => { root.cancel(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 30.png (~545 DIP); в ТЗ R39 указано
+                // ~420 — расхождение в пользу эталона (как в R29–R34).
+                width: 545px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: root.title;
+                VerticalLayout {
+                    spacing: 0;
+                    // Заголовок 19 Semibold.
+                    VerticalLayout {
+                        padding-bottom: 12px;
+                        Text {
+                            text: root.title;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                    }
+                    // Строки «Что изменится»: 15 Semibold + 13 вторичным,
+                    // разделитель 1 DIP после каждой строки.
+                    for title[i] in root.change-titles : VerticalLayout {
+                        spacing: 0;
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: title;
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.change-values[i];
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                    }
+                    // Блок с accent-рамкой (скругление 12): изменения только
+                    // показаны, до применения соединение прежнее.
+                    Rectangle {
+                        height: 16px;
+                        background: transparent;
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-accent : Palette.light-accent;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        VerticalLayout {
+                            padding: 12px;
+                            Text {
+                                text: "Показаны только изменения. До применения соединение останется прежним.";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if root.banner != "" : Rectangle {
+                        height: 16px;
+                        background: transparent;
+                    }
+                    if root.banner != "" : StateBanner {
+                        text: root.banner;
+                        dark: root.dark;
+                        tone: 2;
+                    }
+                    if root.stale : Rectangle {
+                        height: 12px;
+                        background: transparent;
+                    }
+                    if root.stale : ActionButton {
+                        text: "Прочитать заново";
+                        dark: root.dark;
+                        outlined: true;
+                        clicked => { root.reread(); }
+                    }
+                    // Низ: три кнопки в ряд справа.
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: LayoutAlignment.end;
+                        spacing: Palette.gap;
+                        ActionButton {
+                            text: "Отмена";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.cancel(); }
+                        }
+                        ActionButton {
+                            text: "Схема";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.scheme(); }
+                        }
+                        ActionButton {
+                            text: root.submitting ? "Применяем…" : "Применить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: root.submitting;
+                            clicked => { root.apply(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Диалог «Выйти из Bypass Tray?» (ТЗ R30, эталон 34.png): поверх затемнённого
 // экрана; опасное действие не по умолчанию — все кнопки outlined, «Отмена»
 // ничего не подтверждает; клик по фону не закрывает.
@@ -8883,6 +9043,15 @@ export component AppShell inherits Window {
     in property <string> s03-modal-title: "";
     in property <string> s03-modal-description: "";
     in property <string> s03-modal-explain: "";
+    // Диалог 30 «Переход на игровой профиль» (ТЗ R39): подтверждение
+    // перехода на шаблон, отличный от активного.
+    in property <bool> pswitch-open: false;
+    in property <string> pswitch-title: "";
+    in property <[string]> pswitch-change-titles: [];
+    in property <[string]> pswitch-change-values: [];
+    in property <bool> pswitch-submitting: false;
+    in property <string> pswitch-banner: "";
+    in property <bool> pswitch-stale: false;
     // Шторка 37 «Сравнение профилей» (ТЗ R33): открыта/закрыта, удержание
     // видимости на время анимации исчезновения, анимация (уменьшенное
     // движение — false), список из каталога.
@@ -9201,6 +9370,10 @@ export component AppShell inherits Window {
     callback s03-more(int);
     callback s03-close-modal();
     callback s03-apply();
+    callback pswitch-cancel();
+    callback pswitch-scheme();
+    callback pswitch-apply();
+    callback pswitch-reread();
     callback create-profile();
     callback wizard-cancel();
     callback wizard-next();
@@ -10358,5 +10531,20 @@ export component AppShell inherits Window {
         }
         action(idx) => { root.exc-conn-pick(idx); }
         close-requested => { root.exc-menu-close(); }
+    }
+    // Экран 30 (ТЗ R39): поверх всех слоёв — диалог «Переход на игровой профиль».
+    ProfileSwitchDialog {
+        dark: root.dark;
+        open: root.pswitch-open;
+        title: root.pswitch-title;
+        change-titles: root.pswitch-change-titles;
+        change-values: root.pswitch-change-values;
+        submitting: root.pswitch-submitting;
+        banner: root.pswitch-banner;
+        stale: root.pswitch-stale;
+        cancel => { root.pswitch-cancel(); }
+        scheme => { root.pswitch-scheme(); }
+        apply => { root.pswitch-apply(); }
+        reread => { root.pswitch-reread(); }
     }
 }
