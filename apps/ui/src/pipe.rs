@@ -60,6 +60,7 @@ pub fn session_id(pipe: Option<&str>) -> u32 {
 pub enum QueuedIntent {
     StartSession,
     StopSession,
+    RestartSession,
     Refresh,
     ApplyProfile(String),
 }
@@ -89,6 +90,15 @@ pub struct Shared {
     /// (None — значение из снимка).
     pub screen01_mode: Option<usize>,
     pub screen01_profile: Option<usize>,
+    /// Время получения снимка (тик uptime экрана 02, ТЗ R10).
+    pub snapshot_at: Option<SystemTime>,
+    /// Экран 02: ожидающая операция («Остановка…»/«Перезапуск…») и состояние
+    /// сеанса на момент клика — блокировка кнопок до изменения сеанса.
+    pub screen02_pending: Option<String>,
+    pub screen02_pending_session: Option<String>,
+    /// Экран 02: кэш uptime секунд и время последнего тика (раз в 30 с).
+    pub s02_uptime: Option<u64>,
+    pub uptime_shown_at: Option<SystemTime>,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -152,6 +162,7 @@ async fn client_peek(
                 match message? {
                     ServerMessage::Welcome { snapshot, .. } | ServerMessage::Snapshot { snapshot, .. } => {
                         shared.lock().unwrap().snapshot = Some(snapshot.clone());
+                        shared.lock().unwrap().snapshot_at = Some(SystemTime::now());
                         refresh_data(&mut client, &mut last_seq, &mut pending, &counter, &snapshot).await?;
                     }
                     ServerMessage::Ack { id, result } => {
@@ -243,6 +254,7 @@ async fn drain_intents(
         let kind = match &intent {
             QueuedIntent::StartSession => "StartSession",
             QueuedIntent::StopSession => "StopSession",
+            QueuedIntent::RestartSession => "RestartSession",
             QueuedIntent::Refresh => "Refresh",
             QueuedIntent::ApplyProfile(_) => "ApplyProfile",
         };
@@ -258,6 +270,9 @@ async fn drain_intents(
                 operation_id: id.clone(),
             },
             QueuedIntent::StopSession => Intent::StopSession {
+                operation_id: id.clone(),
+            },
+            QueuedIntent::RestartSession => Intent::RestartSession {
                 operation_id: id.clone(),
             },
             QueuedIntent::Refresh => Intent::Refresh,

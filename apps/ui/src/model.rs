@@ -293,6 +293,137 @@ pub fn screen_01(
     })
 }
 
+/// Изменение экрана 02 «Последние изменения»: строка «время · заголовок»,
+/// подпись и правый слот (кнопка либо зелёный текст).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change02 {
+    pub title: String,
+    pub caption: String,
+    pub right: String,
+    pub right_ok: bool,
+}
+
+/// Данные экрана 02 «Сеанс» (ТЗ R10). Живые: состояние, профиль, link — из
+/// снимка; действия — через intent; uptime — из снимка либо фикстура с
+/// локальным тиком. Захват/режим/узел/изменения — фикстура до появления
+/// методов (`fixtures::screen_02`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen02Data {
+    pub state_text: String,
+    pub uptime_text: String,
+    pub profile_name: String,
+    pub core_ok: bool,
+    pub mode_text: String,
+    pub vpn_node: String,
+    pub vpn_latency: String,
+    pub events: Vec<Change02>,
+    pub stop_enabled: bool,
+    pub restart_enabled: bool,
+}
+
+/// Формат времени работы: менее минуты — «< 1 мин»; менее часа — «NN мин»;
+/// иначе «NN ч NN мин» (двузначные часы и минуты).
+pub fn uptime_text(secs: u64) -> String {
+    if secs < 60 {
+        "< 1 мин".to_string()
+    } else if secs < 3600 {
+        format!("{:02} мин", secs / 60)
+    } else {
+        format!("{:02} ч {:02} мин", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
+/// Uptime из снимка: `session.uptime_sec` либо `session.started_at` (секунды
+/// от начала). В снимке `state.get` таких полей нет — `None`, и модель берёт
+/// фикстуру с локальным тиком (ТЗ R10).
+pub fn uptime_seconds(snapshot: &Value) -> Option<u64> {
+    let object = snapshot["session"].as_object()?;
+    if let Some(secs) = object.get("uptime_sec").and_then(Value::as_u64) {
+        return Some(secs);
+    }
+    let started = object.get("started_at").and_then(Value::as_u64)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some(now.saturating_sub(started))
+}
+
+/// Экран 02 из снимка (или `None` — данных нет), текста ожидающей операции
+/// (None — нет) и resolved-uptime секунд (None — «—»). Состояние: link lost →
+/// «Связь потеряна»; иначе ожидание; иначе состояние сеанса. Кнопки «Остановить»
+/// и «Перезапустить» активны только при running без ожидания.
+pub fn screen_02(
+    snapshot: Option<&Value>,
+    fixture: &Value,
+    pending: Option<&str>,
+    uptime_secs: Option<u64>,
+) -> Screen02Data {
+    let core_ok = snapshot
+        .map(|value| variant_key(&value["link"]) == "connected")
+        .unwrap_or(false);
+    let running = snapshot
+        .map(|value| session_is_running(&value["session"]))
+        .unwrap_or(false);
+    let state_text = if !core_ok {
+        "Связь потеряна".to_string()
+    } else if let Some(text) = pending {
+        text.to_string()
+    } else {
+        match snapshot
+            .map(|value| variant_key(&value["session"]))
+            .as_deref()
+        {
+            Some("running") => "Подключено".to_string(),
+            Some("stopped") => "Остановлено".to_string(),
+            Some("starting") => "Запуск…".to_string(),
+            Some("stopping") => "Остановка…".to_string(),
+            _ => "Нет данных".to_string(),
+        }
+    };
+    let mode = snapshot
+        .map(|value| &value["routing_mode"])
+        .unwrap_or(&fixture["mode"]);
+    let events: Vec<Change02> = fixture["events"]
+        .as_array()
+        .map(|events| {
+            events
+                .iter()
+                .map(|event| Change02 {
+                    title: format!(
+                        "{} · {}",
+                        event["time"].as_str().unwrap_or_default(),
+                        event["title"].as_str().unwrap_or_default()
+                    ),
+                    caption: event["caption"].as_str().unwrap_or_default().to_string(),
+                    right: event["right"].as_str().unwrap_or_default().to_string(),
+                    right_ok: event["right_ok"].as_bool().unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Screen02Data {
+        state_text,
+        uptime_text: uptime_secs
+            .map(uptime_text)
+            .unwrap_or_else(|| "—".to_string()),
+        profile_name: snapshot
+            .and_then(|value| value["profile"]["name"].as_str())
+            .unwrap_or_default()
+            .to_string(),
+        core_ok,
+        mode_text: routing_mode_text(mode),
+        vpn_node: fixture["vpn_node"].as_str().unwrap_or_default().to_string(),
+        vpn_latency: fixture["vpn_latency"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        events,
+        stop_enabled: running && pending.is_none(),
+        restart_enabled: running && pending.is_none(),
+    }
+}
+
 /// Подпись режима маршрутизации на экране 40 (ТЗ R8): automatic/profile/manual.
 pub fn routing_mode_text(mode: &Value) -> String {
     match mode.as_str() {
@@ -577,6 +708,66 @@ mod tests {
             disable_scope_text(&data.paths),
             "Будут остановлены Обход DPI и Мост Telegram; строгий VPN останется."
         );
+    }
+
+    /// Экран 02 из снимка running: «Подключено», профиль, uptime фикстуры,
+    /// кнопки активны; stopped — «Остановлено», «—», кнопки неактивны;
+    /// ожидание «Перезапуск…» блокирует кнопки; link lost — «Связь потеряна».
+    #[test]
+    fn screen_02_running_stopped_pending_and_lost() {
+        let fixture = crate::fixtures::screen_02();
+        let running = crate::fixtures::snapshot();
+        let data = screen_02(Some(&running), &fixture, None, Some(5040));
+        assert_eq!(data.state_text, "Подключено");
+        assert_eq!(data.profile_name, "Повседневный");
+        assert_eq!(data.uptime_text, "01 ч 24 мин");
+        assert!(data.core_ok);
+        assert!(data.stop_enabled);
+        assert!(data.restart_enabled);
+        assert_eq!(data.mode_text, "Автоматически");
+        assert_eq!(data.vpn_node, "Франкфурт · TCP");
+        assert_eq!(data.events.len(), 3);
+        assert_eq!(data.events[0].title, "14:32 · Смена пути");
+        assert!(data.events[1].right_ok);
+        let stopped = crate::fixtures::snapshot_stopped();
+        let data = screen_02(Some(&stopped), &fixture, None, None);
+        assert_eq!(data.state_text, "Остановлено");
+        assert_eq!(data.uptime_text, "—");
+        assert!(!data.stop_enabled);
+        assert!(!data.restart_enabled);
+        let data = screen_02(Some(&running), &fixture, Some("Перезапуск…"), Some(5040));
+        assert_eq!(data.state_text, "Перезапуск…");
+        assert!(!data.stop_enabled);
+        assert!(!data.restart_enabled);
+        let mut lost = running.clone();
+        lost["link"] = json!("disconnected");
+        let data = screen_02(Some(&lost), &fixture, None, Some(5040));
+        assert_eq!(data.state_text, "Связь потеряна");
+        assert!(!data.core_ok);
+    }
+
+    /// Формат uptime: 0 с → «< 1 мин», 84 мин → «01 ч 24 мин»,
+    /// 5 ч → «05 ч 00 мин»; менее часа — двузначные минуты.
+    #[test]
+    fn uptime_text_format() {
+        assert_eq!(uptime_text(0), "< 1 мин");
+        assert_eq!(uptime_text(59), "< 1 мин");
+        assert_eq!(uptime_text(60), "01 мин");
+        assert_eq!(uptime_text(30 * 60), "30 мин");
+        assert_eq!(uptime_text(5040), "01 ч 24 мин");
+        assert_eq!(uptime_text(5 * 3600), "05 ч 00 мин");
+    }
+
+    /// Uptime из снимка: фикстура `state.get` без полей — None; объект
+    /// сеанса с `uptime_sec`/`started_at` — Some.
+    #[test]
+    fn uptime_seconds_from_snapshot_or_none() {
+        assert!(uptime_seconds(&crate::fixtures::snapshot()).is_none());
+        let mut value = crate::fixtures::snapshot();
+        value["session"] = json!({"uptime_sec": 120});
+        assert_eq!(uptime_seconds(&value), Some(120));
+        value["session"] = json!({"started_at": 100});
+        assert!(uptime_seconds(&value).is_some());
     }
 
     #[test]

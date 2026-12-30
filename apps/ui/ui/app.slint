@@ -1360,6 +1360,311 @@ component Screen01 inherits Rectangle {
     }
 }
 
+// Изменение экрана 02 «Последние изменения».
+export struct Change02 {
+    title: string,
+    caption: string,
+    right: string,
+    right-ok: bool,
+}
+
+// Строка экрана 02: заголовок Semibold 15 + подпись 13 вторичным, справа слот.
+component Row02 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> title;
+    in property <string> subtitle;
+    VerticalLayout {
+        spacing: 0;
+        HorizontalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 16px;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 4px;
+                alignment: LayoutAlignment.center;
+                Text {
+                    text: root.title;
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.subtitle;
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 13px;
+                }
+            }
+            @children
+        }
+    }
+}
+
+// Карточка статистики экрана 02: подпись 13 вторичным, значение Semibold 27.
+component Stat02 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> caption;
+    in property <string> value;
+    height: 84px;
+    border-radius: Palette.radius-panel;
+    background: dark ? Palette.dark-panel : Palette.light-panel;
+    border-width: Palette.border-width;
+    border-color: dark ? Palette.dark-border : Palette.light-border;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+        Text {
+            text: root.caption;
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 13px;
+        }
+        Text {
+            text: root.value;
+            color: dark ? Palette.dark-text : Palette.light-text;
+            font-family: "Segoe UI";
+            font-size: 27px;
+            font-weight: 600;
+        }
+    }
+}
+
+// Экран 02 «Сеанс» (ТЗ R10): заголовок с кнопками, три карточки статистики,
+// панели «Текущее подключение» и «Последние изменения».
+component Screen02 inherits Rectangle {
+    in property <bool> dark;
+    in property <string> state-text;
+    in property <string> uptime-text;
+    in property <string> profile-name;
+    in property <bool> core-ok;
+    in property <string> capture-text;
+    in property <string> mode-text;
+    in property <string> vpn-node;
+    in property <string> vpn-latency;
+    in property <[Change02]> events;
+    in property <bool> stop-enabled;
+    in property <bool> restart-enabled;
+    callback stop-session();
+    callback restart-session();
+    callback soon();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 24px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 16px;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Сеанс";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Состояние подключения и управление сеансом";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.center;
+                ActionButton {
+                    text: "Перезапустить";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    blocked: !root.restart-enabled;
+                    clicked => { root.restart-session(); }
+                }
+                ActionButton {
+                    text: "Остановить";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    blocked: !root.stop-enabled;
+                    clicked => { root.stop-session(); }
+                }
+            }
+        }
+        // Три карточки статистики: состояние, время работы, профиль.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 10px;
+            Stat02 {
+                dark: root.dark;
+                caption: "Состояние";
+                value: root.state-text;
+                horizontal-stretch: 1;
+            }
+            Stat02 {
+                dark: root.dark;
+                caption: "Время работы";
+                value: root.uptime-text;
+                horizontal-stretch: 1;
+            }
+            Stat02 {
+                dark: root.dark;
+                caption: "Профиль";
+                value: root.profile-name;
+                horizontal-stretch: 1;
+            }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Текущее подключение";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 8px; }
+                    Row02 {
+                        dark: root.dark;
+                        title: "Ядро";
+                        subtitle: "Локальный процесс · IPC v1";
+                        Text {
+                            text: root.core-ok ? "Доступно" : "Недоступно";
+                            color: root.core-ok
+                                ? (dark ? Palette.dark-accent : Palette.light-accent)
+                                : (dark ? Palette.dark-error : Palette.light-error);
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row02 {
+                        dark: root.dark;
+                        title: "Захват";
+                        subtitle: "Обрабатываются приложения с поддержкой прокси";
+                        ActionButton {
+                            text: root.capture-text;
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 32px;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row02 {
+                        dark: root.dark;
+                        title: "Режим";
+                        subtitle: "Решения принимает ядро";
+                        ActionButton {
+                            text: root.mode-text;
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 32px;
+                            clicked => { root.soon(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    Row02 {
+                        dark: root.dark;
+                        title: "Узел VPN";
+                        subtitle: root.vpn-node;
+                        Text {
+                            text: root.vpn-latency;
+                            color: dark ? Palette.dark-accent : Palette.light-accent;
+                            font-family: "Segoe UI";
+                            font-size: 15px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                PanelBox {
+                    dark: root.dark;
+                    vertical-stretch: 0;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: "Последние изменения";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 8px; }
+                        for e[idx] in root.events : VerticalLayout {
+                            spacing: 0;
+                            HorizontalLayout {
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 12px;
+                                alignment: LayoutAlignment.space-between;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    alignment: LayoutAlignment.center;
+                                    Text {
+                                        text: e.title;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    if e.caption != "" : Text {
+                                        text: e.caption;
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 13px;
+                                    }
+                                }
+                                if e.right-ok : Text {
+                                    text: e.right;
+                                    color: dark ? Palette.dark-accent : Palette.light-accent;
+                                    font-family: "Segoe UI";
+                                    font-size: 15px;
+                                    vertical-alignment: center;
+                                }
+                                if !e.right-ok : ActionButton {
+                                    text: e.right;
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 32px;
+                                    clicked => { root.soon(); }
+                                }
+                            }
+                            if idx < root.events.length - 1 : Divider { dark: root.dark; }
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда (строки держат свою высоту).
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -1411,6 +1716,19 @@ export component AppShell inherits Window {
     in property <string> client-version: "";
     in property <string> core-version: "";
     in property <bool> ipc-compatible: false;
+    // Экран 02 «Сеанс».
+    in property <bool> show-02: false;
+    in property <string> s02-state: "";
+    in property <string> s02-uptime: "—";
+    in property <string> s02-profile: "";
+    in property <bool> s02-core-ok: true;
+    in property <string> s02-capture: "";
+    in property <string> s02-mode: "";
+    in property <string> s02-vpn-node: "";
+    in property <string> s02-vpn-latency: "";
+    in property <[Change02]> s02-events: [];
+    in property <bool> s02-stop-enabled: false;
+    in property <bool> s02-restart-enabled: false;
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -1429,6 +1747,8 @@ export component AppShell inherits Window {
     callback service-why(int);
     callback disable-chosen(int);
     callback connect();
+    callback stop-session();
+    callback restart-session();
     callback settings-save();
     callback settings-reset();
     callback toggle-autostart();
@@ -1584,7 +1904,24 @@ export component AppShell inherits Window {
                     core-version-request => { root.core-version-request(); }
                     soon => { root.soon(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && root.show-02 : Screen02 {
+                    dark: root.dark;
+                    state-text: root.s02-state;
+                    uptime-text: root.s02-uptime;
+                    profile-name: root.s02-profile;
+                    core-ok: root.s02-core-ok;
+                    capture-text: root.s02-capture;
+                    mode-text: root.s02-mode;
+                    vpn-node: root.s02-vpn-node;
+                    vpn-latency: root.s02-vpn-latency;
+                    events: root.s02-events;
+                    stop-enabled: root.s02-stop-enabled;
+                    restart-enabled: root.s02-restart-enabled;
+                    stop-session => { root.stop-session(); }
+                    restart-session => { root.restart-session(); }
+                    soon => { root.soon(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }

@@ -83,6 +83,25 @@ pub fn screen_01() -> Value {
     })
 }
 
+/// Данные экрана 02 «Сеанс» (FIXTURE, ТЗ R10): время работы, захват, режим,
+/// VPN-узел и список последних изменений. Реальных методов для списка
+/// изменений в контракте нет (`operations.get` UI не запрашивает) — источник
+/// только здесь; uptime/захват/режим/узел — фикстура до появления методов.
+pub fn screen_02() -> Value {
+    json!({
+        "uptime_sec": 5040,
+        "capture": "Системный прокси",
+        "mode": "automatic",
+        "vpn_node": "Франкфурт · TCP",
+        "vpn_latency": "47 мс",
+        "events": [
+            {"time": "14:32", "title": "Смена пути", "caption": "YouTube перешёл на резерв", "right": "Подробнее", "right_ok": false},
+            {"time": "14:12", "title": "Проверка", "caption": "Discord доступен", "right": "Успешно", "right_ok": true},
+            {"time": "13:08", "title": "Сеанс запущен", "caption": "", "right": "События", "right_ok": false}
+        ]
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -320,6 +339,21 @@ mod tests {
     fn deterministic_between_calls() {
         assert_eq!(snapshot(), snapshot());
         assert_eq!(data(), data());
+        assert_eq!(screen_02(), screen_02());
+    }
+
+    /// Фикстура экрана 02: uptime 84 мин, три изменения, режим automatic.
+    #[test]
+    fn screen_02_fixture_values() {
+        let fixture = screen_02();
+        assert_eq!(fixture["uptime_sec"], json!(5040));
+        assert_eq!(fixture["capture"], json!("Системный прокси"));
+        assert_eq!(fixture["vpn_latency"], json!("47 мс"));
+        let events = fixture["events"].as_array().unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["right_ok"], json!(false));
+        assert_eq!(events[1]["right_ok"], json!(true));
+        assert_eq!(events[2]["caption"], json!(""));
     }
 
     /// Секретов нет: подстрок `token|password|secret|api_key` в JSON нет вовсе

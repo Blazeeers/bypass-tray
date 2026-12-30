@@ -14,6 +14,7 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
 | R7 | 87054ac | Qwen Code CLI | DONE | apps/tray/src/app.rs, apps/ui/src/{data,main,model,pipe}.rs, crates/ipc-bridge/src/{bridge,lib,protocol}.rs, crates/ipc-bridge/tests/{pipe,query}.rs, crates/state/src/{commands,lib,machine}.rs, crates/state/tests/app_state.rs, docs/migration/status.md | cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500 | test: 158 passed, 0 failed (коммит 30b070b); канал чтения query/query_result, AppState::read по белому списку gateway, кэш UiData, refresh на изменение снимка | P8: навигация оболочки и экраны 40/14/18 |
 | R8 | 30b070b | Qwen Code CLI | DONE | apps/ui/src/nav.rs (новый), apps/ui/src/{main,model,pipe,capture,fixtures}.rs, apps/ui/ui/{app,components}.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 40/14/18 (dark + 14 light) | fmt: 0; clippy: 0; test: 166 passed, 0 failed (из них 43 ui); build release: 0; `tray.exe --smoke`: «SMOKE OK pid=… pipe=…», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 40/14/18` и shell/components: «CAPTURE OK … 1360x900», код 0; `--capture 05`: «capture: screen 05 not implemented», код 2 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | R9 | d7d3050 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,nav,capture,main,pipe}.rs, apps/ui/ui/app.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 01 (dark+light), 40/14/18/shell | fmt: 0; clippy: 0; test: 169 passed (46 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39660 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 01` и 40/14/18/shell: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
+| R10 | bb6f9a9 | Qwen Code CLI | DONE | apps/ui/src/{model,fixtures,pipe,capture,main}.rs, apps/ui/ui/{app,components}.slint, apps/ui/README.md, docs/migration/status.md | cargo fmt --all -- --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cargo build --release; tray.exe --smoke; ui.exe --smoke 1500; ui.exe --capture 02 (dark+light), 01/40/14/18 | fmt: 0; clippy: 0; test: 173 passed (50 ui), 0 failed; build release: 0; `tray.exe --smoke`: «SMOKE OK pid=39972 pipe=\\.\pipe\bypass-tray-ui-1», код 0; `ui.exe --smoke 1500`: «UI SMOKE OK renderer=software theme=dark», код 0; `--capture 02` и 01/40/14/18: «CAPTURE OK … 1360x900», код 0 | P6/P9: остальные экраны Атласа; живые данные экранов из ядра |
 | P0 | 34be813 | Qwen Code CLI | DONE | docs/migration/{parity.csv,p0-audit.md,status.md} (только чтение C#; код не менялся) | scripts\build.ps1 (Release): код 0, 0 ошибок, 0 предупреждений, 19,23 с; dotnet 10.0.405; cargo test --workspace --locked — см. отчёт P0 | parity.csv: 230 строк + 5 комментариев, все NOT RUN; registry.json 79 методов = ContractCatalog 79; экраны C# 18 / Атлас 48; команды VM 165; tiles 13; виды 4; T01–T19; маркеры 34/17/8; расхождения: coverage.md «7 без обработчика» устарел (факт 4), SHA ядра в contract-report/markers устарел (466daef → 69307ae), трей C# 5 пунктов против UI39 | P1/P4: apps/ui — экраны Атласа по parity.csv; сверка трея с UI39 |
 
 Примечания к R1:
@@ -132,3 +133,19 @@ Windows NT 10.0.26300, ядро bypass-manager 69307ae (69307ae6e9b3ba7e652e93d6
   (A3: изменение только по подтверждённому решению); логотип в шапке не
   выровнен по вертикали — существующая особенность оболочки (видна и в capture
   40/14/18), не правилась.
+
+Примечания к R10:
+
+- Экран 02 «Сеанс»: «Остановить»/«Перезапустить» шлют `StopSession`/
+  `RestartSession` с guard'ом ожидания («Остановка…»/«Перезапуск…», снимается
+  при изменении сеанса — двойной клик не шлёт две команды); во время ожидания
+  обе кнопки заблокированы (приглушены, `blocked` у ActionButton). Uptime: в
+  снимке `state.get` нет `session.started_at`/`uptime_sec` — при running берётся
+  фикстура (`fixtures::screen_02`, 5040 с) с локальным тиком раз в 30 с от
+  момента получения снимка; при stopped — «—». Захват — `settings.get` или
+  фикстура; режим — `routing_mode` снимка; VPN-узел/задержка и список
+  «Последние изменения» — фикстура (методов событий в контракте нет,
+  `operations.get` UI не запрашивает).
+- Отклонения от ТЗ/эталона 02.png: ширины панелей 2/3 и 1/3 контента (эталон
+  заполняет всю ширину), а не 625/330 из ТЗ; логотип в шапке не выровнен по
+  вертикали — существующая особенность оболочки (R9).

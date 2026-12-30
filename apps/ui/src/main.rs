@@ -122,6 +122,30 @@ pub fn apply_screen_01(ui: &AppShell, data: &model::Screen01Data, group: &serde_
     ui.set_group_icon(group["icon"].as_str().unwrap_or_default().into());
 }
 
+/// Данные экрана 02 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_02(ui: &AppShell, data: &model::Screen02Data) {
+    ui.set_s02_state(data.state_text.clone().into());
+    ui.set_s02_uptime(data.uptime_text.clone().into());
+    ui.set_s02_profile(data.profile_name.clone().into());
+    ui.set_s02_core_ok(data.core_ok);
+    ui.set_s02_mode(data.mode_text.clone().into());
+    ui.set_s02_vpn_node(data.vpn_node.clone().into());
+    ui.set_s02_vpn_latency(data.vpn_latency.clone().into());
+    let events: Vec<crate::Change02> = data
+        .events
+        .iter()
+        .map(|event| crate::Change02 {
+            title: event.title.clone().into(),
+            caption: event.caption.clone().into(),
+            right: event.right.clone().into(),
+            right_ok: event.right_ok,
+        })
+        .collect();
+    ui.set_s02_events(slint::ModelRc::from(events.as_slice()));
+    ui.set_s02_stop_enabled(data.stop_enabled);
+    ui.set_s02_restart_enabled(data.restart_enabled);
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -178,6 +202,43 @@ fn main() {
         if !shared.connect_pending {
             shared.connect_pending = true;
             shared.queue.push_back(QueuedIntent::StartSession);
+        }
+    });
+
+    // Экран 02: «Остановить»/«Перезапустить» — intent с guard'ом ожидания
+    // (двойной клик не шлёт две команды; снятие — при изменении сеанса).
+    let shared_stop = Arc::clone(&shared);
+    ui.on_stop_session(move || {
+        let mut shared = shared_stop.lock().unwrap();
+        let running = shared
+            .snapshot
+            .as_ref()
+            .map(|value| model::session_is_running(&value["session"]))
+            .unwrap_or(false);
+        if running && shared.screen02_pending.is_none() {
+            shared.screen02_pending_session = shared
+                .snapshot
+                .as_ref()
+                .and_then(|value| value["session"].as_str().map(str::to_string));
+            shared.screen02_pending = Some("Остановка…".to_string());
+            shared.queue.push_back(QueuedIntent::StopSession);
+        }
+    });
+    let shared_restart = Arc::clone(&shared);
+    ui.on_restart_session(move || {
+        let mut shared = shared_restart.lock().unwrap();
+        let running = shared
+            .snapshot
+            .as_ref()
+            .map(|value| model::session_is_running(&value["session"]))
+            .unwrap_or(false);
+        if running && shared.screen02_pending.is_none() {
+            shared.screen02_pending_session = shared
+                .snapshot
+                .as_ref()
+                .and_then(|value| value["session"].as_str().map(str::to_string));
+            shared.screen02_pending = Some("Перезапуск…".to_string());
+            shared.queue.push_back(QueuedIntent::RestartSession);
         }
     });
 
@@ -403,21 +464,22 @@ fn main() {
                     .map(|value| model::screen_40(&value["link"], &value["session"]))
                     .unwrap_or(false);
                 let screen = nav.screen();
-                let (show40, show14, show18, show01, stub) = match nav.stub.clone() {
-                    Some(stub) => (false, false, false, false, stub),
+                let (show40, show14, show18, show01, show02, stub) = match nav.stub.clone() {
+                    Some(stub) => (false, false, false, false, false, stub),
                     None => match screen {
-                        "40" => (show_40, false, false, false, String::new()),
+                        "40" => (show_40, false, false, false, false, String::new()),
                         "01" => {
                             let running = snapshot
                                 .as_ref()
                                 .map(|value| model::session_is_running(&value["session"]))
                                 .unwrap_or(false);
                             if running {
-                                (false, false, false, true, String::new())
+                                (false, false, false, true, false, String::new())
                             } else if show_40 {
-                                (true, false, false, false, String::new())
+                                (true, false, false, false, false, String::new())
                             } else {
                                 (
+                                    false,
                                     false,
                                     false,
                                     false,
@@ -426,9 +488,13 @@ fn main() {
                                 )
                             }
                         }
-                        "14" => (false, true, false, false, String::new()),
-                        "18" => (false, false, true, false, String::new()),
+                        // «Сеанс» показывается при любом состоянии сеанса:
+                        // stopped — «Остановлено», «—», кнопки неактивны.
+                        "02" => (false, false, false, false, true, String::new()),
+                        "14" => (false, true, false, false, false, String::new()),
+                        "18" => (false, false, true, false, false, String::new()),
                         _ => (
+                            false,
                             false,
                             false,
                             false,
@@ -440,6 +506,7 @@ fn main() {
                 ui.set_show_40(show40);
                 ui.set_show_14(show14);
                 ui.set_show_18(show18);
+                ui.set_show_02(show02);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -463,6 +530,76 @@ fn main() {
                 if let Some(data) = data01 {
                     apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                     ui.set_disable_text(model::disable_scope_text(&data.paths).into());
+                }
+                // Данные экрана 02: ожидание снимается при изменении сеанса;
+                // uptime — из снимка либо фикстура + прошедшее время с момента
+                // получения снимка (тик раз в 30 с); захват — settings.get или
+                // фикстура; задержка VPN — health.get, иначе «—».
+                if show02 {
+                    if shared.screen02_pending.is_some()
+                        && snapshot
+                            .as_ref()
+                            .and_then(|value| value["session"].as_str())
+                            != shared.screen02_pending_session.as_deref()
+                    {
+                        shared.screen02_pending = None;
+                        shared.screen02_pending_session = None;
+                    }
+                    let fixture = fixtures::screen_02();
+                    let running = snapshot
+                        .as_ref()
+                        .map(|value| model::session_is_running(&value["session"]))
+                        .unwrap_or(false);
+                    let now = std::time::SystemTime::now();
+                    let uptime = match snapshot.as_ref().and_then(model::uptime_seconds) {
+                        Some(secs) => Some(secs),
+                        None if running => {
+                            let need = shared.uptime_shown_at.is_none_or(|at| {
+                                now.duration_since(at).unwrap_or_default().as_secs() >= 30
+                            });
+                            if need {
+                                shared.uptime_shown_at = Some(now);
+                                let base = fixture["uptime_sec"].as_u64().unwrap_or(0);
+                                let elapsed = shared
+                                    .snapshot_at
+                                    .map(|at| now.duration_since(at).unwrap_or_default().as_secs())
+                                    .unwrap_or(0);
+                                shared.s02_uptime = Some(base + elapsed);
+                            }
+                            shared.s02_uptime
+                        }
+                        None => {
+                            shared.s02_uptime = None;
+                            shared.uptime_shown_at = None;
+                            None
+                        }
+                    };
+                    let data = model::screen_02(
+                        snapshot.as_ref(),
+                        &fixture,
+                        shared.screen02_pending.as_deref(),
+                        uptime,
+                    );
+                    apply_screen_02(&ui, &data);
+                    ui.set_s02_capture(
+                        shared
+                            .data
+                            .get("settings.get")
+                            .and_then(|settings| settings["capture"].as_str().map(str::to_string))
+                            .unwrap_or_else(|| {
+                                fixture["capture"].as_str().unwrap_or_default().to_string()
+                            })
+                            .into(),
+                    );
+                    ui.set_s02_vpn_latency(
+                        shared
+                            .data
+                            .get("health.get")
+                            .and_then(|health| health["latency_ms"].as_u64())
+                            .map(|ms| format!("{ms} мс"))
+                            .unwrap_or_else(|| "—".to_string())
+                            .into(),
+                    );
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {
