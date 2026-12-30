@@ -203,6 +203,12 @@ pub struct Shared {
     /// запуска; видимость ставит проверка `first_run`, отметка пишется
     /// в `ui-first-run.json`; сетевых команд нет.
     pub welcome: model::WelcomeState,
+    /// Диалог «Выйти из Bypass Tray?» (ТЗ R30): видимость, фаза запроса
+    /// остановки и баннер; «Остановить и выйти» шлёт `StopSession`.
+    pub exit: model::ExitDialog,
+    /// Запрос выхода приложения (ТЗ R30): «Выйти» либо Ack `Applied`
+    /// остановки; поток Slint гасит цикл событий по этому флагу.
+    pub quit_pending: bool,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -294,6 +300,10 @@ async fn client_peek(
                     ServerMessage::Ack { id, result } => {
                         let kind = shared.lock().unwrap().pending.remove(&id)
                             .unwrap_or_default();
+                        // Ack StopSession при открытом диалоге выхода (ТЗ R30).
+                        if kind == "StopSession" {
+                            apply_stop_ack(&mut shared.lock().unwrap(), &result);
+                        }
                         // Ack ApplyProfile снимает блокировку «Применить»
                         // на экране 03 (успех или отказ — команда закрыта).
                         if kind == "ApplyProfile" {
@@ -537,6 +547,23 @@ async fn drain_intents(
     }
 }
 
+/// Применить Ack `StopSession` к состоянию диалога выхода (ТЗ R30): только
+/// когда диалог открыт и ждёт подтверждения (`Stopping`) — `Applied` закрывает
+/// диалог и запрашивает выход приложения; иное — `StopFailed`, диалог
+/// остаётся открытым.
+pub fn apply_stop_ack(shared: &mut Shared, outcome: &Outcome) {
+    if shared.exit.phase != model::ExitPhase::Stopping {
+        return;
+    }
+    match outcome {
+        Outcome::Applied { .. } => {
+            model::exit_ack_applied(&mut shared.exit);
+            shared.quit_pending = true;
+        }
+        _ => model::exit_ack_failed(&mut shared.exit),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,5 +635,51 @@ mod tests {
         let mut empty = Shared::new();
         empty.snapshot = shared.snapshot.clone();
         assert_eq!(empty.ui_model().core_version, "");
+    }
+
+    /// Диалог выхода (ТЗ R30): стоп + Ack Applied → диалог закрыт, выход
+    /// запрошен; ошибка → StopFailed, диалог открыт, выхода нет.
+    #[test]
+    fn stop_ack_applied_closes_exit_dialog() {
+        let mut shared = Shared::new();
+        shared.exit = model::exit_open();
+        assert!(model::exit_stop_and_exit(&mut shared.exit));
+        apply_stop_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.exit.open);
+        assert!(shared.quit_pending);
+    }
+
+    #[test]
+    fn stop_ack_failed_keeps_exit_dialog_open() {
+        let mut shared = Shared::new();
+        shared.exit = model::exit_open();
+        model::exit_stop_and_exit(&mut shared.exit);
+        apply_stop_ack(
+            &mut shared,
+            &Outcome::Failed {
+                kind: "timeout".to_string(),
+                message: "ядро не ответило".to_string(),
+            },
+        );
+        assert!(shared.exit.open);
+        assert_eq!(shared.exit.phase, model::ExitPhase::StopFailed);
+        assert_eq!(shared.exit.message, model::EXIT_STOP_NOT_CONFIRMED);
+        assert!(!shared.quit_pending);
+    }
+
+    /// Ack StopSession вне фазы Stopping (диалог закрыт или не ждёт) —
+    /// без эффекта: выход не запрашивается.
+    #[test]
+    fn stop_ack_ignored_outside_stopping() {
+        let mut shared = Shared::new();
+        apply_stop_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(!shared.quit_pending);
+        shared.exit = model::exit_open();
+        apply_stop_ack(&mut shared, &Outcome::Applied { value: Value::Null });
+        assert!(
+            !shared.quit_pending,
+            "Ack без фазы Stopping не закрывает диалог"
+        );
+        assert!(shared.exit.open);
     }
 }

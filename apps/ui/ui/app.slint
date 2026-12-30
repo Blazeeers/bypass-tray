@@ -7205,6 +7205,123 @@ component WelcomeDialog inherits Rectangle {
     }
 }
 
+// Диалог «Выйти из Bypass Tray?» (ТЗ R30, эталон 34.png): поверх затемнённого
+// экрана; опасное действие не по умолчанию — все кнопки outlined, «Отмена»
+// ничего не подтверждает; клик по фону не закрывает.
+component ExitDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    // 0 — ожидание, 1 — остановка в полёте, 2 — остановка не подтверждена.
+    in property <int> phase: 0;
+    in property <string> message: "";
+    callback leave();
+    callback stop-and-exit();
+    callback cancel();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc закрывает верхний слой — диалог выхода (ТЗ R30/A3); фокус
+    // Scope получает кликом по диалогу (focus-on-click по умолчанию).
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.cancel();
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону не подтверждает действие.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 34.png (~550 DIP); в ТЗ R30 указано
+                // ~410 — расхождение в пользу эталона (как в R29/33).
+                width: 550px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Выйти из Bypass Tray?";
+                VerticalLayout {
+                    spacing: 0;
+                    // Заголовок 19 Semibold.
+                    VerticalLayout {
+                        padding-bottom: 12px;
+                        Text {
+                            text: "Выйти из Bypass Tray?";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                    }
+                    // Строка 1: «Оставить подключение» + outlined «Выйти».
+                    Row {
+                        dark: root.dark;
+                        title: "Оставить подключение";
+                        subtitle: "Закроется только приложение";
+                        subtitle-size: 13px;
+                        ActionButton {
+                            text: "Выйти";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            blocked: root.phase == 1;
+                            clicked => { root.leave(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    // Строка 2: «Остановить сеанс» + outlined «Остановить и
+                    // выйти»; во время ожидания — «Останавливаем…» и блок.
+                    Row {
+                        dark: root.dark;
+                        title: "Остановить сеанс";
+                        subtitle: "После подтверждения ядра";
+                        subtitle-size: 13px;
+                        ActionButton {
+                            text: root.phase == 1 ? "Останавливаем…" : "Остановить и выйти";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            blocked: root.phase == 1;
+                            clicked => { root.stop-and-exit(); }
+                        }
+                    }
+                    Divider { dark: root.dark; }
+                    // Баннер «Ядро не подтвердило остановку. Выход отложен.»
+                    if root.message != "" : VerticalLayout {
+                        padding-top: 12px;
+                        Text {
+                            text: root.message;
+                            color: dark ? Palette.dark-warning : Palette.light-warning;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    // Низ: справа outlined «Отмена».
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: LayoutAlignment.end;
+                        ActionButton {
+                            text: "Отмена";
+                            dark: root.dark;
+                            outlined: true;
+                            btn-height: 36px;
+                            clicked => { root.cancel(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -7342,6 +7459,10 @@ export component AppShell inherits Window {
     in property <string> welcome-change: "";
     in property <string> welcome-later: "";
     in property <string> welcome-open: "";
+    // Диалог «Выйти из Bypass Tray?» (ТЗ R30).
+    in property <bool> exit-visible: false;
+    in property <int> exit-phase: 0;
+    in property <string> exit-message: "";
     // Экран 04 «Автоматика».
     in property <bool> show-04: false;
     in property <int> s04-chose: 0;
@@ -7546,6 +7667,9 @@ export component AppShell inherits Window {
     callback welcome-autostart-toggled();
     callback welcome-picker-picked(int);
     callback welcome-picker-closed();
+    callback exit-leave();
+    callback exit-stop();
+    callback exit-cancel();
     callback s04-chose-picked(int);
     callback s04-fallback-toggled();
     callback s04-ask-toggled();
@@ -8314,5 +8438,15 @@ export component AppShell inherits Window {
         toggle-autostart => { root.welcome-autostart-toggled(); }
         picker-pick(idx) => { root.welcome-picker-picked(idx); }
         picker-close => { root.welcome-picker-closed(); }
+    }
+    // Экран 34 (ТЗ R30): поверх всех слоёв — диалог выхода.
+    ExitDialog {
+        dark: root.dark;
+        open: root.exit-visible;
+        phase: root.exit-phase;
+        message: root.exit-message;
+        leave => { root.exit-leave(); }
+        stop-and-exit => { root.exit-stop(); }
+        cancel => { root.exit-cancel(); }
     }
 }

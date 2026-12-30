@@ -3326,6 +3326,102 @@ pub fn welcome_pick_profile(state: &mut WelcomeState, index: usize) {
     state.profile_picker_open = false;
 }
 
+/// Фаза диалога выхода (ТЗ R30): ожидание, остановка в полёте, остановка
+/// не подтверждена.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitPhase {
+    Idle,
+    Stopping,
+    StopFailed,
+}
+
+impl ExitPhase {
+    /// Индекс фазы для свойства Slint.
+    pub fn index(self) -> i32 {
+        match self {
+            ExitPhase::Idle => 0,
+            ExitPhase::Stopping => 1,
+            ExitPhase::StopFailed => 2,
+        }
+    }
+}
+
+/// Баннер, когда ядро не подтвердило остановку (ТЗ R30).
+pub const EXIT_STOP_NOT_CONFIRMED: &str = "Ядро не подтвердило остановку. Выход отложен.";
+
+/// Состояние диалога «Выйти из Bypass Tray?» (ТЗ R30): видимость, фаза
+/// запроса остановки, текст баннера. Опасное действие не по умолчанию:
+/// все кнопки outlined, «Отмена» ничего не подтверждает.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitDialog {
+    pub open: bool,
+    pub phase: ExitPhase,
+    pub message: String,
+}
+
+impl Default for ExitDialog {
+    fn default() -> Self {
+        Self {
+            open: false,
+            phase: ExitPhase::Idle,
+            message: String::new(),
+        }
+    }
+}
+
+/// Открыть диалог (запрос закрытия окна / команда «Выход»).
+pub fn exit_open() -> ExitDialog {
+    ExitDialog {
+        open: true,
+        ..Default::default()
+    }
+}
+
+/// «Отмена»/Esc: закрыть диалог; во время ожидания подтверждения остановки
+/// — игнорировать (возврат false).
+pub fn exit_cancel(state: &mut ExitDialog) -> bool {
+    if state.phase == ExitPhase::Stopping {
+        return false;
+    }
+    *state = ExitDialog::default();
+    true
+}
+
+/// «Выйти»: оставить подключение — закрыть диалог и запросить выход
+/// приложения без остановки сеанса (ядро продолжает работать).
+pub fn exit_leave(state: &mut ExitDialog) -> bool {
+    if !state.open || state.phase == ExitPhase::Stopping {
+        return false;
+    }
+    state.open = false;
+    true
+}
+
+/// «Остановить и выйти»: запросить остановку; во время ожидания повторный
+/// клик игнорируется (кнопка заблокирована «Останавливаем…»); после
+/// StopFailed повтор возможен.
+pub fn exit_stop_and_exit(state: &mut ExitDialog) -> bool {
+    if !state.open || state.phase == ExitPhase::Stopping {
+        return false;
+    }
+    state.phase = ExitPhase::Stopping;
+    state.message.clear();
+    true
+}
+
+/// Ack `Applied` остановки: выход подтверждён — диалог закрыт (вызывающий
+/// завершает приложение).
+pub fn exit_ack_applied(state: &mut ExitDialog) {
+    *state = ExitDialog::default();
+}
+
+/// Ack с ошибкой/OutcomeUnknown: диалог остаётся открытым, баннер
+/// «Выход отложен».
+pub fn exit_ack_failed(state: &mut ExitDialog) {
+    state.phase = ExitPhase::StopFailed;
+    state.message = EXIT_STOP_NOT_CONFIRMED.to_string();
+}
+
 /// Проверка черновика (START.md A4): пустое имя, дубликат имени/домена,
 /// отсутствие путей (в том числе у «Авто»), «Другие назначения» не последняя.
 pub fn validate_rules(rules: &[RuleItem]) -> Vec<RuleIssue> {
@@ -5203,5 +5299,65 @@ mod tests {
         assert!(!state.profile_picker_open);
         welcome_pick_profile(&mut state, 99);
         assert_eq!(state.profile_name, "Игровой");
+    }
+
+    /// Диалог выхода (ТЗ R30): «Отмена» закрывает, «Выйти» закрывает без
+    /// остановки; закрытый диалог действия игнорирует.
+    #[test]
+    fn exit_dialog_cancel_and_leave() {
+        let mut state = exit_open();
+        assert!(state.open);
+        assert_eq!(state.phase, ExitPhase::Idle);
+        assert!(exit_leave(&mut state));
+        assert!(!state.open);
+        let mut state = exit_open();
+        assert!(exit_cancel(&mut state));
+        assert!(!state.open);
+        let mut closed = ExitDialog::default();
+        assert!(!exit_leave(&mut closed));
+        assert!(!exit_stop_and_exit(&mut closed));
+    }
+
+    /// «Остановить и выйти»: фаза Stopping блокирует повторный клик и
+    /// отмену; Ack Applied закрывает диалог.
+    #[test]
+    fn exit_stop_blocks_repeat_until_ack() {
+        let mut state = exit_open();
+        assert!(exit_stop_and_exit(&mut state));
+        assert_eq!(state.phase, ExitPhase::Stopping);
+        assert!(
+            !exit_stop_and_exit(&mut state),
+            "повторный клик игнорируется"
+        );
+        assert!(
+            !exit_cancel(&mut state),
+            "отмена во время ожидания игнорируется"
+        );
+        exit_ack_applied(&mut state);
+        assert!(!state.open);
+        assert_eq!(state.phase, ExitPhase::Idle);
+    }
+
+    /// Ошибка Ack: диалог остаётся открытым с баннером «Выход отложен»;
+    /// после ошибки повторный запрос остановки возможен.
+    #[test]
+    fn exit_ack_failed_keeps_dialog_open() {
+        let mut state = exit_open();
+        exit_stop_and_exit(&mut state);
+        exit_ack_failed(&mut state);
+        assert!(state.open);
+        assert_eq!(state.phase, ExitPhase::StopFailed);
+        assert_eq!(state.message, EXIT_STOP_NOT_CONFIRMED);
+        assert!(exit_stop_and_exit(&mut state));
+        assert_eq!(state.phase, ExitPhase::Stopping);
+        assert!(state.message.is_empty());
+    }
+
+    /// Индекс фазы для Slint: Idle/Stopping/StopFailed → 0/1/2.
+    #[test]
+    fn exit_phase_index() {
+        assert_eq!(ExitPhase::Idle.index(), 0);
+        assert_eq!(ExitPhase::Stopping.index(), 1);
+        assert_eq!(ExitPhase::StopFailed.index(), 2);
     }
 }

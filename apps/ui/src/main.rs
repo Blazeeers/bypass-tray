@@ -1566,6 +1566,36 @@ fn main() {
     ui.on_welcome_picker_closed(move || {
         shared_welcome.lock().unwrap().welcome.profile_picker_open = false;
     });
+    // Диалог выхода (ТЗ R30): запрос закрытия окна (крестик / Alt+F4)
+    // открывает диалог вместо выхода; «Выйти» завершает процесс UI (сеанс
+    // и ядро остаются), «Остановить и выйти» шлёт StopSession и ждёт Ack,
+    // «Отмена»/Esc закрывает диалог.
+    let shared_exit = Arc::clone(&shared);
+    window.on_close_requested(move || {
+        let mut shared = shared_exit.lock().unwrap();
+        if !shared.exit.open {
+            shared.exit = model::exit_open();
+        }
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    let shared_exit = Arc::clone(&shared);
+    ui.on_exit_leave(move || {
+        let mut shared = shared_exit.lock().unwrap();
+        if model::exit_leave(&mut shared.exit) {
+            shared.quit_pending = true;
+        }
+    });
+    let shared_exit = Arc::clone(&shared);
+    ui.on_exit_stop(move || {
+        let mut shared = shared_exit.lock().unwrap();
+        if model::exit_stop_and_exit(&mut shared.exit) {
+            shared.queue.push_back(QueuedIntent::StopSession);
+        }
+    });
+    let shared_exit = Arc::clone(&shared);
+    ui.on_exit_cancel(move || {
+        model::exit_cancel(&mut shared_exit.lock().unwrap().exit);
+    });
     let ui_weak = ui.as_weak();
     ui.on_disable_bypasses(move || {
         if let Some(ui) = ui_weak.upgrade() {
@@ -2151,6 +2181,11 @@ fn main() {
             if slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak.upgrade() else { return };
                 let mut shared = shared_poll.lock().unwrap();
+                // Запрос выхода (ТЗ R30): «Выйти» либо Ack Applied остановки.
+                if shared.quit_pending {
+                    let _ = slint::quit_event_loop();
+                    return;
+                }
                 let ui_model = shared.ui_model();
                 let snapshot = shared.snapshot.clone();
                 // Блокировка «Подключить» снимается при изменении сеанса.
@@ -2192,6 +2227,10 @@ fn main() {
                 ui.set_welcome_autostart(shared.welcome.autostart);
                 ui.set_welcome_profile_name(shared.welcome.profile_name.clone().into());
                 ui.set_welcome_picker_open(shared.welcome.profile_picker_open);
+                // Диалог выхода (ТЗ R30): видимость, фаза, баннер.
+                ui.set_exit_visible(shared.exit.open);
+                ui.set_exit_phase(shared.exit.phase.index());
+                ui.set_exit_message(shared.exit.message.clone().into());
                 // Навигация (R8): вкладки раздела и экран.
                 let nav = &shared.nav;
                 ui.set_current_section(nav.section as i32);
