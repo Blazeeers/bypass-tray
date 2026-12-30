@@ -30,7 +30,7 @@ const SETTLE_MS: u64 = 1000;
 pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
     if !matches!(
         spec.target.as_str(),
-        "shell" | "components" | "01" | "02" | "03" | "04" | "40" | "14" | "18"
+        "shell" | "components" | "01" | "02" | "03" | "04" | "05" | "40" | "14" | "18"
     ) {
         eprintln!("capture: screen {} not implemented", spec.target);
         return 2;
@@ -242,6 +242,15 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_04(&ui, &data);
             ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
         }
+        "05" => {
+            nav.set_section(1);
+            nav.set_tab(2);
+            ui.set_show_05(true);
+            let rows = model::screen_05_rows();
+            let data = model::screen_05_data(&rows, "", model::SCREEN05_DEFAULT_SELECTED, true);
+            crate::apply_screen_05(&ui, &data);
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         "40" => {
             nav.set_section(0);
             let snapshot = fixtures::snapshot_stopped();
@@ -310,7 +319,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
                 });
             });
         }
-        "01" | "02" | "03" | "04" | "40" | "14" | "18" => {
+        "01" | "02" | "03" | "04" | "05" | "40" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window
@@ -484,7 +493,7 @@ mod tests {
         let args = crate::args::parse([
             "ui.exe".into(),
             "--capture".into(),
-            "05".into(),
+            "99".into(),
             "--out".into(),
             "x.png".into(),
         ])

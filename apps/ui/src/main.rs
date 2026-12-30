@@ -185,6 +185,29 @@ pub fn apply_screen_04(ui: &AppShell, data: &model::Screen04Data) {
     ui.set_s04_stale(data.stale);
 }
 
+/// Данные экрана 05 из модели в свойства Slint (capture и опрос).
+pub fn apply_screen_05(ui: &AppShell, data: &model::Screen05Data) {
+    let titles: Vec<slint::SharedString> = data
+        .visible
+        .iter()
+        .map(|row| row.title.clone().into())
+        .collect();
+    ui.set_s05_visible_titles(slint::ModelRc::from(titles.as_slice()));
+    let subtitles: Vec<slint::SharedString> = data
+        .visible
+        .iter()
+        .map(|row| row.subtitle.clone().into())
+        .collect();
+    ui.set_s05_visible_subtitles(slint::ModelRc::from(subtitles.as_slice()));
+    let actions: Vec<slint::SharedString> =
+        data.visible.iter().map(|row| row.action().into()).collect();
+    ui.set_s05_visible_actions(slint::ModelRc::from(actions.as_slice()));
+    ui.set_s05_selected(data.selected as i32);
+    ui.set_s05_selected_title(data.selected_title.clone().into());
+    ui.set_s05_selected_address(data.selected_address.clone().into());
+    ui.set_s05_show_on_scheme(data.show_on_scheme);
+}
+
 fn main() {
     let args = match args::parse(std::env::args_os()) {
         Ok(args) => args,
@@ -591,6 +614,74 @@ fn main() {
         shared_s04.lock().unwrap().toast = "Скоро".to_string();
     });
 
+    // Экран 05 (ТЗ R13): поиск, выбор строки, мини-меню действия, переключатель.
+    let shared_s05 = Arc::clone(&shared);
+    ui.on_s05_search_changed(move |text| {
+        shared_s05.lock().unwrap().screen05_filter = text.to_string();
+    });
+    let shared_s05 = Arc::clone(&shared);
+    ui.on_s05_row_picked(move |index| {
+        let mut shared = shared_s05.lock().unwrap();
+        // Индекс клика — в видимом списке; выбор храним в полном.
+        let visible = model::screen_05_filter(&shared.screen05_rows, &shared.screen05_filter);
+        if let Some(row) = visible.get(index.max(0) as usize)
+            && let Some(full) = shared.screen05_rows.iter().position(|r| r.id == row.id)
+        {
+            shared.screen05_selected = full;
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_s05 = Arc::clone(&shared);
+    ui.on_s05_action_picked(move |index| {
+        // Клик по чипу: мини-меню применимых действий строки.
+        let mut shared = shared_s05.lock().unwrap();
+        let visible = model::screen_05_filter(&shared.screen05_rows, &shared.screen05_filter);
+        let Some(row) = visible.get(index.max(0) as usize) else {
+            return;
+        };
+        shared.screen05_menu = shared.screen05_rows.iter().position(|r| r.id == row.id);
+        let Some(full) = shared.screen05_menu else {
+            return;
+        };
+        let actions: Vec<slint::SharedString> = shared.screen05_rows[full]
+            .actions
+            .iter()
+            .map(|action| action.as_str().into())
+            .collect();
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s05_menu_title(shared.screen05_rows[full].title.clone().into());
+            ui.set_s05_menu_actions(slint::ModelRc::from(actions.as_slice()));
+            ui.set_s05_menu_open(true);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_s05 = Arc::clone(&shared);
+    ui.on_s05_menu_chosen(move |index| {
+        let mut shared = shared_s05.lock().unwrap();
+        if let Some(full) = shared.screen05_menu
+            && model::screen_05_set_action(&mut shared.screen05_rows, full, index.max(0) as usize)
+        {
+            shared.toast = "Изменение применится после сохранения".to_string();
+        }
+        shared.screen05_menu = None;
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s05_menu_open(false);
+        }
+    });
+    let ui_weak = ui.as_weak();
+    let shared_s05 = Arc::clone(&shared);
+    ui.on_s05_menu_close(move || {
+        shared_s05.lock().unwrap().screen05_menu = None;
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_s05_menu_open(false);
+        }
+    });
+    let shared_s05 = Arc::clone(&shared);
+    ui.on_s05_toggle_scheme(move || {
+        let mut shared = shared_s05.lock().unwrap();
+        shared.screen05_show_on_scheme = !shared.screen05_show_on_scheme;
+    });
+
     // «Версия» ядра (экран 18): из кэша core.hello, иначе «недоступно».
     let shared_version = Arc::clone(&shared);
     ui.on_core_version_request(move || {
@@ -649,12 +740,15 @@ fn main() {
                     .map(|value| model::screen_40(&value["link"], &value["session"]))
                     .unwrap_or(false);
                 let screen = nav.screen();
-                let (show40, show14, show18, show01, show02, show03, show04, stub) =
+                let (show40, show14, show18, show01, show02, show03, show04, show05, stub) =
                     match nav.stub.clone() {
-                        Some(stub) => (false, false, false, false, false, false, false, stub),
+                        Some(stub) => {
+                            (false, false, false, false, false, false, false, false, stub)
+                        }
                         None => match screen {
                             "40" => (
                                 show_40,
+                                false,
                                 false,
                                 false,
                                 false,
@@ -677,6 +771,7 @@ fn main() {
                                         false,
                                         false,
                                         false,
+                                        false,
                                         String::new(),
                                     )
                                 } else if show_40 {
@@ -688,10 +783,12 @@ fn main() {
                                         false,
                                         false,
                                         false,
+                                        false,
                                         String::new(),
                                     )
                                 } else {
                                     (
+                                        false,
                                         false,
                                         false,
                                         false,
@@ -713,6 +810,7 @@ fn main() {
                                 true,
                                 false,
                                 false,
+                                false,
                                 String::new(),
                             ),
                             "03" => (
@@ -723,9 +821,22 @@ fn main() {
                                 false,
                                 true,
                                 false,
+                                false,
                                 String::new(),
                             ),
                             "04" => (
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                true,
+                                false,
+                                String::new(),
+                            ),
+                            "05" => (
+                                false,
                                 false,
                                 false,
                                 false,
@@ -743,6 +854,7 @@ fn main() {
                                 false,
                                 false,
                                 false,
+                                false,
                                 String::new(),
                             ),
                             "18" => (
@@ -753,9 +865,11 @@ fn main() {
                                 false,
                                 false,
                                 false,
+                                false,
                                 String::new(),
                             ),
                             _ => (
+                                false,
                                 false,
                                 false,
                                 false,
@@ -773,6 +887,7 @@ fn main() {
                 ui.set_show_02(show02);
                 ui.set_show_03(show03);
                 ui.set_show_04(show04);
+                ui.set_show_05(show05);
                 ui.set_stub_title(stub.into());
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
                 // — локальный выбор поверх снимка.
@@ -894,6 +1009,17 @@ fn main() {
                         shared.screen04_stale,
                     );
                     apply_screen_04(&ui, &data04);
+                }
+                // Данные экрана 05: строки и выбор — локальные (FIXTURE),
+                // реальных методов списка сервисов в контракте нет.
+                if show05 {
+                    let data05 = model::screen_05_data(
+                        &shared.screen05_rows,
+                        &shared.screen05_filter,
+                        shared.screen05_selected,
+                        shared.screen05_show_on_scheme,
+                    );
+                    apply_screen_05(&ui, &data05);
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 if let Some(value) = snapshot.as_ref() {

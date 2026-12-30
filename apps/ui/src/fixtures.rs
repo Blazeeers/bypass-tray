@@ -134,6 +134,29 @@ pub fn profiles03() -> Value {
     })
 }
 
+/// Данные экрана 05 «Сервисы» (FIXTURE, ТЗ R13): список правил профиля с
+/// сервисами, применимыми действиями (порядок как в мини-меню эталона) и
+/// адресом для правой панели. Реальных методов для списка сервисов в
+/// контракте нет (`routing.state` отдаёт только число правил) — источник
+/// только здесь.
+pub fn screen_05() -> Value {
+    json!({
+        "rules": [
+            {"id": "youtube", "title": "YouTube", "subtitle": "Видео · из каталога",
+             "actions": ["Автоматически", "Напрямую", "Только VPN"], "action_idx": 0},
+            {"id": "discord", "title": "Discord", "subtitle": "Голос и чат",
+             "actions": ["Автоматически", "Напрямую", "Только VPN"], "action_idx": 0},
+            {"id": "telegram", "title": "Telegram", "subtitle": "Мессенджер",
+             "actions": ["Мост Telegram", "Автоматически", "Напрямую", "Только VPN"], "action_idx": 0},
+            {"id": "work-portal", "title": "Рабочий портал", "subtitle": "Моё правило",
+             "address": "portal.example.org",
+             "actions": ["Только VPN", "Автоматически", "Напрямую"], "action_idx": 0},
+            {"id": "steam", "title": "Steam", "subtitle": "Игровой сервис",
+             "actions": ["Напрямую", "Автоматически", "Только VPN"], "action_idx": 0}
+        ]
+    })
+}
+
 /// Данные экрана 04 «Автоматика» (FIXTURE, ТЗ R12): значения переключателей
 /// по умолчанию, варианты чипов «Проверки» и «Неизвестные сайты» и текст
 /// инфоплашки. Реальных методов для чипов в контракте нет — источник только
@@ -391,6 +414,33 @@ mod tests {
         assert_eq!(screen_02(), screen_02());
         assert_eq!(profiles03(), profiles03());
         assert_eq!(screen_04(), screen_04());
+        assert_eq!(screen_05(), screen_05());
+    }
+
+    /// Фикстура экрана 05: пять правил в порядке эталона, у каждого
+    /// название/подпись/список действий; у «Рабочего портала» есть адрес.
+    #[test]
+    fn screen_05_fixture_values() {
+        let fixture = screen_05();
+        let rules = fixture["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 5);
+        let titles: Vec<&str> = rules
+            .iter()
+            .map(|rule| rule["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            titles,
+            ["YouTube", "Discord", "Telegram", "Рабочий портал", "Steam"]
+        );
+        for rule in rules {
+            assert!(rule["subtitle"].as_str().unwrap().len() > 2);
+            let actions = rule["actions"].as_array().unwrap();
+            assert!(!actions.is_empty());
+            assert!(rule["action_idx"].as_u64().unwrap() < actions.len() as u64);
+        }
+        // У Telegram первое действие — «Мост Telegram» (эталон).
+        assert_eq!(rules[2]["actions"][0], json!("Мост Telegram"));
+        assert_eq!(rules[3]["address"], json!("portal.example.org"));
     }
 
     /// Фикстура экрана 04: чипы по три/четыре варианта, значения по

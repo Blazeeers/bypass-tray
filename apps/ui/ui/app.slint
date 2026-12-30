@@ -4,6 +4,7 @@
 // Компоненты дизайн-системы — в components.slint (R6).
 import { Palette } from "palette.slint";
 import { ActionButton, Modal, StatusChip, StateBanner } from "components.slint";
+import { LineEdit } from "std-widgets.slint";
 
 // Логотип: две связанные окружности-кольца (акцент).
 component Logo inherits Rectangle {
@@ -2222,6 +2223,262 @@ component Screen04 inherits Rectangle {
     }
 }
 
+// Экран 05 «Сервисы» (ТЗ R13): заголовок с кнопками «+ Программа» и
+// «+ Добавить сайт», две колонки (левая — «Правила профиля» с поиском и
+// списком строк, правая — карточка выбранного сервиса с адресом, действиями
+// и переключателем «Показывать на схеме»).
+component Screen05 inherits Rectangle {
+    in property <bool> dark;
+    in property <[string]> visible-titles;
+    in property <[string]> visible-subtitles;
+    in property <[string]> visible-actions;
+    in property <int> selected;
+    in property <string> selected-title;
+    in property <string> selected-address;
+    in property <bool> show-on-scheme;
+    callback search-changed(string);
+    callback row-picked(int);
+    callback action-picked(int);
+    callback toggle-scheme();
+    callback soon();
+    VerticalLayout {
+        padding-top: 28px;
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 40px;
+        spacing: 24px;
+        // Заголовок и кнопки.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: LayoutAlignment.space-between;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Сервисы";
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Настройте способ подключения к сайту, программе или игре.";
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 14px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: LayoutAlignment.center;
+                ActionButton {
+                    text: "+ Программа";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    clicked => { root.soon(); }
+                }
+                ActionButton {
+                    text: "+ Добавить сайт";
+                    dark: root.dark;
+                    primary: true;
+                    btn-height: 36px;
+                    clicked => { root.soon(); }
+                }
+            }
+        }
+        // Две колонки: левая «Правила профиля», правая — карточка сервиса.
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 0;
+            // Левая колонка: панель «Правила профиля».
+            PanelBox {
+                dark: root.dark;
+                width: (root.width - 100px) * 2 / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0;
+                    Text {
+                        text: "Правила профиля";
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 18px;
+                        font-weight: 600;
+                    }
+                    Rectangle { height: 6px; }
+                    // Поиск.
+                    Text {
+                        text: "Поиск";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 12px;
+                    }
+                    Rectangle { height: 4px; }
+                    Rectangle {
+                        height: 40px;
+                        border-radius: Palette.radius-control;
+                        background: dark ? Palette.dark-inset : Palette.light-inset;
+                        border-width: Palette.border-width;
+                        border-color: dark ? Palette.dark-border : Palette.light-border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            alignment: LayoutAlignment.start;
+                            search-input := LineEdit {
+                                placeholder-text: "Название, домен или программа";
+                                font-family: "Segoe UI";
+                                font-size: 14px;
+                                edited => { root.search-changed(search-input.text); }
+                            }
+                        }
+                    }
+                    Rectangle { height: 12px; }
+                    // Список строк.
+                    VerticalLayout {
+                        spacing: 0;
+                        for r[idx] in root.visible-titles : Rectangle {
+                            height: 64px;
+                            background: idx == root.selected
+                                ? (dark ? Palette.dark-inset : Palette.light-inset)
+                                : Colors.transparent;
+                            TouchArea {
+                                clicked => { root.row-picked(idx); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 16px;
+                                alignment: LayoutAlignment.space-between;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    alignment: LayoutAlignment.center;
+                                    Text {
+                                        text: r;
+                                        color: dark ? Palette.dark-text : Palette.light-text;
+                                        font-family: "Segoe UI";
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: root.visible-subtitles[idx];
+                                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                        font-family: "Segoe UI";
+                                        font-size: 12px;
+                                    }
+                                }
+                                ActionButton {
+                                    text: root.visible-actions[idx] + " ▼";
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 32px;
+                                    clicked => { root.action-picked(idx); }
+                                }
+                            }
+                            if idx < root.visible-titles.length - 1 : Divider { dark: root.dark; }
+                        }
+                        // Пустой результат поиска.
+                        if root.visible-titles.length == 0 : Text {
+                            text: "Ничего не найдено";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            padding: 16px;
+                        }
+                    }
+                }
+            }
+            // Правая колонка: карточка выбранного сервиса.
+            VerticalLayout {
+                width: (root.width - 100px) / 3;
+                horizontal-stretch: 0;
+                vertical-stretch: 0;
+                spacing: 20px;
+                PanelBox {
+                    dark: root.dark;
+                    VerticalLayout {
+                        spacing: 0;
+                        Text {
+                            text: root.selected-title;
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 18px;
+                            font-weight: 600;
+                        }
+                        Rectangle { height: 6px; }
+                        // Адрес.
+                        Row02 {
+                            dark: root.dark;
+                            title: "Адрес";
+                            subtitle: root.selected-address;
+                            ActionButton {
+                                text: "Изменить";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 32px;
+                                clicked => { root.soon(); }
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        // Если VPN недоступен.
+                        Row02 {
+                            dark: root.dark;
+                            title: "Если VPN недоступен";
+                            subtitle: "Остановить подключение";
+                            Text {
+                                text: "Строго";
+                                color: dark ? Palette.dark-accent : Palette.light-accent;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        // Показывать на схеме.
+                        Row02 {
+                            dark: root.dark;
+                            title: "Показывать на схеме";
+                            subtitle: "";
+                            Toggle {
+                                dark: root.dark;
+                                on: root.show-on-scheme;
+                                toggled => { root.toggle-scheme(); }
+                            }
+                        }
+                    }
+                }
+                // Кнопка «Открыть правило →».
+                Rectangle {
+                    height: Palette.field-height;
+                    border-radius: Palette.radius-control;
+                    background: dark ? Palette.dark-panel : Palette.light-panel;
+                    border-width: Palette.border-width;
+                    border-color: dark ? Palette.dark-border : Palette.light-border;
+                    Text {
+                        text: "Открыть правило →";
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        clicked => { root.soon(); }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        // Спейсер: остаток высоты — сюда.
+        Rectangle {
+            vertical-stretch: 1;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
 export component AppShell inherits Window {
     in property <bool> dark: true;
     // Идентификатор экрана для capture-режима (R6); по умолчанию — оболочка.
@@ -2304,6 +2561,19 @@ export component AppShell inherits Window {
     in property <bool> s04-save-enabled: false;
     in property <bool> s04-reset-enabled: false;
     in property <bool> s04-stale: false;
+    // Экран 05 «Сервисы».
+    in property <bool> show-05: false;
+    in property <[string]> s05-visible-titles: [];
+    in property <[string]> s05-visible-subtitles: [];
+    in property <[string]> s05-visible-actions: [];
+    in property <int> s05-selected: 0;
+    in property <string> s05-selected-title: "";
+    in property <string> s05-selected-address: "";
+    in property <bool> s05-show-on-scheme: true;
+    // Мини-меню выбора действия (экран 05).
+    in property <bool> s05-menu-open: false;
+    in property <string> s05-menu-title: "";
+    in property <[string]> s05-menu-actions: [];
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -2345,6 +2615,12 @@ export component AppShell inherits Window {
     callback s04-save();
     callback s04-reset();
     callback s04-more();
+    callback s05-search-changed(string);
+    callback s05-row-picked(int);
+    callback s05-action-picked(int);
+    callback s05-menu-chosen(int);
+    callback s05-menu-close();
+    callback s05-toggle-scheme();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -2535,7 +2811,22 @@ export component AppShell inherits Window {
                     reset => { root.s04-reset(); }
                     more => { root.s04-more(); }
                 }
-                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 : SectionStub {
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && root.show-05 : Screen05 {
+                    dark: root.dark;
+                    visible-titles: root.s05-visible-titles;
+                    visible-subtitles: root.s05-visible-subtitles;
+                    visible-actions: root.s05-visible-actions;
+                    selected: root.s05-selected;
+                    selected-title: root.s05-selected-title;
+                    selected-address: root.s05-selected-address;
+                    show-on-scheme: root.s05-show-on-scheme;
+                    search-changed(text) => { root.s05-search-changed(text); }
+                    row-picked(idx) => { root.s05-row-picked(idx); }
+                    action-picked(idx) => { root.s05-action-picked(idx); }
+                    toggle-scheme => { root.s05-toggle-scheme(); }
+                    soon => { root.soon(); }
+                }
+                if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 : SectionStub {
                     title: root.stub-title;
                     dark: root.dark;
                 }
@@ -2652,5 +2943,21 @@ export component AppShell inherits Window {
             }
         }
         close-requested => { root.s03-close-modal(); }
+    }
+    // Мини-меню выбора действия (экран 05): кнопки — применимые действия.
+    Modal {
+        title: root.s05-menu-title;
+        button-texts: root.s05-menu-actions;
+        open: root.s05-menu-open;
+        dark: root.dark;
+        Text {
+            text: "Выберите действие для сервиса.";
+            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+            font-family: "Segoe UI";
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        action(idx) => { root.s05-menu-chosen(idx); }
+        close-requested => { root.s05-menu-close(); }
     }
 }

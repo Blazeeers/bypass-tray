@@ -662,6 +662,134 @@ pub fn screen_04_data(
     }
 }
 
+/// Сервис экрана 05 «Сервисы» (ТЗ R13): id, название, подпись, применимые
+/// действия и индекс выбранного (в `actions`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceRow {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub actions: Vec<String>,
+    pub action_idx: usize,
+}
+
+impl ServiceRow {
+    /// Название выбранного действия (для чипа и мини-меню).
+    pub fn action(&self) -> &str {
+        self.actions
+            .get(self.action_idx)
+            .map(String::as_str)
+            .unwrap_or_default()
+    }
+}
+
+/// Данные экрана 05 «Сервисы» для Slint: видимые строки (после фильтра),
+/// выбранная строка и её карточка справа, переключатель «Показывать на схеме».
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen05Data {
+    pub visible: Vec<ServiceRow>,
+    pub selected: usize,
+    pub selected_title: String,
+    pub selected_address: String,
+    pub show_on_scheme: bool,
+}
+
+/// Начальное состояние экрана 05: строки из фикстуры, фильтр пуст, выбран
+/// «Рабочий портал» (как на эталоне), переключатель включён.
+pub fn screen_05_rows() -> Vec<ServiceRow> {
+    crate::fixtures::screen_05()["rules"]
+        .as_array()
+        .map(|rules| {
+            rules
+                .iter()
+                .map(|rule| ServiceRow {
+                    id: rule["id"].as_str().unwrap_or_default().to_string(),
+                    title: rule["title"].as_str().unwrap_or_default().to_string(),
+                    subtitle: rule["subtitle"].as_str().unwrap_or_default().to_string(),
+                    actions: rule["actions"]
+                        .as_array()
+                        .map(|actions| {
+                            actions
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    action_idx: rule["action_idx"].as_u64().unwrap_or(0) as usize,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Начальный выбор экрана 05: «Рабочий портал» (эталон 05.png).
+pub const SCREEN05_DEFAULT_SELECTED: usize = 3;
+
+/// Фильтр строк экрана 05: подстрока в названии или подписи без учёта
+/// регистра (`to_lowercase` — кириллица корректна). Пустой фильтр — все строки.
+pub fn screen_05_filter(rows: &[ServiceRow], filter: &str) -> Vec<ServiceRow> {
+    if filter.is_empty() {
+        return rows.to_vec();
+    }
+    let lower = filter.to_lowercase();
+    rows.iter()
+        .filter(|row| {
+            row.title.to_lowercase().contains(&lower)
+                || row.subtitle.to_lowercase().contains(&lower)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Смена действия строки экрана 05: индекс действия в списке применимых;
+/// вне списка — без изменения. Возвращает признак изменения (для тоста).
+pub fn screen_05_set_action(rows: &mut [ServiceRow], index: usize, action_idx: usize) -> bool {
+    let Some(row) = rows.get_mut(index) else {
+        return false;
+    };
+    if action_idx >= row.actions.len() || action_idx == row.action_idx {
+        return false;
+    }
+    row.action_idx = action_idx;
+    true
+}
+
+/// Адрес сервиса для правой панели: из фикстуры по id (пусто — нет адреса).
+pub fn screen_05_address(rows: &[ServiceRow], index: usize) -> String {
+    let Some(row) = rows.get(index) else {
+        return String::new();
+    };
+    crate::fixtures::screen_05()["rules"]
+        .as_array()
+        .and_then(|rules| {
+            rules.iter().find_map(|rule| {
+                (rule["id"].as_str() == Some(row.id.as_str()))
+                    .then(|| rule["address"].as_str().unwrap_or_default().to_string())
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// Данные экрана 05 для Slint из строк, фильтра и выбора.
+pub fn screen_05_data(
+    rows: &[ServiceRow],
+    filter: &str,
+    selected: usize,
+    show_on_scheme: bool,
+) -> Screen05Data {
+    Screen05Data {
+        visible: screen_05_filter(rows, filter),
+        selected,
+        selected_title: rows
+            .get(selected)
+            .map(|row| row.title.clone())
+            .unwrap_or_default(),
+        selected_address: screen_05_address(rows, selected),
+        show_on_scheme,
+    }
+}
+
 /// Тело `settings.patch` (ТЗ R12/A6): только изменённые ключи относительно
 /// последнего сохранённого состояния — `automation.preset` и изменённые
 /// ключи `automation.overrides`; чипы в контракте не представлены — не шлются.
@@ -1222,6 +1350,56 @@ mod tests {
             ),
             "Настройки изменены в другом месте"
         );
+    }
+
+    /// Экран 05: фильтр по «youtube»/«чат»/пусто; «Ничего не найдено» при
+    /// пустом результате; выбор строки меняет правую панель; смена действия.
+    #[test]
+    fn screen_05_filter_and_selection() {
+        let rows = screen_05_rows();
+        assert_eq!(rows.len(), 5);
+        // Пустой фильтр — все строки.
+        assert_eq!(screen_05_filter(&rows, "").len(), 5);
+        // По «youtube» — только YouTube.
+        let filtered = screen_05_filter(&rows, "youtube");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].title, "YouTube");
+        // По «чат» — Discord (подпись «Голос и чат»).
+        let filtered = screen_05_filter(&rows, "чат");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].title, "Discord");
+        // Ничего не найдено.
+        assert!(screen_05_filter(&rows, "xyz").is_empty());
+        // Выбор строки: «Рабочий портал» (индекс 3) — правая панель с адресом.
+        let data = screen_05_data(&rows, "", 3, true);
+        assert_eq!(data.selected_title, "Рабочий портал");
+        assert_eq!(data.selected_address, "portal.example.org");
+        assert!(data.show_on_scheme);
+        // Выбор другой строки.
+        let data = screen_05_data(&rows, "", 0, false);
+        assert_eq!(data.selected_title, "YouTube");
+        assert_eq!(data.selected_address, "");
+        assert!(!data.show_on_scheme);
+    }
+
+    /// Смена действия: индекс в списке применимых; вне списка — без изменения;
+    /// повторный выбор текущего — без изменения.
+    #[test]
+    fn screen_05_action_change() {
+        let mut rows = screen_05_rows();
+        // YouTube: действия [Автоматически, Напрямую, Только VPN].
+        assert!(screen_05_set_action(&mut rows, 0, 1)); // → Напрямую
+        assert_eq!(rows[0].action(), "Напрямую");
+        // Повторный выбор текущего — без изменения.
+        assert!(!screen_05_set_action(&mut rows, 0, 1));
+        // Вне списка — без изменения.
+        assert!(!screen_05_set_action(&mut rows, 0, 99));
+        // Telegram: первое действие — «Мост Telegram».
+        assert_eq!(rows[2].action(), "Мост Telegram");
+        assert!(screen_05_set_action(&mut rows, 2, 1)); // → Автоматически
+        assert_eq!(rows[2].action(), "Автоматически");
+        // Индекс вне строк — без изменения.
+        assert!(!screen_05_set_action(&mut rows, 99, 0));
     }
 
     #[test]

@@ -119,6 +119,14 @@ pub struct Shared {
     pub screen04_dirty: bool,
     pub screen04_save_pending: bool,
     pub screen04_stale: bool,
+    /// Экран 05 (ТЗ R13): строки сервисов, фильтр поиска, выбранная строка,
+    /// индекс строки в мини-меню действия (None — закрыто) и переключатель
+    /// «Показывать на схеме».
+    pub screen05_rows: Vec<model::ServiceRow>,
+    pub screen05_filter: String,
+    pub screen05_selected: usize,
+    pub screen05_menu: Option<usize>,
+    pub screen05_show_on_scheme: bool,
 }
 
 /// Запрос чтения в полёте: метод и время отправки (тайм-аут — [`QUERY_TIMEOUT`]).
@@ -129,7 +137,12 @@ struct PendingQuery {
 
 impl Shared {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            screen05_rows: model::screen_05_rows(),
+            screen05_selected: model::SCREEN05_DEFAULT_SELECTED,
+            screen05_show_on_scheme: true,
+            ..Default::default()
+        }
     }
 
     /// Модель экрана для Slint-потока.
