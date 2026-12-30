@@ -186,6 +186,188 @@ component Toggle inherits Rectangle {
     }
 }
 
+// Диалог 46 «Обновление ядра» (ТЗ R46, эталон 46.png): поверх затемнённого
+// экрана 17 «Обновления» (~55%). Прогресс — только по подтверждённым ответам
+// ядра; когда общее число этапов неизвестно, бегущая полоса без процента и
+// «N из M» (P8/A2). Клик по фону и Esc ничего не делают: операция не
+// отменяется случайно; «Свернуть» недоступна во время ошибки.
+component UpdateProgressDialog inherits FocusScope {
+    in property <bool> dark;
+    in property <bool> open: false;
+    in property <string> headline;
+    in property <string> stage-caption;
+    in property <string> stage-title;
+    in property <string> session-note;
+    in property <float> percent: -1;
+    in property <bool> indeterminate: false;
+    in property <bool> can-collapse: true;
+    in property <string> error: "";
+    callback collapse();
+    callback retry();
+    callback close-error();
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    // Esc не отменяет операцию: клавиша принимается без действия.
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            return EventResult.accept;
+        }
+        return EventResult.reject;
+    }
+    // Затемнение ~0.55; клик по фону ничего не делает.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.55;
+    }
+    HorizontalLayout {
+        alignment: LayoutAlignment.center;
+        VerticalLayout {
+            alignment: LayoutAlignment.center;
+            Panel {
+                dark: root.dark;
+                // Ширина по эталону 46.png (~545 DIP); в ТЗ R46 указано
+                // ~420 — расхождение в пользу эталона (как в R29–R45).
+                width: 545px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: root.error != "" ? "Обновление не завершено" : "Обновление ядра";
+                VerticalLayout {
+                    spacing: 0;
+                    if root.error == "" : VerticalLayout {
+                        spacing: 12px;
+                        // Заголовок 19 Semibold, подпись 14 вторичным.
+                        Text {
+                            text: "Обновление ядра";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.headline;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                        // Полоса прогресса: трек 5 DIP цвета рамки, заполнение
+                        // акцентом по доле процента; при неизвестном объёме —
+                        // бегущая полоса (Timer + анимация x).
+                        Rectangle {
+                            height: 5px;
+                            border-radius: 3px;
+                            background: dark ? Palette.dark-border : Palette.light-border;
+                            property <length> pos: 0px;
+                            Rectangle {
+                                width: root.indeterminate
+                                    ? parent.width * 0.35
+                                    : (root.percent < 0 ? 0px : parent.width * root.percent / 100);
+                                height: 100%;
+                                border-radius: 3px;
+                                background: dark ? Palette.dark-accent : Palette.light-accent;
+                                x: root.indeterminate ? pos : 0px;
+                                animate x { duration: 700ms; }
+                            }
+                            Timer {
+                                interval: 700ms;
+                                running: root.indeterminate;
+                                triggered => {
+                                    pos = pos > 0px ? 0px : parent.width * 0.65;
+                                }
+                            }
+                        }
+                        // Стадия: 15 Semibold + 13 вторичным; строка «Этап
+                        // N из M» скрыта при неизвестном общем числе.
+                        VerticalLayout {
+                            padding-top: 14px;
+                            spacing: 4px;
+                            if root.stage-caption != "" : Text {
+                                text: root.stage-caption;
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.stage-title;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        VerticalLayout {
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 4px;
+                            Text {
+                                text: "Сеанс";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.session-note;
+                                color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                font-family: "Segoe UI";
+                                font-size: 13px;
+                            }
+                        }
+                        Divider { dark: root.dark; }
+                        // Низ модалки: справа outlined «Свернуть».
+                        HorizontalLayout {
+                            alignment: LayoutAlignment.end;
+                            if root.can-collapse : ActionButton {
+                                text: "Свернуть";
+                                dark: root.dark;
+                                outlined: true;
+                                clicked => { root.collapse(); }
+                            }
+                        }
+                    }
+                    if root.error != "" : VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Обновление не завершено";
+                            color: dark ? Palette.dark-text : Palette.light-text;
+                            font-family: "Segoe UI";
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.error;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            padding-top: 4px;
+                            spacing: 8px;
+                            alignment: LayoutAlignment.end;
+                            ActionButton {
+                                text: "Повторить";
+                                dark: root.dark;
+                                primary: true;
+                                clicked => { root.retry(); }
+                            }
+                            ActionButton {
+                                text: "Закрыть";
+                                dark: root.dark;
+                                outlined: true;
+                                clicked => { root.close-error(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Экран-заглушка раздела/экрана (контент — следующие этапы).
 component SectionStub inherits Rectangle {
     in property <string> title;
@@ -1088,11 +1270,15 @@ component Screen17 inherits Rectangle {
     in property <string> core-available;
     in property <string> components-available;
     in property <bool> auto-check;
+    // Баннер идущего обновления (ТЗ R46): модалка 46 свёрнута — строка с
+    // «Показать»; пусто — строки нет.
+    in property <string> update-banner;
     callback check();
     callback more();
     callback choose();
     callback update-later();
     callback toggle-auto();
+    callback show-update();
     VerticalLayout {
         padding-top: 28px;
         padding-left: 40px;
@@ -1126,6 +1312,34 @@ component Screen17 inherits Rectangle {
                     dark: root.dark;
                     outlined: true;
                     clicked => { root.check(); }
+                }
+            }
+        }
+        // Баннер идущего обновления (ТЗ R46): «Показать» открывает модалку.
+        if root.update-banner != "" : Rectangle {
+            height: 44px;
+            border-radius: Palette.radius-control;
+            background: dark ? Palette.dark-inset : Palette.light-inset;
+            border-width: Palette.border-width;
+            border-color: dark ? Palette.dark-border : Palette.light-border;
+            HorizontalLayout {
+                padding-left: Palette.gap-lg;
+                padding-right: Palette.gap-lg;
+                spacing: 12px;
+                alignment: LayoutAlignment.space-between;
+                Text {
+                    text: root.update-banner;
+                    color: dark ? Palette.dark-text : Palette.light-text;
+                    font-family: "Segoe UI";
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+                ActionButton {
+                    text: "Показать";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 32px;
+                    clicked => { root.show-update(); }
                 }
             }
         }
@@ -10271,6 +10485,17 @@ export component AppShell inherits Window {
     in property <string> s17-core-available: "";
     in property <string> s17-components-available: "";
     in property <bool> s17-auto-check: true;
+    in property <string> s17-update-banner: "";
+    // Диалог 46 «Обновление ядра» (ТЗ R46).
+    in property <bool> ud-open: false;
+    in property <string> ud-headline: "";
+    in property <string> ud-stage-caption: "";
+    in property <string> ud-stage-title: "";
+    in property <string> ud-session-note: "";
+    in property <float> ud-percent: -1;
+    in property <bool> ud-indeterminate: false;
+    in property <bool> ud-can-collapse: true;
+    in property <string> ud-error: "";
     // Заглушка (вкладки и кнопки без экрана).
     in property <string> stub-title: "";
     // Модальные слои экрана 14/18.
@@ -10466,6 +10691,10 @@ export component AppShell inherits Window {
     callback s17-choose();
     callback s17-update-later();
     callback s17-toggle-auto();
+    callback s17-show-update();
+    callback ud-collapse();
+    callback ud-retry();
+    callback ud-close();
     callback theme-pick();
     callback motion-pick();
     callback client-info();
@@ -10985,11 +11214,13 @@ export component AppShell inherits Window {
                     core-available: root.s17-core-available;
                     components-available: root.s17-components-available;
                     auto-check: root.s17-auto-check;
+                    update-banner: root.s17-update-banner;
                     check => { root.s17-check(); }
                     more => { root.s17-more(); }
                     choose => { root.s17-choose(); }
                     update-later => { root.s17-update-later(); }
                     toggle-auto => { root.s17-toggle-auto(); }
+                    show-update => { root.s17-show-update(); }
                 }
                 if !root.show-wizard && !root.show-23 && !root.show-24 && !root.show-25 && !root.show-26 && !root.show-27 && !root.show-28 && !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && !root.show-07 && !root.show-08 && !root.show-09 && !root.show-10 && !root.show-11 && !root.show-12 && !root.show-13 && !root.show-15 && !root.show-16 && !root.show-17 : SectionStub {
                     title: root.stub-title;
@@ -11577,5 +11808,23 @@ export component AppShell inherits Window {
         pick-server => { root.bc-pick-server(); }
         server-picked(idx) => { root.bc-server-picked(idx); }
         picker-close => { root.bc-picker-close(); }
+    }
+    // Экран 46 (ТЗ R46): поверх всех слоёв — «Обновление ядра» поверх
+    // экрана 17; клик по фону и Esc ничего не делают (операция не
+    // отменяется случайно), «Свернуть» скрывает окно без отмены.
+    UpdateProgressDialog {
+        dark: root.dark;
+        open: root.ud-open;
+        headline: root.ud-headline;
+        stage-caption: root.ud-stage-caption;
+        stage-title: root.ud-stage-title;
+        session-note: root.ud-session-note;
+        percent: root.ud-percent;
+        indeterminate: root.ud-indeterminate;
+        can-collapse: root.ud-can-collapse;
+        error: root.ud-error;
+        collapse => { root.ud-collapse(); }
+        retry => { root.ud-retry(); }
+        close-error => { root.ud-close(); }
     }
 }

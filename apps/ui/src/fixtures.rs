@@ -748,6 +748,33 @@ pub fn screen_45() -> Value {
     })
 }
 
+/// Ход обновления ядра экрана 46 «Обновление ядра» (FIXTURE, ТЗ R46,
+/// эталон 46.png): стадия 3 из 5, «Создание резервной копии», 45%.
+/// Контракт стадий `updater.*` неполон (docs/core-gaps): при неизвестном
+/// ответе модель берёт эти значения.
+pub fn screen_46() -> Value {
+    json!({
+        "state": "running",
+        "stage": 3,
+        "stage_total": 5,
+        "percent": 45,
+    })
+}
+
+/// Подписи экрана 17 «Обновления» (FIXTURE, эталон 17.png): строки
+/// «Доступные версии» и тумблер «Проверять автоматически» (ВКЛ).
+/// В библие не подключена: подписи держит модель (`SCREEN17_*_DEFAULT`),
+/// фикстура — источник сверки в тестах.
+#[allow(dead_code)]
+pub fn screen_17() -> Value {
+    json!({
+        "tray": "Установлена последняя версия",
+        "core": "Доступна новая версия ядра",
+        "components": "Два доступных обновления",
+        "auto_check": true,
+    })
+}
+
 /// Ответы разрешённых read-методов (белый список `state::gateway`) с
 /// обезличенными значениями. Ключи — имена методов как в registry.json.
 pub fn data() -> BTreeMap<&'static str, Value> {
@@ -1327,5 +1354,36 @@ mod tests {
         for needle in ["token", "password", "secret", "api_key"] {
             assert!(!lower.contains(needle), "секретная подстрока: {needle}");
         }
+    }
+
+    /// Подписи экрана 17 из фикстуры совпадают с дефолтами модели и
+    /// эталоном 17.png (ТЗ R46).
+    #[test]
+    fn screen_17_fixture_matches_model_defaults() {
+        let fixture = screen_17();
+        let data = model::screen_17_data(None, "2.4.1", true);
+        assert_eq!(
+            fixture["tray"].as_str().unwrap(),
+            "Установлена последняя версия"
+        );
+        assert_eq!(
+            fixture["core"].as_str().unwrap(),
+            model::SCREEN17_CORE_DEFAULT
+        );
+        assert_eq!(
+            fixture["components"].as_str().unwrap(),
+            model::SCREEN17_COMPONENTS_DEFAULT
+        );
+        assert_eq!(fixture["auto_check"].as_bool().unwrap(), data.auto_check);
+    }
+
+    /// Фикстура 46 — ход стадии 3 из 5 с процентом (эталон 46.png, ТЗ R46).
+    #[test]
+    fn screen_46_fixture_stage_and_percent() {
+        let fixture = screen_46();
+        assert_eq!(fixture["state"].as_str().unwrap(), "running");
+        assert_eq!(fixture["stage"].as_u64().unwrap(), 3);
+        assert_eq!(fixture["stage_total"].as_u64().unwrap(), 5);
+        assert_eq!(fixture["percent"].as_u64().unwrap(), 45);
     }
 }

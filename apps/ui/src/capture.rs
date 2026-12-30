@@ -73,6 +73,7 @@ pub fn run(args: &crate::args::Args, spec: &CaptureArgs) -> i32 {
             | "43"
             | "44"
             | "45"
+            | "46"
             | "14"
             | "18"
     ) {
@@ -478,6 +479,25 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_backup_check(&ui, &dialog, &servers);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
+        "46" => {
+            // Экран 46 «Обновление ядра» (ТЗ R46): экран 17 в фикстуре +
+            // модалка хода обновления (эталон 46.png); анимация выключена
+            // (статичный кадр): полоса — по фикстуре (стадия 3 из 5, 45%).
+            nav.set_section(4);
+            nav.set_tab(3);
+            ui.set_show_17(true);
+            let hello = fixtures::data()["core.hello"].clone();
+            let core_version = hello["core_version"].as_str().unwrap_or_default();
+            crate::apply_screen_17(&ui, &model::screen_17_data(None, core_version, true));
+            let dialog = model::UpdateDialog {
+                open: true,
+                active: true,
+                progress: model::update_progress_fixture(),
+                ..Default::default()
+            };
+            crate::apply_update_dialog(&ui, &dialog, true, false);
+            ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
+        }
         "02" => {
             nav.set_section(0);
             nav.set_tab(1);
@@ -825,7 +845,7 @@ fn capture(dark: bool, spec: &CaptureArgs) -> Result<(), String> {
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
         | "13" | "15" | "16" | "17" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26"
         | "27" | "28" | "29" | "30" | "31" | "33" | "34" | "35" | "36" | "37" | "38" | "40"
-        | "41" | "42" | "43" | "44" | "45" | "14" | "18" => {
+        | "41" | "42" | "43" | "44" | "45" | "46" | "14" | "18" => {
             let ui = populate_screen(dark, spec, &spec.target);
             let window = ui.window();
             window

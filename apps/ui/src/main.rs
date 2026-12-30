@@ -367,6 +367,46 @@ pub fn apply_backup_check(ui: &AppShell, dialog: &model::BackupCheckDialog, serv
     ui.set_bc_servers(servers.as_slice().into());
 }
 
+/// Данные диалога 46 «Обновление ядра» из модели в свойства Slint
+/// (capture и опрос); `pipe_connected`/`update_lost` — заморозка связи
+/// (подпись «Нет связи с ядром. Ожидаем ответ…» вместо названия стадии).
+pub fn apply_update_dialog(
+    ui: &AppShell,
+    dialog: &model::UpdateDialog,
+    pipe_connected: bool,
+    update_lost: bool,
+) {
+    ui.set_ud_open(dialog.open);
+    ui.set_ud_error(dialog.error.clone().unwrap_or_default().into());
+    let frozen = update_lost || !pipe_connected;
+    ui.set_ud_headline(dialog.progress.headline.clone().into());
+    ui.set_ud_stage_caption(
+        match dialog.progress.stage_total {
+            Some(total) => format!("Этап {} из {total}", dialog.progress.stage_index),
+            None => String::new(),
+        }
+        .into(),
+    );
+    ui.set_ud_stage_title(
+        if frozen {
+            model::UPDATE_LOST_CAPTION
+        } else {
+            &dialog.progress.stage_title
+        }
+        .into(),
+    );
+    ui.set_ud_session_note(dialog.progress.session_note.clone().into());
+    ui.set_ud_percent(
+        dialog
+            .progress
+            .percent
+            .map(|percent| percent as f32)
+            .unwrap_or(-1.0),
+    );
+    ui.set_ud_indeterminate(dialog.progress.stage_total.is_none());
+    ui.set_ud_can_collapse(dialog.error.is_none());
+}
+
 /// Данные диалога 30 «Переход на игровой профиль» из модели в свойства
 /// Slint (capture и опрос).
 pub fn apply_profile_switch(ui: &AppShell, dialog: &model::ProfileSwitchDialog) {
@@ -3142,9 +3182,9 @@ fn main() {
     });
 
     // Экран 17 (ТЗ R24): «Проверить обновления» шлёт `updater.check`
-    // (Intent::Call); «Подробнее»/«Выбрать»/«Обновить позже» — тост «Скоро»;
-    // тумблер «Проверять автоматически» — локальный (ключа в настройках ядра
-    // нет).
+    // (Intent::Call); «Подробнее»/«Выбрать» — тост «Скоро»; primary-кнопка
+    // панели «Обновление ядра» (ТЗ R46) открывает диалог 46; тумблер
+    // «Проверять автоматически» — локальный (ключа в настройках ядра нет).
     let shared_s17 = Arc::clone(&shared);
     ui.on_s17_check(move || {
         shared_s17
@@ -3163,7 +3203,23 @@ fn main() {
     });
     let shared_s17 = Arc::clone(&shared);
     ui.on_s17_update_later(move || {
-        shared_s17.lock().unwrap().toast = "Скоро".to_string();
+        model::update_open(&mut shared_s17.lock().unwrap());
+    });
+    let shared_s17 = Arc::clone(&shared);
+    ui.on_s17_show_update(move || {
+        model::update_show(&mut shared_s17.lock().unwrap());
+    });
+    let shared_ud = Arc::clone(&shared);
+    ui.on_ud_collapse(move || {
+        model::update_collapse(&mut shared_ud.lock().unwrap());
+    });
+    let shared_ud = Arc::clone(&shared);
+    ui.on_ud_retry(move || {
+        model::update_retry(&mut shared_ud.lock().unwrap());
+    });
+    let shared_ud = Arc::clone(&shared);
+    ui.on_ud_close(move || {
+        model::update_close_error(&mut shared_ud.lock().unwrap());
     });
     let shared_s17 = Arc::clone(&shared);
     ui.on_s17_toggle_auto(move || {
@@ -4035,6 +4091,25 @@ fn main() {
                 if shared.backup_check.open {
                     apply_backup_check(&ui, &shared.backup_check, &model::backup_servers(&shared));
                 }
+                // Диалог 46 (ТЗ R46): опрос `updater.status` раз в секунду,
+                // пока операция активна; диалог и баннер экрана 17 — каждый
+                // тик опроса общего состояния.
+                if shared.update.active {
+                    let now = std::time::Instant::now();
+                    if shared.update_poll_at.is_none_or(|at| now >= at) {
+                        shared.update_poll_at = Some(now + Duration::from_secs(1));
+                        shared
+                            .queue
+                            .push_back(QueuedIntent::Query("updater.status".to_string()));
+                    }
+                }
+                apply_update_dialog(
+                    &ui,
+                    &shared.update,
+                    shared.pipe_connected,
+                    shared.update_lost,
+                );
+                ui.set_s17_update_banner(model::update_banner(&shared.update).into());
                 // Данные экрана 17: подписи строк 2–3 — из кэша `updater.check`
                 // (REAL) с текущей версией ядра из `core.hello`, без кэша —
                 // эталонные (FIXTURE); тумблер — локальный.

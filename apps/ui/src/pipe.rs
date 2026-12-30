@@ -303,6 +303,12 @@ pub struct Shared {
     /// Диалог 45 «Проверка резервной копии» (ТЗ R45): отчёт `transfer.analyze`,
     /// замена сервера, отправка `transfer.restore` и баннер итога.
     pub backup_check: model::BackupCheckDialog,
+    /// Диалог 46 «Обновление ядра» (ТЗ R46): ход операции, `update_poll_at` —
+    /// момент следующего опроса статуса (1 с), `update_lost` — сбой связи
+    /// (заморозка полосы и подпись «Нет связи с ядром…»).
+    pub update: model::UpdateDialog,
+    pub update_poll_at: Option<std::time::Instant>,
+    pub update_lost: bool,
     /// Экран 33 «Добро пожаловать» (ТЗ R29): состояние модалки первого
     /// запуска; видимость ставит проверка `first_run`, отметка пишется
     /// в `ui-first-run.json`; сетевых команд нет.
@@ -564,6 +570,11 @@ async fn client_peek(
                             // отчёт в диалог, чтение снято (ошибка — баннер).
                             if query.method == "transfer.analyze" {
                                 model::backup_analyze_result(&mut shared, &result);
+                            }
+                            // Диалог 46 (ТЗ R46): ответ `updater.status` —
+                            // ход/тост/ошибка; сбой запроса — заморозка.
+                            if query.method == "updater.status" {
+                                model::update_status_result(&mut shared, &result);
                             }
                             // Экран 27 (ТЗ R37): «Повторить» — время
                             // «Проверено» ставится по моменту ответа.

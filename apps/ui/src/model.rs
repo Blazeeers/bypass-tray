@@ -1589,6 +1589,229 @@ pub fn backup_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
     }
 }
 
+// ---- Диалог 46 «Обновление ядра» (ТЗ R46) ----
+// Модалка хода обновления ядра поверх затемнённого экрана 17 «Обновления».
+// Прогресс — только по подтверждённым ответам ядра (`updater.status` /
+// `jobs.get`): этап и процент показываются лишь когда общее число этапов
+// известно (P8/A2); без ответа связь замораживается. Контракт стадий
+// `updater.*` неполон (docs/core-gaps) — разбор ответа и тексты стадий
+// FIXTURE (`fixtures::screen_46`).
+
+/// Тост завершения обновления и подпись потери связи с ядром (ТЗ R46).
+pub const UPDATE_DONE_TOAST: &str = "Ядро обновлено";
+pub const UPDATE_LOST_CAPTION: &str = "Нет связи с ядром. Ожидаем ответ…";
+/// Стадии обновления ядра (FIXTURE, порядок — ТЗ R46).
+pub const UPDATE_STAGES: [&str; 5] = [
+    "Проверка пакета",
+    "Подготовка",
+    "Создание резервной копии",
+    "Установка",
+    "Проверка запуска",
+];
+/// Подпись по стадии (FIXTURE); стадия 3 — эталон 46.png.
+pub const UPDATE_HEADLINES: [&str; 5] = [
+    "Пакет проверен.",
+    "Готовим файлы ядра.",
+    "Пакет проверен. Сохраняем предыдущую версию.",
+    "Устанавливаем новую версию…",
+    "Проверяем запуск ядра",
+];
+/// Подпись строки «Сеанс» (ТЗ R46).
+pub const UPDATE_SESSION_NOTE: &str = "Возобновить после обновления";
+
+/// Ход обновления: стадия (1-based), общее число стадий (None — неизвестно),
+/// название стадии, подпись по стадии, заметка сеанса и процент (None —
+/// не показывается: общий объём неизвестен или ответа ещё нет).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UpdateProgress {
+    pub stage_index: u32,
+    pub stage_total: Option<u32>,
+    pub stage_title: String,
+    pub headline: String,
+    pub session_note: String,
+    pub percent: Option<u8>,
+}
+
+/// Состояние диалога 46: окно открыто, операция активна (опрос идёт),
+/// свёрнута (операция продолжается в фоне), ход и ошибка (Some — состояние
+/// ошибки: «Повторить»/«Закрыть», «Свернуть» недоступна).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UpdateDialog {
+    pub open: bool,
+    pub active: bool,
+    pub collapsed: bool,
+    pub progress: UpdateProgress,
+    pub error: Option<String>,
+}
+
+/// Ход из фикстуры 46 (стадия 3 из 5, «Создание резервной копии», 45%).
+pub fn update_progress_fixture() -> UpdateProgress {
+    update_progress_from(&crate::fixtures::screen_46())
+}
+
+/// Разбор ответа `updater.status`/`jobs.get`: известные поля мапятся, при
+/// неизвестном ответе — фикстура 46. Процент показывается только когда
+/// общее число этапов известно (P8/A2): при `stage_total: null` — None.
+pub fn update_progress_from(value: &Value) -> UpdateProgress {
+    let fixture = crate::fixtures::screen_46();
+    // Известный ответ без `stage_total` — объём неизвестен (P8/A2): фикстура
+    // не подставляется; неизвестный формат целиком — фикстура 46.
+    let known = value.get("stage").is_some() || value.get("percent").is_some();
+    let (stage, stage_total, fixture_percent) = if known {
+        (
+            value["stage"].as_u64().unwrap_or(1).clamp(1, 5) as u32,
+            value
+                .get("stage_total")
+                .and_then(|total| total.as_u64())
+                .map(|t| t as u32),
+            None,
+        )
+    } else {
+        (
+            fixture["stage"].as_u64().unwrap_or(3) as u32,
+            fixture["stage_total"].as_u64().map(|total| total as u32),
+            fixture["percent"].as_u64().map(|pct| pct as u8),
+        )
+    };
+    let percent = if stage_total.is_none() {
+        None
+    } else {
+        match value.get("percent") {
+            None => fixture_percent,
+            Some(other) => other.as_u64().map(|pct| (pct as u8).min(100)),
+        }
+    };
+    let index = (stage - 1) as usize;
+    UpdateProgress {
+        stage_index: stage,
+        stage_total,
+        stage_title: UPDATE_STAGES[index].to_string(),
+        headline: UPDATE_HEADLINES[index].to_string(),
+        session_note: UPDATE_SESSION_NOTE.to_string(),
+        percent,
+    }
+}
+
+/// «Установить» на экране 17: открыть модалку 46 и поставить опрос статуса
+/// (первый запрос — на следующем тике таймера).
+pub fn update_open(shared: &mut crate::pipe::Shared) {
+    let progress = match shared.data.get("updater.status") {
+        Some(value) => update_progress_from(&value),
+        None => update_progress_fixture(),
+    };
+    shared.update = UpdateDialog {
+        open: true,
+        active: true,
+        collapsed: false,
+        progress,
+        error: None,
+    };
+    shared.update_lost = false;
+    shared.update_poll_at = Some(std::time::Instant::now());
+}
+
+/// «Свернуть»: скрыть окно, операция продолжается в фоне; ничего не
+/// отправляется (отмены у операции нет). Во время ошибки — бездействие.
+pub fn update_collapse(shared: &mut crate::pipe::Shared) {
+    if shared.update.error.is_some() {
+        return;
+    }
+    shared.update.open = false;
+    shared.update.collapsed = true;
+}
+
+/// «Показать» на экране 17: снова открыть модалку хода обновления.
+pub fn update_show(shared: &mut crate::pipe::Shared) {
+    shared.update.collapsed = false;
+    shared.update.open = true;
+}
+
+/// Строка-баннер экрана 17: операция активна и модалка свёрнута —
+/// «Обновление ядра идёт: этап 3 из 5» (при неизвестном объёме — название
+/// стадии); иначе пусто.
+pub fn update_banner(dialog: &UpdateDialog) -> String {
+    if !dialog.active || dialog.open {
+        return String::new();
+    }
+    match dialog.progress.stage_total {
+        Some(total) => format!(
+            "Обновление ядра идёт: этап {} из {total}",
+            dialog.progress.stage_index
+        ),
+        None => format!("Обновление ядра идёт: {}", dialog.progress.stage_title),
+    }
+}
+
+/// Ответ `updater.status`/`jobs.get`: `done` — закрыть модалку, тост и
+/// перечитывание версии ядра; ошибка ядра — состояние ошибки; иначе —
+/// новый ход. Отказ/сбой связи — заморозка подписи (`update_lost`).
+pub fn update_status_result(
+    shared: &mut crate::pipe::Shared,
+    outcome: &ipc_bridge::protocol::QueryOutcome,
+) {
+    if !shared.update.active {
+        return;
+    }
+    match outcome {
+        ipc_bridge::protocol::QueryOutcome::Ok { value } => {
+            shared.update_lost = false;
+            match value["state"].as_str() {
+                Some("done") => {
+                    shared.update.active = false;
+                    shared.update.open = false;
+                    shared.update.collapsed = false;
+                    shared.toast = UPDATE_DONE_TOAST.to_string();
+                    shared
+                        .queue
+                        .push_back(crate::pipe::QueuedIntent::Query("core.hello".to_string()));
+                }
+                Some("failed") | Some("error") => {
+                    shared.update.active = false;
+                    shared.update.error = Some(
+                        value["error"]
+                            .as_str()
+                            .or_else(|| value["message"].as_str())
+                            .unwrap_or("Ядро сообщило об ошибке обновления")
+                            .to_string(),
+                    );
+                    shared.update.open = true;
+                    shared.update.collapsed = false;
+                }
+                _ => shared.update.progress = update_progress_from(value),
+            }
+        }
+        ipc_bridge::protocol::QueryOutcome::Denied { reason } => {
+            shared.update.active = false;
+            shared.update.error = Some(format!("Отклонено: {reason}"));
+            shared.update.open = true;
+            shared.update.collapsed = false;
+        }
+        // Сбой запроса — связь: полоса и подпись замораживаются, ход прежний.
+        ipc_bridge::protocol::QueryOutcome::Failed { .. } => {
+            shared.update_lost = true;
+        }
+    }
+}
+
+/// «Повторить» в состоянии ошибки: операция начинается заново, опрос
+/// статуса — на следующем тике таймера.
+pub fn update_retry(shared: &mut crate::pipe::Shared) {
+    shared.update.error = None;
+    shared.update.active = true;
+    shared.update.open = true;
+    shared.update.collapsed = false;
+    shared.update.progress = update_progress_fixture();
+    shared.update_lost = false;
+    shared.update_poll_at = Some(std::time::Instant::now());
+}
+
+/// «Закрыть» в состоянии ошибки: операция завершена ошибкой, окно скрыто.
+pub fn update_close_error(shared: &mut crate::pipe::Shared) {
+    shared.update.open = false;
+    shared.update.active = false;
+    shared.update.collapsed = false;
+}
+
 /// Модалка «Подробнее» шаблона экрана 03: заголовок, описание и текст
 /// «Что изменится» из каталога; индекс вне каталога — пустые строки.
 pub fn template_modal_03(index: usize) -> (String, String, String) {
@@ -9662,5 +9885,164 @@ mod tests {
             Ok(serde_json::json!({"nodes": [{"name": "Франкфурт-2"}]})),
         );
         assert_eq!(backup_servers(&shared), vec!["Франкфурт-2".to_string()]);
+    }
+
+    /// Фикстура 46: стадия 3 из 5, «Создание резервной копии», 45% и
+    /// подпись эталона (ТЗ R46).
+    #[test]
+    fn update_fixture_stage_caption_and_percent() {
+        let progress = update_progress_fixture();
+        assert_eq!(progress.stage_index, 3);
+        assert_eq!(progress.stage_total, Some(5));
+        assert_eq!(progress.percent, Some(45));
+        assert_eq!(progress.stage_title, UPDATE_STAGES[2]);
+        assert_eq!(
+            progress.headline,
+            "Пакет проверен. Сохраняем предыдущую версию."
+        );
+        assert_eq!(progress.session_note, UPDATE_SESSION_NOTE);
+    }
+
+    /// Неизвестное общее число этапов (P8/A2): ни «N из M», ни процента —
+    /// только название стадии; бегущая полоса включается отдельно.
+    #[test]
+    fn update_unknown_total_hides_counter_and_percent() {
+        let progress = update_progress_from(&serde_json::json!({"stage": 2}));
+        assert_eq!(progress.stage_total, None);
+        assert_eq!(progress.percent, None);
+        assert_eq!(progress.stage_title, UPDATE_STAGES[1]);
+        // Баннер при неизвестном объёме — название стадии, без «этап N».
+        let dialog = UpdateDialog {
+            open: false,
+            active: true,
+            collapsed: true,
+            progress,
+            error: None,
+        };
+        assert_eq!(update_banner(&dialog), "Обновление ядра идёт: Подготовка");
+    }
+
+    /// Ответ ядра меняет стадию и процент (ТЗ R46).
+    #[test]
+    fn update_status_advances_stage() {
+        let mut shared = crate::pipe::Shared::new();
+        update_open(&mut shared);
+        update_status_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: serde_json::json!({"state": "running", "stage": 4, "stage_total": 5, "percent": 70}),
+            },
+        );
+        assert!(shared.update.active);
+        assert_eq!(shared.update.progress.stage_index, 4);
+        assert_eq!(shared.update.progress.percent, Some(70));
+        assert_eq!(shared.update.progress.stage_title, UPDATE_STAGES[3]);
+    }
+
+    /// `done`: модалка закрыта, тост «Ядро обновлено», перечитывание
+    /// версии ядра в фоне (ТЗ R46).
+    #[test]
+    fn update_done_closes_with_toast_and_version_reread() {
+        let mut shared = crate::pipe::Shared::new();
+        update_open(&mut shared);
+        update_status_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: serde_json::json!({"state": "done"}),
+            },
+        );
+        assert!(!shared.update.open);
+        assert!(!shared.update.active);
+        assert_eq!(shared.toast, UPDATE_DONE_TOAST);
+        assert!(shared.queue.iter().any(
+            |intent| matches!(intent, crate::pipe::QueuedIntent::Query(m) if m == "core.hello")
+        ));
+    }
+
+    /// Ошибка ядра: состояние ошибки с текстом, «Свернуть» недоступна
+    /// (ТЗ R46).
+    #[test]
+    fn update_error_state_blocks_collapse() {
+        let mut shared = crate::pipe::Shared::new();
+        update_open(&mut shared);
+        update_status_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: serde_json::json!({"state": "failed", "error": "Пакет не прошёл проверку"}),
+            },
+        );
+        assert!(!shared.update.active);
+        assert_eq!(
+            shared.update.error.as_deref(),
+            Some("Пакет не прошёл проверку")
+        );
+        assert!(shared.update.open);
+        update_collapse(&mut shared);
+        assert!(shared.update.open, "во время ошибки «Свернуть» недоступна");
+    }
+
+    /// «Свернуть» не шлёт отмену: окно скрыто, операция активна, в очереди
+    /// только чтение статуса из открытия (ТЗ R46).
+    #[test]
+    fn update_collapse_sends_no_cancel() {
+        let mut shared = crate::pipe::Shared::new();
+        update_open(&mut shared);
+        update_collapse(&mut shared);
+        assert!(!shared.update.open);
+        assert!(shared.update.collapsed);
+        assert!(shared.update.active);
+        assert!(shared.queue.is_empty(), "отмены и команд нет");
+        assert_eq!(
+            update_banner(&shared.update),
+            "Обновление ядра идёт: этап 3 из 5"
+        );
+        update_show(&mut shared);
+        assert!(shared.update.open);
+        assert!(!shared.update.collapsed);
+        assert!(update_banner(&shared.update).is_empty());
+    }
+
+    /// Сбой связи: подпись «Нет связи с ядром. Ожидаем ответ…», ход не
+    /// меняется (заморозка); успешный ответ снимает заморозку (ТЗ R46).
+    #[test]
+    fn update_lost_link_freezes_progress() {
+        let mut shared = crate::pipe::Shared::new();
+        update_open(&mut shared);
+        update_status_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Failed {
+                kind: "timeout".to_string(),
+                message: "timeout".to_string(),
+            },
+        );
+        assert!(shared.update_lost);
+        assert_eq!(shared.update.progress.stage_index, 3);
+        update_status_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: serde_json::json!({"state": "running", "stage": 3, "stage_total": 5, "percent": 45}),
+            },
+        );
+        assert!(!shared.update_lost);
+    }
+
+    /// «Повторить» после ошибки запускает операцию заново; «Закрыть»
+    /// скрывает окно ошибки (ТЗ R46).
+    #[test]
+    fn update_retry_and_close_error() {
+        let mut shared = crate::pipe::Shared::new();
+        update_open(&mut shared);
+        update_status_result(
+            &mut shared,
+            &ipc_bridge::protocol::QueryOutcome::Ok {
+                value: serde_json::json!({"state": "failed"}),
+            },
+        );
+        assert!(shared.update.error.is_some());
+        update_retry(&mut shared);
+        assert!(shared.update.error.is_none());
+        assert!(shared.update.active && shared.update.open);
+        update_close_error(&mut shared);
+        assert!(!shared.update.open && !shared.update.active);
     }
 }
