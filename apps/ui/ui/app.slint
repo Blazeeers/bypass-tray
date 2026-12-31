@@ -74,7 +74,10 @@ component SubTabs inherits Rectangle {
         spacing: 24px;
         alignment: LayoutAlignment.start;
         for t[idx] in root.tabs : Rectangle {
-            width: label.preferred-width;
+            // P6-fix D5: ширина с запасом — при 125 % DPI нарисованный текст
+            // шире preferred-width, и правый край подписи был некликабелен
+            // (TouchArea только по preferred-width).
+            width: label.preferred-width + 24px;
             VerticalLayout {
                 spacing: 6px;
                 label := Text {
@@ -84,10 +87,13 @@ component SubTabs inherits Rectangle {
                         : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
                     font-family: "Segoe UI";
                     font-size: 15px;
+                    horizontal-alignment: left;
                     vertical-alignment: center;
                 }
                 Rectangle {
                     height: 2px;
+                    // Подчёркивание — по ширине текста, не по ширине с запасом.
+                    width: label.preferred-width;
                     background: idx == root.current
                         ? (dark ? Palette.dark-accent : Palette.light-accent)
                         : Colors.transparent;
@@ -3188,6 +3194,8 @@ component ScreenWizard inherits Rectangle {
     in property <bool> start: false;
     in property <string> summary: "";
     in property <string> preview: "";
+    // P6-fix D6c: подпись «Значок и цвет» шага 22 — от выбранного шаблона.
+    in property <string> icon-label: "";
     callback cancel();
     callback next();
     callback back();
@@ -3580,7 +3588,7 @@ component ScreenWizard inherits Rectangle {
                     Row {
                         dark: root.dark;
                         title: "Значок и цвет";
-                        subtitle: "Геймпад · мятный";
+                        subtitle: root.icon-label;
                         subtitle-size: 12px;
                         ActionButton {
                             text: "Изменить";
@@ -10848,6 +10856,7 @@ export component AppShell inherits Window {
     in property <bool> wz-start: false;
     in property <string> wz-summary: "";
     in property <string> wz-preview: "";
+    in property <string> wz-icon-label: "";
     in property <bool> wz-menu-open: false;
     in property <int> wz-menu-index: 0;
     in property <string> wz-menu-title: "";
@@ -11398,6 +11407,9 @@ export component AppShell inherits Window {
     no-frame: root.frameless;
     width: root.win-width;
     height: root.win-height;
+    // Минимум окна (P6-fix D12) задаётся в Rust: Slint-компилятор не
+    // допускает width и min-width на одном Window — см. main.rs
+    // `min_window_size::enforce` (WM_GETMINMAXINFO).
     background: dark ? Palette.dark-bg : Palette.light-bg;
 
     VerticalLayout {
@@ -11574,6 +11586,7 @@ export component AppShell inherits Window {
                     start: root.wz-start;
                     summary: root.wz-summary;
                     preview: root.wz-preview;
+                    icon-label: root.wz-icon-label;
                     cancel => { root.wizard-cancel(); }
                     next => { root.wizard-next(); }
                     back => { root.wizard-back(); }

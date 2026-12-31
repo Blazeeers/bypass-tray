@@ -280,12 +280,14 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             nav.set_tab(1);
             let snapshot = fixtures::snapshot();
             let fixture = fixtures::screen_02();
+            let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_02(true);
             let data = model::screen_02(
                 Some(&snapshot),
                 &fixture,
                 None,
                 fixture["uptime_sec"].as_u64(),
+                Some(&profiles_list),
             );
             crate::apply_screen_02(&ui, &data);
             ui.set_s02_capture(fixture["capture"].as_str().unwrap_or_default().into());
@@ -302,12 +304,14 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             nav.set_tab(1);
             let snapshot = fixtures::screen_02_connected();
             let fixture = fixtures::screen_02();
+            let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_02(true);
             let data = model::screen_02(
                 Some(&snapshot),
                 &fixture,
                 None,
                 snapshot["uptime_sec"].as_u64(),
+                Some(&profiles_list),
             );
             crate::apply_screen_02(&ui, &data);
             ui.set_s02_capture(fixture["capture"].as_str().unwrap_or_default().into());
@@ -536,12 +540,14 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             nav.set_tab(1);
             let snapshot = fixtures::snapshot();
             let fixture = fixtures::screen_02();
+            let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_02(true);
             let data = model::screen_02(
                 Some(&snapshot),
                 &fixture,
                 None,
                 fixture["uptime_sec"].as_u64(),
+                Some(&profiles_list),
             );
             crate::apply_screen_02(&ui, &data);
             ui.set_s02_capture(fixture["capture"].as_str().unwrap_or_default().into());

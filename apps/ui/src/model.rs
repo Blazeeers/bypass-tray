@@ -36,7 +36,7 @@ pub struct UiModel {
 }
 
 /// Вид `LinkState` из JSON (внешний тег serde: строка или объект).
-fn variant_key(value: &Value) -> String {
+pub fn variant_key(value: &Value) -> String {
     if let Some(text) = value.as_str() {
         return text.to_string();
     }
@@ -71,8 +71,9 @@ pub fn session_chip(session: &Value) -> String {
     }
 }
 
-/// Баннер состояния (ТЗ §3): потеря pipe — ошибка; `link != Connected` —
-/// ошибка «Нет связи с треем»; `stale` — предупреждение «Данные устарели».
+/// Баннер состояния (ТЗ §3): потеря pipe — ошибка «Нет связи с треем»;
+/// `link != Connected` при живом pipe — ошибка «Нет связи с ядром»;
+/// `stale` — предупреждение «Данные устарели».
 pub fn banner(pipe_connected: bool, snapshot: Option<&Value>) -> (String, u8) {
     if !pipe_connected {
         return ("Нет связи с треем".to_string(), 2);
@@ -81,12 +82,34 @@ pub fn banner(pipe_connected: bool, snapshot: Option<&Value>) -> (String, u8) {
         return (String::new(), 0);
     };
     if variant_key(&snapshot["link"]) != "connected" {
-        return ("Нет связи с треем".to_string(), 2);
+        return ("Нет связи с ядром".to_string(), 2);
     }
     if snapshot["stale"].as_bool().unwrap_or(false) {
         return ("Данные устарели".to_string(), 1);
     }
     (String::new(), 0)
+}
+
+/// P6-fix D9b: строка ошибки сбрасывается при переходе связи в `connected`
+/// (возвращает признак очистки тоста).
+pub fn reconnect_clears_toast(toast: &str, was_connected: bool, connected: bool) -> bool {
+    connected && !was_connected && toast.starts_with("Ошибка:")
+}
+
+/// Имя сервиса для шторки «Почему?» (P6-fix D10) по индексу карточки графа:
+/// из показанного списка (`names` — текущий порядок экрана 01/41/42), если
+/// списка нет — из фикстуры экрана 01. Порядок фикстур различается
+/// (экран 42: Discord раньше YouTube), поэтому имя берётся из того же
+/// списка, что рисует граф.
+pub fn service_why_name(names: &[String], index: usize) -> String {
+    names.get(index).cloned().unwrap_or_else(|| {
+        crate::fixtures::screen_01()["services"]
+            .as_array()
+            .and_then(|services| services.get(index))
+            .and_then(|service| service["name"].as_str())
+            .unwrap_or_default()
+            .to_string()
+    })
 }
 
 /// Снимок + состояние pipe + данные чтений → модель экрана.
@@ -354,6 +377,35 @@ pub fn session_is_running(session: &Value) -> bool {
 /// Подпись заголовка экрана 01: «Новые соединения · профиль «имя»».
 pub fn caption_01(profile_name: &str) -> String {
     format!("Новые соединения · профиль «{profile_name}»")
+}
+
+/// Имя активного профиля (P6-fix D1): из снимка (`profile.name`), если
+/// пусто — из кэша `profiles.list` по `profile.id` снимка, иначе по полю
+/// `active`. `state.get` имя профиля не отдаёт (`ProfileInfo.name = None`),
+/// поэтому живое имя берётся из списка профилей.
+pub fn active_profile_name(snapshot: &Value, profiles_list: &Value) -> String {
+    let name = snapshot["profile"]["name"].as_str().unwrap_or_default();
+    if !name.is_empty() {
+        return name.to_string();
+    }
+    let profiles = profiles_list["profiles"].as_array();
+    let Some(profiles) = profiles else {
+        return String::new();
+    };
+    let id = snapshot["profile"]["id"].as_str().unwrap_or_default();
+    if !id.is_empty()
+        && let Some(profile) = profiles
+            .iter()
+            .find(|profile| profile["id"].as_str() == Some(id))
+    {
+        return profile["name"].as_str().unwrap_or_default().to_string();
+    }
+    profiles
+        .iter()
+        .find(|profile| profile["active"].as_bool() == Some(true))
+        .and_then(|profile| profile["name"].as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Область действия диалога «Отключить обходы»: включённые пути кроме VPN.
@@ -714,6 +766,7 @@ pub fn screen_02(
     fixture: &Value,
     pending: Option<&str>,
     uptime_secs: Option<u64>,
+    profiles_list: Option<&Value>,
 ) -> Screen02Data {
     let core_ok = snapshot
         .map(|value| variant_key(&value["link"]) == "connected")
@@ -763,10 +816,15 @@ pub fn screen_02(
         uptime_text: uptime_secs
             .map(uptime_text)
             .unwrap_or_else(|| "—".to_string()),
-        profile_name: snapshot
-            .and_then(|value| value["profile"]["name"].as_str())
-            .unwrap_or_default()
-            .to_string(),
+        // P6-fix D1: имя активного профиля — из снимка либо из `profiles.list`.
+        profile_name: match (snapshot, profiles_list) {
+            (Some(value), Some(profiles_list)) => active_profile_name(value, profiles_list),
+            (Some(value), None) => value["profile"]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            (None, _) => String::new(),
+        },
         core_ok,
         mode_text: routing_mode_text(mode),
         vpn_node: fixture["vpn_node"].as_str().unwrap_or_default().to_string(),
@@ -4366,11 +4424,16 @@ impl WizardStep {
 }
 
 /// Карточка-шаблон шага 19 (id совпадает с каталогом экрана 03).
+/// `default_name` — имя профиля по умолчанию (шаг 22), `icon_label` —
+/// подпись «Значок и цвет» (шаг 22); P6-fix D6c: имя и значок шага 4
+/// берутся от выбранного шаблона, а не от «Игрового» по умолчанию.
 pub struct WizardTemplate {
     pub id: &'static str,
     pub name: &'static str,
     pub icon: &'static str,
     pub description: &'static str,
+    pub default_name: &'static str,
+    pub icon_label: &'static str,
 }
 
 /// Шесть шаблонов мастера (эталон 19.png); `icon` — глиф для плашки 40×40.
@@ -4380,38 +4443,63 @@ pub const WIZARD_TEMPLATES: [WizardTemplate; 6] = [
         name: "Повседневный",
         icon: "home",
         description: "Подбирает доступный путь для сайтов и приложений.",
+        default_name: "Повседневный",
+        icon_label: "Дом · мятный",
     },
     WizardTemplate {
         id: "igrovoy",
         name: "Игровой",
         icon: "gamepad",
         description: "Предпочитает прямой путь к игре и сохраняет активный матч.",
+        default_name: "Игры с друзьями",
+        icon_label: "Геймпад · мятный",
     },
     WizardTemplate {
         id: "striming",
         name: "Стриминг",
         icon: "play",
         description: "Сохраняет путь эфира и откладывает лишние перезапуски.",
+        default_name: "Стриминг",
+        icon_label: "Воспроизведение · мятный",
     },
     WizardTemplate {
         id: "rabochiy",
         name: "Рабочий",
         icon: "work",
         description: "Сохраняет доступ к локальным ресурсам и рабочим сервисам.",
+        default_name: "Рабочий",
+        icon_label: "Работа · мятный",
     },
     WizardTemplate {
         id: "tolko-vpn",
         name: "Только VPN",
         icon: "lock",
         description: "Если VPN недоступен, охваченный трафик блокируется.",
+        default_name: "Только VPN",
+        icon_label: "Замок · мятный",
     },
     WizardTemplate {
         id: "bez-vpn",
         name: "Без VPN",
         icon: "bolt",
         description: "Использует прямой путь и доступные обходы без VPN.",
+        default_name: "Без VPN",
+        icon_label: "Молния · мятный",
     },
 ];
+
+/// Шаблон по id (None — нет в каталоге).
+pub fn wizard_template(id: &str) -> Option<&'static WizardTemplate> {
+    WIZARD_TEMPLATES.iter().find(|template| template.id == id)
+}
+
+/// Подпись «Значок и цвет» шага 22 по шаблону (P6-fix D6c); нет шаблона —
+/// пустая строка.
+pub fn icon_label_for(template_id: &str) -> &'static str {
+    wizard_template(template_id)
+        .map(|template| template.icon_label)
+        .unwrap_or("")
+}
 
 /// Шаблон по умолчанию (эталон 19.png: выбран «Игровой»).
 pub const WIZARD_TEMPLATE_DEFAULT: &str = "igrovoy";
@@ -4477,7 +4565,10 @@ impl Default for WizardDraft {
                 .collect(),
             exceptions: Vec::new(),
             fallback: 0,
-            name: "Игры с друзьями".to_string(),
+            // P6-fix D6c: имя по умолчанию — от шаблона по умолчанию.
+            name: wizard_template(WIZARD_TEMPLATE_DEFAULT)
+                .map(|template| template.default_name.to_string())
+                .unwrap_or_else(|| "Игры с друзьями".to_string()),
             pin_home: true,
             tray_menu: true,
             use_at_start: false,
@@ -4487,10 +4578,23 @@ impl Default for WizardDraft {
 }
 
 impl WizardDraft {
+    /// P6-fix D6c: смена шаблона обновляет имя профиля по умолчанию, если
+    /// пользователь ещё не задавал своё (имя совпадает с дефолтом старого
+    /// шаблона); значок шага 4 берётся из выбранного шаблона в
+    /// [`crate::icon_label_for`].
     pub fn pick_template(&mut self, id: &str) {
-        if WIZARD_TEMPLATES.iter().any(|template| template.id == id) {
-            self.template = id.to_string();
+        let Some(template) = wizard_template(id) else {
+            return;
+        };
+        if self.template == id {
+            return;
         }
+        let previous_default =
+            wizard_template(&self.template).map(|template| template.default_name);
+        if previous_default == Some(self.name.as_str()) {
+            self.name = template.default_name.to_string();
+        }
+        self.template = id.to_string();
     }
 
     pub fn set_service_action(&mut self, name: &str, action: &str) {
@@ -6706,6 +6810,15 @@ mod tests {
         assert!(palette.contains("tabs-height: 56px"));
     }
 
+    /// P6-fix D12: минимум окна задан (760×480 больше не получает
+    /// «обрезанный» вид — Windows не даёт сжать меньше минимума).
+    /// Константы в Rust: Slint не допускает width и min-width на одном Window.
+    #[test]
+    fn window_has_minimum_size() {
+        assert_eq!(crate::MIN_WINDOW_WIDTH, 1100);
+        assert_eq!(crate::MIN_WINDOW_HEIGHT, 700);
+    }
+
     #[test]
     fn link_chips_for_all_link_states() {
         let connected = json!("connected");
@@ -6740,13 +6853,25 @@ mod tests {
             ),
             ("Нет связи с треем".to_string(), 2)
         );
-        // link != Connected — ошибка.
+        // link != Connected при живом pipe — ошибка «Нет связи с ядром»
+        // (P6-fix D9: трей жив, потеряна связь трея с ядром).
         assert_eq!(
             banner(
                 true,
                 Some(&snapshot(json!("disconnected"), json!("stopped"), false))
             ),
-            ("Нет связи с треем".to_string(), 2)
+            ("Нет связи с ядром".to_string(), 2)
+        );
+        assert_eq!(
+            banner(
+                true,
+                Some(&snapshot(
+                    json!({"reconnecting": {"attempt": 1, "next_retry_ms": 100}}),
+                    json!("stopped"),
+                    false
+                ))
+            ),
+            ("Нет связи с ядром".to_string(), 2)
         );
         // stale — предупреждение.
         assert_eq!(
@@ -6764,6 +6889,67 @@ mod tests {
             ),
             (String::new(), 0)
         );
+    }
+
+    /// P6-fix D9b: строка ошибки сбрасывается при восстановлении связи.
+    #[test]
+    fn reconnect_clears_error_toast() {
+        // Переход в connected — ошибка сбрасывается.
+        assert!(reconnect_clears_toast(
+            "Ошибка: соединение с ядром закрыто",
+            false,
+            true
+        ));
+        // Связь уже была жива — тост не трогаем.
+        assert!(!reconnect_clears_toast(
+            "Ошибка: соединение с ядром закрыто",
+            true,
+            true
+        ));
+        // Связь не восстановилась — тост остаётся.
+        assert!(!reconnect_clears_toast(
+            "Ошибка: соединение с ядром закрыто",
+            false,
+            false
+        ));
+        // Не ошибка — не сбрасываем.
+        assert!(!reconnect_clears_toast("Профиль применён", false, true));
+    }
+
+    /// P6-fix D10: «Почему?» у YouTube открывает шторку 29 — имя берётся из
+    /// показанного списка карточек; порядок фикстур 01/41/42 различается,
+    /// индекс YouTube в каждом закреплён.
+    #[test]
+    fn service_why_name_matches_graph_card() {
+        // Из показанного списка — имя по индексу карточки.
+        let names: Vec<String> = ["WWW", "Steam", "YouTube", "Discord"]
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        assert_eq!(service_why_name(&names, 2), "YouTube");
+        // Пустой список — фикстура экрана 01 (YouTube — индекс 2).
+        assert_eq!(service_why_name(&[], 2), "YouTube");
+        // Порядок YouTube в каждой фикстуры экрана 01/41/42.
+        for fixture in [
+            crate::fixtures::screen_01(),
+            crate::fixtures::screen_41(),
+            crate::fixtures::screen_42(),
+        ] {
+            let services = fixture["services"].as_array().unwrap();
+            let youtube = services
+                .iter()
+                .position(|service| service["name"].as_str() == Some("YouTube"))
+                .expect("YouTube есть в фикстурах 01/41/42");
+            let names: Vec<String> = services
+                .iter()
+                .map(|service| service["name"].as_str().unwrap_or_default().to_string())
+                .collect();
+            assert_eq!(
+                service_why_name(&names, youtube),
+                "YouTube",
+                "индекс карточки графа {youtube} должен открывать шторку"
+            );
+        }
     }
 
     #[test]
@@ -7189,7 +7375,7 @@ mod tests {
     fn screen_02_running_stopped_pending_and_lost() {
         let fixture = crate::fixtures::screen_02();
         let running = crate::fixtures::snapshot();
-        let data = screen_02(Some(&running), &fixture, None, Some(5040));
+        let data = screen_02(Some(&running), &fixture, None, Some(5040), None);
         assert_eq!(data.state_text, "Подключено");
         assert_eq!(data.profile_name, "Повседневный");
         assert_eq!(data.uptime_text, "01 ч 24 мин");
@@ -7202,20 +7388,50 @@ mod tests {
         assert_eq!(data.events[0].title, "14:32 · Смена пути");
         assert!(data.events[1].right_ok);
         let stopped = crate::fixtures::snapshot_stopped();
-        let data = screen_02(Some(&stopped), &fixture, None, None);
+        let data = screen_02(Some(&stopped), &fixture, None, None, None);
         assert_eq!(data.state_text, "Остановлено");
         assert_eq!(data.uptime_text, "—");
         assert!(!data.stop_enabled);
         assert!(!data.restart_enabled);
-        let data = screen_02(Some(&running), &fixture, Some("Перезапуск…"), Some(5040));
+        let data = screen_02(
+            Some(&running),
+            &fixture,
+            Some("Перезапуск…"),
+            Some(5040),
+            None,
+        );
         assert_eq!(data.state_text, "Перезапуск…");
         assert!(!data.stop_enabled);
         assert!(!data.restart_enabled);
         let mut lost = running.clone();
         lost["link"] = json!("disconnected");
-        let data = screen_02(Some(&lost), &fixture, None, Some(5040));
+        let data = screen_02(Some(&lost), &fixture, None, Some(5040), None);
         assert_eq!(data.state_text, "Связь потеряна");
         assert!(!data.core_ok);
+    }
+
+    /// P6-fix D1: имя активного профиля — из снимка, иначе из `profiles.list`
+    /// (по id снимка либо по полю active); живой снимок без name.
+    #[test]
+    fn active_profile_name_from_snapshot_or_list() {
+        let list = json!({"profiles": [
+            {"id": "default", "name": "Повседневный", "active": true},
+            {"id": "igrovoy", "name": "Игровой", "active": false}
+        ]});
+        // Имя есть в снимке — оно и берётся.
+        let with_name = json!({"profile": {"id": "default", "name": "Из снимка"}});
+        assert_eq!(active_profile_name(&with_name, &list), "Из снимка");
+        // Живой снимок без name: имя по id из profiles.list.
+        let live = json!({"profile": {"id": "igrovoy", "name": null}});
+        assert_eq!(active_profile_name(&live, &list), "Игровой");
+        // id не найден в списке — имя по полю active.
+        let unknown = json!({"profile": {"id": "net-takogo", "name": null}});
+        assert_eq!(active_profile_name(&unknown, &list), "Повседневный");
+        // Нет ни id, ни active — пусто.
+        let empty = json!({"profile": {}});
+        assert_eq!(active_profile_name(&empty, &json!({"profiles": []})), "");
+        // Нет снимка-имени и списка — пусто.
+        assert_eq!(active_profile_name(&live, &json!({})), "");
     }
 
     /// Экран 03: активный шаблон по `profile.id` снимка, остальные не активны;
@@ -8592,6 +8808,26 @@ mod tests {
         // Неизвестный id игнорируется.
         draft.pick_template("bogus");
         assert_eq!(draft.template, "povsednevny");
+    }
+
+    /// P6-fix D6c: смена шаблона обновляет имя по умолчанию шага 4
+    /// («Рабочий» — не «Игры с друзьями»); своё имя пользователя сохраняется;
+    /// подпись значка берётся от шаблона.
+    #[test]
+    fn wizard_pick_template_updates_default_name_and_icon() {
+        let mut draft = WizardDraft::default();
+        assert_eq!(draft.name, "Игры с друзьями");
+        draft.pick_template("rabochiy");
+        assert_eq!(draft.template, "rabochiy");
+        assert_eq!(draft.name, "Рабочий", "имя по умолчанию — от шаблона");
+        // Своё имя при смене шаблона не затирается.
+        draft.name = "Мой профиль".to_string();
+        draft.pick_template("povsednevny");
+        assert_eq!(draft.name, "Мой профиль");
+        // Подпись значка — от выбранного шаблона.
+        assert_eq!(icon_label_for("rabochiy"), "Работа · мятный");
+        assert_eq!(icon_label_for("igrovoy"), "Геймпад · мятный");
+        assert_eq!(icon_label_for("bogus"), "");
     }
 
     /// «Только VPN» — текст сводки из ТЗ.

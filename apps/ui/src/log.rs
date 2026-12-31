@@ -104,13 +104,16 @@ fn civil_from_secs(secs: u64) -> (u64, u64, u64, u64, u64, u64) {
     let (hour, minute, second) = (rest / 3600, (rest % 3600) / 60, rest % 60);
     let z = days + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = (z - era * 400) as u64;
+    let doe = (z - era * 146097) as u64;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 100) / 365;
-    let year = (yoe as i64 + era * 400) as u64;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 3 };
+    // mp — номер месяца от марта (0 = март): mp<10 → март…декабрь (+3),
+    // mp≥10 → январь/февраль (−9).
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    // Эпоха с марта: январь/февраль относятся к следующему календарному году.
+    let year = (yoe as i64 + era * 400 + i64::from(month <= 2)) as u64;
     (year, month, day, hour, minute, second)
 }
 
@@ -129,6 +132,22 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// P6-fix D2: дата из секунд UTC — алгоритм Хиннанта (множитель era
+    /// 146097, месяц от марта, поправка года для января/февраля). Ранее
+    /// «4001-240-05T…» вместо 2026-12-31.
+    #[test]
+    fn civil_from_secs_known_dates() {
+        // 1767225600 = 2026-01-01T00:00:00Z; 2026-12-31 — 364-й день года.
+        let dec_31_2026 = 1767225600 + 364 * 86400;
+        assert_eq!(civil_from_secs(dec_31_2026), (2026, 12, 31, 0, 0, 0));
+        // Високосный 2024-02-29T12:34:56Z: 1704067200 = 2024-01-01, +59 дней.
+        let feb_29_2024 = 1704067200 + 59 * 86400 + 12 * 3600 + 34 * 60 + 56;
+        assert_eq!(civil_from_secs(feb_29_2024), (2024, 2, 29, 12, 34, 56));
+        // Январь (поправка года): 2026-01-15T00:00:00Z.
+        let jan_15_2026 = 1767225600 + 14 * 86400;
+        assert_eq!(civil_from_secs(jan_15_2026), (2026, 1, 15, 0, 0, 0));
     }
 
     #[test]

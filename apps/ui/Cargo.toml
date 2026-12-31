@@ -48,6 +48,9 @@ windows-sys = { workspace = true, features = [
     # Экран 25 (ТЗ R35): проверка «окно видно и не свёрнуто» —
     # IsWindowVisible/IsIconic.
     "Win32_UI_WindowsAndMessaging",
+    # P6-fix D12 (ревью): масштаб минимума окна из DIP в физические пиксели
+    # (WM_GETMINMAXINFO) — GetDpiForWindow.
+    "Win32_UI_HiDpi",
 ] }
 
 [build-dependencies]

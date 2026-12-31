@@ -192,10 +192,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             0
         }
         WM_HOTKEY => {
-            // F2: остановить сеанс, только если это разрешено (гейт как у пункта меню).
+            // F2: остановить сеанс, только если это разрешено (гейт как у
+            // пункта меню) и стоп не задублирован (P6-fix D4: быстрый повтор
+            // F2 не отправляет второй connection.stop).
             if wparam == HOTKEY_F2_ID {
                 let snapshot = ctx.app.latest.lock().unwrap().clone();
-                if menu::stop_allowed(&snapshot) {
+                if menu::stop_allowed(&snapshot) && !ctx.app.stop_debounced() {
+                    // Отметка до отправки (отправка асинхронная): при разрыве
+                    // канала stop_allowed по состоянию снимка всё равно не
+                    // пустит — лишняя отметка безвредна.
+                    ctx.app.note_stop_sent();
                     let app = Arc::clone(&ctx.app);
                     let handle = ctx.handle.clone();
                     handle.spawn(async move {
@@ -243,12 +249,21 @@ fn handle_command(ctx: &Win32Context, hwnd: HWND, id: usize) {
             let handle = ctx.handle.clone();
             handle.spawn(async move { app.connect_core().await });
         }
-        IDM_STOP => send_intent(
-            ctx,
-            Intent::StopSession {
-                operation_id: new_operation_id(),
-            },
-        ),
+        // Стоп из меню: тот же анти-дребезг, что у F2 (P6-fix D4).
+        IDM_STOP => {
+            if !ctx.app.stop_debounced() {
+                // Отметка до отправки (отправка асинхронная): при разрыве
+                // канала stop_allowed по состоянию снимка всё равно не
+                // пустит — лишняя отметка безвредна.
+                ctx.app.note_stop_sent();
+                send_intent(
+                    ctx,
+                    Intent::StopSession {
+                        operation_id: new_operation_id(),
+                    },
+                );
+            }
+        }
         IDM_RESTART => send_intent(
             ctx,
             Intent::RestartSession {

@@ -28,6 +28,85 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
 
 slint::include_modules!();
 
+/// P6-fix D12: минимум окна (DIP). Slint-компилятор не допускает `width`
+/// и `min-width` на одном Window — минимум задаётся через WM_GETMINMAXINFO
+/// ([`min_window_size::enforce`]).
+pub const MIN_WINDOW_WIDTH: i32 = 1100;
+pub const MIN_WINDOW_HEIGHT: i32 = 700;
+
+/// P6-fix D12: минимум окна через WM_GETMINMAXINFO (subclass wndproc).
+/// Окно полностью отрисовывается (winit + femtovg/software), нативных
+/// дочерних контролов нет — подкласс безопасен, оригинальный wndproc
+/// вызывается по цепочке. Ограничение: подкласс ставится на текущий HWND;
+/// при пересоздании HWND winit (смена монитора/DPI) подкласс теряется —
+/// минимум перестанет действовать до перезапуска.
+#[cfg(windows)]
+mod min_window_size {
+    use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWLP_WNDPROC, GetWindowLongPtrW, MINMAXINFO, SetWindowLongPtrW, WM_GETMINMAXINFO,
+    };
+
+    type WndFn = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+    static ORIG_PROC: AtomicUsize = AtomicUsize::new(0);
+    static MIN_W: AtomicI32 = AtomicI32::new(0);
+    static MIN_H: AtomicI32 = AtomicI32::new(0);
+
+    /// DIP → физические пиксели при данном DPI (округление, минимум 1).
+    fn scaled_dip_to_px(dip: i32, dpi: u32) -> i32 {
+        (((dip as f64) * (dpi as f64) / 96.0).round() as i32).max(1)
+    }
+
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        unsafe {
+            if msg == WM_GETMINMAXINFO {
+                let mmi = lp as *mut MINMAXINFO;
+                if !mmi.is_null() {
+                    // ptMinTrackSize — в физических пикселях: DIP-минимум
+                    // масштабируется DPI окна (0 — резерв 96).
+                    let dpi = GetDpiForWindow(hwnd);
+                    let dpi = if dpi == 0 { 96 } else { dpi };
+                    (*mmi).ptMinTrackSize.x = scaled_dip_to_px(MIN_W.load(Ordering::Relaxed), dpi);
+                    (*mmi).ptMinTrackSize.y = scaled_dip_to_px(MIN_H.load(Ordering::Relaxed), dpi);
+                }
+            }
+            let orig: WndFn = std::mem::transmute(ORIG_PROC.load(Ordering::Relaxed));
+            orig(hwnd, msg, wp, lp)
+        }
+    }
+
+    /// Установить минимум окна `hwnd` (вызывать до показа окна).
+    pub fn enforce(hwnd: HWND, min_w: i32, min_h: i32) {
+        MIN_W.store(min_w, Ordering::Relaxed);
+        MIN_H.store(min_h, Ordering::Relaxed);
+        unsafe {
+            let orig = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+            ORIG_PROC.store(orig as usize, Ordering::Relaxed);
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (wndproc as WndFn) as usize as isize);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::scaled_dip_to_px;
+
+        /// P6-fix D12 (ревью): DIP-минимум 1100×700 масштабируется DPI.
+        #[test]
+        fn scaled_dip_to_px_scales_by_dpi() {
+            assert_eq!(scaled_dip_to_px(1100, 96), 1100);
+            assert_eq!(scaled_dip_to_px(700, 96), 700);
+            assert_eq!(scaled_dip_to_px(1100, 120), 1375);
+            assert_eq!(scaled_dip_to_px(700, 120), 875);
+            assert_eq!(scaled_dip_to_px(1100, 144), 1650);
+            assert_eq!(scaled_dip_to_px(700, 144), 1050);
+            assert_eq!(scaled_dip_to_px(0, 96), 1, "минимум 1");
+        }
+    }
+}
+
 /// Каталог журнала: `%LOCALAPPDATA%\BypassTray\logs` (как у трея).
 fn log_dir() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -533,6 +612,8 @@ pub fn apply_wizard(ui: &AppShell, draft: &model::WizardDraft, menu: Option<usiz
     ui.set_wz_start(draft.use_at_start);
     ui.set_wz_summary(draft.summary_text().into());
     ui.set_wz_preview(draft.preview_text().into());
+    // P6-fix D6c: подпись «Значок и цвет» — от выбранного шаблона.
+    ui.set_wz_icon_label(model::icon_label_for(&draft.template).into());
     let menu_open = menu.is_some();
     ui.set_wz_menu_open(menu_open);
     ui.set_wz_menu_index(menu.map_or(-1, |index| index as i32));
@@ -1410,6 +1491,16 @@ fn main() {
             RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as usize),
             _ => None,
         });
+    // P6-fix D12: минимум окна — Windows не даст сжать меньше (760×480
+    // больше не получает «обрезанный» вид).
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd {
+        min_window_size::enforce(
+            hwnd as windows_sys::Win32::Foundation::HWND,
+            MIN_WINDOW_WIDTH,
+            MIN_WINDOW_HEIGHT,
+        );
+    }
     ui.set_dark(dark);
     ui.set_sections(
         nav::SECTIONS
@@ -1711,20 +1802,9 @@ fn main() {
     let shared_why = Arc::clone(&shared);
     ui.on_service_why(move |index| {
         let mut shared = shared_why.lock().unwrap();
-        // Имя сервиса — из последнего снимка экрана 01/42 (порядок карточек
-        // на экране 42 отличается от 01); без снимка — фикстура экрана 01.
-        let name = shared
-            .screen01_service_names
-            .get(index.max(0) as usize)
-            .cloned()
-            .or_else(|| {
-                fixtures::screen_01()["services"]
-                    .as_array()
-                    .and_then(|services| services.get(index.max(0) as usize))
-                    .and_then(|service| service["name"].as_str())
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
+        // Имя сервиса — из показанного списка карточек графа (порядок экрана
+        // 42 отличается от 01); без списка — фикстура экрана 01 (P6-fix D10).
+        let name = model::service_why_name(&shared.screen01_service_names, index.max(0) as usize);
         if name == "YouTube" {
             model::why_open(
                 &mut shared.why,
@@ -4142,12 +4222,12 @@ fn main() {
                             });
                             if need {
                                 shared.uptime_shown_at = Some(now);
-                                let base = fixture["uptime_sec"].as_u64().unwrap_or(0);
-                                let elapsed = shared
-                                    .snapshot_at
-                                    .map(|at| now.duration_since(at).unwrap_or_default().as_secs())
-                                    .unwrap_or(0);
-                                shared.s02_uptime = Some(base + elapsed);
+                                // P6-fix: uptime — от локального момента
+                                // наблюдения сеанса в running; фикстура
+                                // (5040 с) больше не даёт базу.
+                                shared.s02_uptime = shared
+                                    .session_running_since
+                                    .map(|since| since.elapsed().as_secs());
                             }
                             shared.s02_uptime
                         }
@@ -4157,11 +4237,16 @@ fn main() {
                             None
                         }
                     };
+                    let profiles_list = shared
+                        .data
+                        .get("profiles.list")
+                        .unwrap_or_else(|| fixtures::data()["profiles.list"].clone());
                     let data = model::screen_02(
                         snapshot.as_ref(),
                         &fixture,
                         shared.screen02_pending.as_deref(),
                         uptime,
+                        Some(&profiles_list),
                     );
                     apply_screen_02(&ui, &data);
                     ui.set_s02_capture(
@@ -4395,10 +4480,14 @@ fn main() {
                     );
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
+                // P6-fix D1: `state.get` имя профиля не отдаёт — имя активного
+                // берётся из кэша `profiles.list` (по id снимка либо active).
                 if let Some(value) = snapshot.as_ref() {
-                    ui.set_profile_name(
-                        value["profile"]["name"].as_str().unwrap_or_default().into(),
-                    );
+                    let profiles_list = shared
+                        .data
+                        .get("profiles.list")
+                        .unwrap_or_else(|| fixtures::data()["profiles.list"].clone());
+                    ui.set_profile_name(model::active_profile_name(value, &profiles_list).into());
                     ui.set_routing_text(model::routing_mode_text(&value["routing_mode"]).into());
                 }
                 let capture = shared

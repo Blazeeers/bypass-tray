@@ -131,6 +131,9 @@ pub struct Shared {
     pub snapshot: Option<Value>,
     /// Канал открыт (иначе баннер «Нет связи с треем» и затенение).
     pub pipe_connected: bool,
+    /// Связь с ядром жива в последнем снимке (переход к `connected` сбрасывает
+    /// строку ошибки — P6-fix D9b).
+    pub link_connected: bool,
     /// Текст тоста (итог последней команды).
     pub toast: String,
     /// id намерения → вид намерения (для текста тоста).
@@ -166,6 +169,11 @@ pub struct Shared {
     /// Экран 02: кэш uptime секунд и время последнего тика (раз в 30 с).
     pub s02_uptime: Option<u64>,
     pub uptime_shown_at: Option<SystemTime>,
+    /// Сеанс работает в последнем снимке и момент наблюдения перехода в
+    /// running: uptime экрана 02 считается от него, а не от фикстуры
+    /// (P6-fix: «01 ч 28 мин» при сессии ~30 мин).
+    pub session_running: bool,
+    pub session_running_since: Option<std::time::Instant>,
     /// Экран 03: индекс шаблона в модалке «Подробнее».
     pub screen03_modal: Option<usize>,
     /// Диалог 30 «Переход на игровой профиль» (ТЗ R39): подтверждение
@@ -465,12 +473,34 @@ async fn client_peek(
                             shared.routes_banner.clear();
                             // Новый успешный снимок закрывает модалку потери
                             // связи (ТЗ R31).
-                            let ok = snapshot.get("link").and_then(Value::as_str)
-                                == Some("connected")
+                            let connected = snapshot.get("link").and_then(Value::as_str)
+                                == Some("connected");
+                            let ok = connected
                                 && !snapshot["stale"].as_bool().unwrap_or(false);
                             if ok {
                                 model::link_lost_success(&mut shared.link_lost);
                             }
+                            // P6-fix D9b: после восстановления связи строка
+                            // ошибки («Ошибка: …») сбрасывается.
+                            if model::reconnect_clears_toast(
+                                &shared.toast,
+                                shared.link_connected,
+                                connected,
+                            ) {
+                                shared.toast.clear();
+                            }
+                            shared.link_connected = connected;
+                            // Uptime экрана 02: момент перехода сеанса в
+                            // running (фикстура больше не даёт базу).
+                            let running = model::variant_key(
+                                snapshot.get("session").unwrap_or(&Value::Null),
+                            ) == "running";
+                            if running && !shared.session_running {
+                                shared.session_running_since = Some(std::time::Instant::now());
+                            } else if !running {
+                                shared.session_running_since = None;
+                            }
+                            shared.session_running = running;
                             // Экран 36 (ТЗ R32): событие routing.action_required
                             // приходит полем снимка (трей перенаправит события
                             // ядра); токен в журнал не попадает.

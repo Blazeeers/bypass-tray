@@ -30,15 +30,25 @@ use crate::log::TrayLog;
 const CONNECT_RETRY: Duration = Duration::from_secs(5);
 /// Интервал чтения снимка AppState для рассылки по каналу.
 const SNAPSHOT_POLL: Duration = Duration::from_millis(250);
+/// Анти-дребезг стопа (P6-fix D4): второй `connection.stop` не отправляется,
+/// пока сеанс в переходе или предыдущий стоп отправлен менее назад.
+const STOP_DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// Общие данные трея (доступ из окна и задач runtime).
 pub struct AppShared {
     /// Слой состояния создаётся при первом успешном чтении endpoint.json.
     pub state: Mutex<Option<Arc<AppState<LiveProvider>>>>,
+    /// Эндпоинт, по которому создан [`AppShared::state`]: ядро перезапускается
+    /// со случайным портом и новым токеном (endpoint.json переписывается),
+    /// трей перечитывает файл и при смене эндпоинта поднимает новый слой
+    /// состояния (P6-fix D8).
+    pub endpoint: Mutex<Option<core_client::EndpointInfo>>,
     /// Подписка на видимость: держит poll-цикл AppState живым (Drop — остановка).
     pub subscription: Mutex<Option<state::Subscription<LiveProvider>>>,
     /// Последний снимок (окно читает для подсказки/меню/выхода).
     pub latest: Mutex<StateSnapshot>,
+    /// Момент последнего отправленного стопа (анти-дребезг F2/меню, P6-fix D4).
+    pub last_stop_at: Mutex<Option<std::time::Instant>>,
     /// Последняя модель меню (id пунктов «Профиль»).
     pub menu_model: Mutex<Vec<crate::menu::MenuEntry>>,
     pub log: Arc<TrayLog>,
@@ -51,8 +61,10 @@ impl AppShared {
     pub fn new(data_dir: PathBuf, log: Arc<TrayLog>, pipe_name: String, ui_path: PathBuf) -> Self {
         Self {
             state: Mutex::new(None),
+            endpoint: Mutex::new(None),
             subscription: Mutex::new(None),
             latest: Mutex::new(StateSnapshot::initial()),
+            last_stop_at: Mutex::new(None),
             menu_model: Mutex::new(Vec::new()),
             log,
             pipe_name,
@@ -63,13 +75,12 @@ impl AppShared {
 
     /// Убедиться в состоянии: endpoint.json прочитан, AppState создан и запущен.
     /// Файла нет — ядро не запущено (снимок остаётся Disconnected), без падения.
+    ///
+    /// endpoint.json перечитывается на каждом вызове: ядро при каждом старте
+    /// берёт случайный порт и новый токен (P6-fix D8) — при смене host/port/
+    /// token старый слой состояния сбрасывается и создаётся новый (без
+    /// перезапуска трея).
     pub async fn ensure_state(&self) -> Option<Arc<AppState<LiveProvider>>> {
-        {
-            let guard = self.state.lock().unwrap();
-            if let Some(state) = guard.clone() {
-                return Some(state);
-            }
-        }
         let endpoint = match read_endpoint(&self.data_dir) {
             Ok(endpoint) => endpoint,
             Err(error) => {
@@ -77,25 +88,67 @@ impl AppShared {
                 return None;
             }
         };
+        {
+            let guard = self.state.lock().unwrap();
+            let current = self.endpoint.lock().unwrap();
+            if let Some(state) = guard
+                .clone()
+                .filter(|_| current.as_ref() == Some(&endpoint))
+            {
+                return Some(state);
+            }
+        }
         let state = Arc::new(AppState::new(
-            LiveProvider::new(endpoint, ClientConfig::default()),
+            LiveProvider::new(endpoint.clone(), ClientConfig::default()),
             Config::default(),
         ));
         // Подписка держит poll-цикл живым (видимость у трея всегда).
         let subscription = state.subscribe();
-        {
+        let raced = {
             let mut guard = self.state.lock().unwrap();
-            if let Some(existing) = guard.clone() {
-                return Some(existing);
+            let mut current = self.endpoint.lock().unwrap();
+            if current.as_ref() == Some(&endpoint) {
+                // Другой вызов уже создал состояние для этого эндпоинта.
+                guard.clone()
+            } else {
+                *guard = Some(Arc::clone(&state));
+                *current = Some(endpoint);
+                None
             }
-            *guard = Some(Arc::clone(&state));
+        };
+        if let Some(existing) = raced {
+            return Some(existing);
         }
+        // Старая подписка замещается — poll-цикл старого состояния останавливается.
         *self.subscription.lock().unwrap() = Some(subscription);
         if let Err(error) = state.start().await {
             self.log
                 .warn(&format!("подключение к ядру не удалось: {error}"));
         }
         Some(state)
+    }
+
+    /// Анти-дребезг стопа (P6-fix D4): второй стоп не отправляется, пока
+    /// сеанс в переходе (Starting/Stopping) или предыдущий стоп отправлен
+    /// менее [`STOP_DEBOUNCE`] назад (снимок опрашивается раз в 250 мс и
+    /// может отставать).
+    pub fn stop_debounced(&self) -> bool {
+        let session = self.latest.lock().unwrap().session.clone();
+        if matches!(
+            session,
+            state::SessionState::Starting | state::SessionState::Stopping
+        ) {
+            return true;
+        }
+        self.last_stop_at
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < STOP_DEBOUNCE)
+    }
+
+    /// Отметить отправку стопа (окно анти-дребезга — от [`AppShared::stop_debounced`]).
+    pub fn note_stop_sent(&self) {
+        *self.last_stop_at.lock().unwrap() = Some(std::time::Instant::now());
     }
 
     /// Цикл подключения: endpoint.json может появиться позже (ядро стартует после трея).
@@ -489,6 +542,80 @@ mod tests {
             message: "ядро вернуло ошибку".into(),
         });
         assert!(summary.contains("rpc"));
+    }
+
+    fn temp_data_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "bypasstray-tray-{}-{}-{name}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_endpoint(dir: &Path, port: u16, token: &str) {
+        std::fs::write(
+            dir.join("endpoint.json"),
+            format!(r#"{{"transport":"tcp","host":"127.0.0.1","port":{port},"token":"{token}"}}"#),
+        )
+        .unwrap();
+    }
+
+    /// P6-fix D8: endpoint.json перечитывается — смена host/port/token
+    /// (ядро перезапущено на новом порту) поднимает новый слой состояния
+    /// без перезапуска трея; тот же эндпоинт — тот же слой.
+    #[tokio::test]
+    async fn ensure_state_reloads_changed_endpoint() {
+        let dir = temp_data_dir("endpoint-reload");
+        let log = Arc::new(TrayLog::open(&dir).unwrap());
+        let app = AppShared::new(dir.clone(), log, "pipe".into(), "ui.exe".into());
+        write_endpoint(&dir, 1, "token-a");
+        let first = app.ensure_state().await.expect("состояние создано");
+        // Тот же endpoint.json — тот же слой состояния.
+        let again = app.ensure_state().await.expect("состояние создано");
+        assert!(Arc::ptr_eq(&first, &again), "тот же эндпоинт — тот же слой");
+        // Ядро перезапущено: новый порт и токен — новый слой состояния.
+        write_endpoint(&dir, 2, "token-b");
+        let changed = app.ensure_state().await.expect("состояние создано");
+        assert!(
+            !Arc::ptr_eq(&first, &changed),
+            "смена эндпоинта — новый слой состояния"
+        );
+        assert_eq!(
+            *app.endpoint.lock().unwrap(),
+            Some(core_client::EndpointInfo {
+                transport: "tcp".into(),
+                host: "127.0.0.1".into(),
+                port: 2,
+                token: "token-b".into(),
+            })
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// P6-fix D4: анти-дребезг — второй стоп не отправляется, пока сеанс
+    /// в переходе или предыдущий стоп отправлен недавно.
+    #[test]
+    fn stop_debounce_blocks_duplicate_stop() {
+        let dir = temp_data_dir("stop-debounce");
+        let log = Arc::new(TrayLog::open(&dir).unwrap());
+        let app = AppShared::new(dir.clone(), log, "pipe".into(), "ui.exe".into());
+        // Сеанс работает, стоп не отправлялся — стоп разрешён.
+        app.latest.lock().unwrap().session = SessionState::Running;
+        assert!(!app.stop_debounced());
+        // Сразу после стопа дубль отклоняется.
+        app.note_stop_sent();
+        assert!(app.stop_debounced());
+        // Переход блокирует независимо от времени с прошлого стопа.
+        app.latest.lock().unwrap().session = SessionState::Stopping;
+        assert!(app.stop_debounced());
+        app.latest.lock().unwrap().session = SessionState::Starting;
+        assert!(app.stop_debounced());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Чтение без ядра (endpoint.json нет) → Failed disconnected.
