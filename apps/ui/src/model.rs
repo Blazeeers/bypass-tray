@@ -621,6 +621,168 @@ fn screen_01_build(
     })
 }
 
+/// Экран 01 из реальных данных маршрутизации (ТЗ R-D3): в автоматическом
+/// режиме пути и сервисы строятся из `routing.state` (desired/observed
+/// zapret/vpn/tgws, `effective.*_via_vpn`) и кэша state.get (имя активного
+/// узла);
+/// чипы/подпись/инфополоса — как в [`screen_01`]. Режим «Вручную» или
+/// пустой `routing.state` — то же, что [`screen_01`] (фикстура).
+pub fn screen_01_with_routing(
+    snapshot: &Value,
+    profiles_list: &Value,
+    selected_idx: Option<usize>,
+    mode_idx: Option<usize>,
+    routing_state: Option<&Value>,
+    state_get: Option<&Value>,
+) -> Option<Screen01Data> {
+    let mode = ModeKind::from_idx(mode_idx.unwrap_or(routing_mode_idx(&snapshot["routing_mode"])));
+    let Some(routing_state) = routing_state.filter(|_| mode != ModeKind::Manual) else {
+        return screen_01(snapshot, profiles_list, selected_idx, mode_idx);
+    };
+    let mut data = screen_01(snapshot, profiles_list, selected_idx, mode_idx)?;
+    let fixture = crate::fixtures::screen_01();
+    let services = &routing_state["services"];
+    let desired = |name: &str| services[name]["desired"].as_str() == Some("on");
+    // [1] Обход DPI: статус — desired zapret, подпись — «zapret2 · observed»
+    // (observed «unavailable»/пустой не показывается).
+    let zapret_observed = services["zapret"]["observed"].as_str().unwrap_or_default();
+    let dpi_caption = if zapret_observed.is_empty() || zapret_observed == "unavailable" {
+        "zapret2".to_string()
+    } else {
+        format!("zapret2 · {zapret_observed}")
+    };
+    // [2] VPN: подпись — имя активного узла (endpoint не показывается);
+    // статус — vpn.observed не остановлен, а при «unavailable» (ядро
+    // перезапущено, наблюдателя нет) — по сеансу (ТЗ R-D3-fix2). Узел и
+    // каталог берутся из кэша state.get (data.active_node/catalog.nodes);
+    // если кэша нет — из снимка.
+    let state = state_get.and_then(|v| v.get("data").or(Some(v)));
+    let source = state.unwrap_or(snapshot);
+    let active_id = source["active_node"].as_str().unwrap_or_default();
+    let vpn_caption = source["catalog"]["nodes"]
+        .as_array()
+        .and_then(|nodes| {
+            nodes
+                .iter()
+                .find(|node| node["id"].as_str() == Some(active_id))
+        })
+        .map(|node| {
+            let name = node["name"].as_str().unwrap_or_default();
+            if name.is_empty() {
+                active_id.to_string()
+            } else {
+                name.to_string()
+            }
+        })
+        .unwrap_or_else(|| "узел не выбран".to_string());
+    let vpn_observed = services["vpn"]["observed"].as_str().unwrap_or_default();
+    let vpn_on =
+        !matches!(vpn_observed, "" | "stopped") || session_is_running(&snapshot["session"]);
+    // [3] Мост Telegram: подпись — «TGWS · endpoint» (или observed, если
+    // endpoint пуст); статус — desired tgws.
+    let tgws_endpoint = services["tgws"]["endpoint"].as_str().unwrap_or_default();
+    let tgws_observed = services["tgws"]["observed"].as_str().unwrap_or_default();
+    let tgws_caption = if !tgws_endpoint.is_empty() {
+        format!("TGWS · {tgws_endpoint}")
+    } else if !tgws_observed.is_empty() && tgws_observed != "unavailable" {
+        format!("TGWS · {tgws_observed}")
+    } else {
+        "TGWS".to_string()
+    };
+    let tgws_on = desired("tgws");
+    data.paths = fixture["paths"]
+        .as_array()
+        .map(|paths| {
+            paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| {
+                    let mut caption = path["caption"].as_str().unwrap_or_default().to_string();
+                    let mut status = path["status"].as_str().unwrap_or_default().to_string();
+                    match index {
+                        1 => {
+                            caption = dpi_caption.clone();
+                            status = if desired("zapret") {
+                                "Вкл."
+                            } else {
+                                "Выкл."
+                            }
+                            .to_string();
+                        }
+                        2 => {
+                            caption = vpn_caption.clone();
+                            status = if vpn_on { "Вкл." } else { "Выкл." }.to_string();
+                        }
+                        3 => {
+                            caption = tgws_caption.clone();
+                            status = if tgws_on { "Вкл." } else { "Выкл." }.to_string();
+                        }
+                        _ => {}
+                    }
+                    Path01 {
+                        icon: path["icon"].as_str().unwrap_or_default().to_string(),
+                        name: path["name"].as_str().unwrap_or_default().to_string(),
+                        caption,
+                        status,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // Сервисы: YouTube/Discord — effective.*_via_vpn, Telegram — tgws
+    // (desired/observed running); остальные — «Не проверено» (проверок
+    // доступности в API нет). Политика — Авто, dot — только Available.
+    let effective = &routing_state["effective"];
+    let available = |name: &str| match name {
+        "YouTube" => effective["youtube_via_vpn"].as_bool() == Some(true),
+        "Discord" => effective["discord_via_vpn"].as_bool() == Some(true),
+        "Telegram" => desired("tgws") || services["tgws"]["observed"].as_str() == Some("running"),
+        _ => false,
+    };
+    data.services = fixture["services"]
+        .as_array()
+        .map(|services| {
+            services
+                .iter()
+                .map(|service| {
+                    let name = service["name"].as_str().unwrap_or_default();
+                    let state = if available(name) {
+                        ServiceState::Available
+                    } else {
+                        ServiceState::Unchecked
+                    };
+                    let status_info = ServiceStatus {
+                        state,
+                        policy: ServicePolicy::Auto,
+                        strict_vpn: false,
+                        via_reserve: false,
+                    };
+                    Service01 {
+                        icon: service["icon"].as_str().unwrap_or_default().to_string(),
+                        name: name.to_string(),
+                        dot: state == ServiceState::Available,
+                        status: service_status_text(&status_info),
+                        status_info,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let starts = |prefix: &str| {
+        data.services
+            .iter()
+            .filter(|service| service.status.starts_with(prefix))
+            .count() as u32
+    };
+    data.available = starts("Доступно");
+    data.total = data.services.len() as u32;
+    data.unchecked = starts("Не проверено");
+    data.no_path = starts("Без пути");
+    data.routes_enabled = [true; 3];
+    data.reserve = false;
+    Some(data)
+}
+
 /// Переключить путь по индексу карточки (1 — Обход DPI, 2 — VPN, 3 — Мост
 /// Telegram; индекс 0 — «Напрямую», без тумблера). Оптимистичное локальное
 /// переключение (ТЗ R41).
@@ -1370,8 +1532,9 @@ pub fn rule_preview_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
 /// Тост и баннер восстановления из копии (ТЗ R45).
 pub const BACKUP_DONE_TOAST: &str = "Настройки из копии применены";
 pub const BACKUP_STALE_BANNER: &str = "Профиль изменён в другом окне";
-/// Каталог серверов-замен (FIXTURE): `connection.nodes` в UI не читается,
-/// список — из фикстуры 45; при пустом ответе кэша — «Пропустить сервер».
+/// Каталог серверов-замен (FIXTURE 45): используется, когда кэш
+/// `connection.nodes` пуст (чтение не ответило или узлов нет); при пустом
+/// ответе кэша — «Пропустить сервер».
 pub const BACKUP_SERVERS: [&str; 4] = ["Франкфурт", "Хельсинки", "Варшава", "Амстердам"];
 /// Пояснение недоступного восстановления (низ модалки).
 pub const BACKUP_RESTORE_UNAVAILABLE: &str = "Восстановление недоступно.";
@@ -3008,6 +3171,72 @@ pub fn screen_06_data(auto_select: bool) -> Screen06Data {
             .unwrap_or_default()
             .to_string(),
     }
+}
+
+/// Экран 06 из реальных данных (ТЗ R-D3): узлы из `connection.nodes`,
+/// при пустом ответе — каталог снимка (`endpoint` не показывается);
+/// метки — по id активного/применённого/ожидающего/рекомендованного узла;
+/// пинга в API нет (`quality.nodes` — трафик relay) — все узлы «не
+/// проверен». Ни списка узлов, ни каталога — `None` (вызов оставляет
+/// фикстуру). Подписки в данных нет — пустая строка.
+pub fn screen_06_live(
+    auto_select: bool,
+    nodes_reply: Option<&Value>,
+    snapshot: Option<&Value>,
+) -> Option<Screen06Data> {
+    let nodes = nodes_reply
+        .and_then(|reply| reply["nodes"].as_array())
+        .filter(|nodes| !nodes.is_empty())
+        .or_else(|| snapshot.and_then(|snap| snap["catalog"]["nodes"].as_array()))?;
+    let active_id = nodes_reply
+        .and_then(|reply| reply["active_node"].as_str())
+        .or_else(|| snapshot.and_then(|snap| snap["active_node"].as_str()));
+    let applied_id = snapshot.and_then(|snap| snap["applied_node"].as_str());
+    let pending_id = snapshot.and_then(|snap| snap["pending_node"].as_str());
+    let recommended_id = nodes_reply.and_then(|reply| reply["recommended_node"].as_str());
+    let mut ready_count = 0;
+    let nodes: Vec<VpnNode> = nodes
+        .iter()
+        .map(|node| {
+            let id = node["id"].as_str().unwrap_or_default();
+            let name = node["name"].as_str().unwrap_or_default();
+            let mut labels: Vec<&str> = Vec::new();
+            if !id.is_empty() && active_id == Some(id) {
+                labels.push("активный");
+            }
+            if !id.is_empty() && applied_id == Some(id) {
+                labels.push("применён");
+                ready_count += 1;
+            }
+            if !id.is_empty() && pending_id == Some(id) {
+                labels.push("ожидает применения");
+            }
+            if !id.is_empty() && recommended_id == Some(id) {
+                labels.push("рекомендован");
+            }
+            VpnNode {
+                name: if name.is_empty() {
+                    id.to_string()
+                } else {
+                    name.to_string()
+                },
+                subtitle: if labels.is_empty() {
+                    "узел каталога".to_string()
+                } else {
+                    labels.join(" · ")
+                },
+                status: NodeStatus::Unchecked,
+            }
+        })
+        .collect();
+    let total_count = nodes.len();
+    Some(Screen06Data {
+        nodes,
+        auto_select,
+        ready_count,
+        total_count,
+        subscription_label: String::new(),
+    })
 }
 
 /// Статус модуля экрана 07 (ТЗ R15): работает, остановлен, не установлен.
@@ -7298,6 +7527,207 @@ mod tests {
         assert_eq!(data.services[4].status_info.policy, ServicePolicy::Rule);
     }
 
+    /// Снимок с каталогом узлов для тестов экрана 01 (ТЗ R-D3).
+    fn routing_snapshot() -> Value {
+        let mut snapshot = crate::fixtures::snapshot();
+        snapshot["active_node"] = json!("node-frankfurt");
+        snapshot["catalog"] = json!({"rev": 1, "nodes": [
+            {"id": "node-frankfurt", "name": "Франкфурт", "endpoint": "external:node-frankfurt"},
+            {"id": "node-helsinki", "name": "Хельсинки", "endpoint": "external:node-helsinki"}
+        ]});
+        snapshot
+    }
+
+    /// Реалистичный `routing.state` (плоский ответ ядра, ТЗ R-D3).
+    fn routing_state() -> Value {
+        json!({
+            "routing_active": "rabota",
+            "profile_pending": false,
+            "effective": {"youtube_via_vpn": true, "discord_via_vpn": true},
+            "mode": "blocked",
+            "tun": {"desired": "on", "observed": "on"},
+            "system_proxy": {"desired": "on", "observed": "on", "reason": ""},
+            "services": {
+                "vpn": {"desired": "up", "observed": "direct"},
+                "zapret": {"desired": "on", "observed": "running"},
+                "tgws": {"desired": "on", "observed": "running", "endpoint": "порт 1443"},
+                "droute": {"desired": "off", "observed": "off"}
+            },
+            "groups": {"youtube": "unknown"},
+            "overrides": {"user": 0, "audit": 17},
+            "automation": {"state": "idle", "preset": "automatic"},
+            "event_seq": 123
+        })
+    }
+
+    /// R-D3: экран 01 (авто) из routing.state — подпись VPN — имя активного
+    /// узла, статусы путей из desired/observed, YouTube/Discord/Telegram —
+    /// Available, остальные — Unchecked, счётчики сходятся.
+    #[test]
+    fn screen_01_with_routing_live_paths_and_services() {
+        let snapshot = routing_snapshot();
+        let routing = routing_state();
+        let data = screen_01_with_routing(
+            &snapshot,
+            &profiles_list(),
+            None,
+            None,
+            Some(&routing),
+            None,
+        )
+        .expect("running");
+        assert_eq!(data.mode, ModeKind::Auto);
+        // Пути: порядок и иконки — фикстура, подпись/статус — реальные.
+        assert_eq!(data.paths[0].caption, "Без обхода");
+        assert_eq!(data.paths[0].status, "");
+        assert_eq!(data.paths[1].caption, "zapret2 · running");
+        assert_eq!(data.paths[1].status, "Вкл.");
+        assert_eq!(data.paths[2].caption, "Франкфурт");
+        assert_eq!(data.paths[2].status, "Вкл.");
+        assert_eq!(data.paths[3].caption, "TGWS · порт 1443");
+        assert_eq!(data.paths[3].status, "Вкл.");
+        // Сервисы: порядок фикстуры — WWW, Steam, YouTube, Discord,
+        // Рабочий портал, Telegram.
+        assert_eq!(data.services[0].status, "Не проверено · Авто");
+        assert_eq!(data.services[1].status, "Не проверено · Авто");
+        assert_eq!(data.services[2].status, "Доступно · Авто");
+        assert_eq!(data.services[3].status, "Доступно · Авто");
+        assert_eq!(data.services[4].status, "Не проверено · Авто");
+        assert_eq!(data.services[5].status, "Доступно · Авто");
+        assert!(!data.services[0].dot);
+        assert!(data.services[2].dot);
+        assert_eq!(data.available, 3);
+        assert_eq!(data.unchecked, 3);
+        assert_eq!(data.no_path, 0);
+        assert_eq!(data.total, 6);
+        assert_eq!(data.routes_enabled, [true, true, true]);
+        assert!(!data.reserve);
+    }
+
+    /// R-D3: routing.state нет — результат равен screen_01 (фикстура).
+    #[test]
+    fn screen_01_with_routing_without_state_matches_screen_01() {
+        let snapshot = crate::fixtures::snapshot();
+        let expected = screen_01(&snapshot, &profiles_list(), None, None).unwrap();
+        let data =
+            screen_01_with_routing(&snapshot, &profiles_list(), None, None, None, None).unwrap();
+        assert_eq!(data, expected);
+    }
+
+    /// R-D3: режим «Вручную» — фикстура screen_41 даже при routing.state.
+    #[test]
+    fn screen_01_with_routing_manual_uses_fixture() {
+        let snapshot = crate::fixtures::snapshot();
+        let routing = routing_state();
+        let expected = screen_01(&snapshot, &profiles_list(), None, Some(2)).unwrap();
+        let data = screen_01_with_routing(
+            &snapshot,
+            &profiles_list(),
+            None,
+            Some(2),
+            Some(&routing),
+            None,
+        )
+        .unwrap();
+        assert_eq!(data, expected);
+        assert_eq!(data.mode, ModeKind::Manual);
+        assert_eq!(data.paths[1].caption, "zapret2 · 18 доменов");
+    }
+
+    /// R-D3: подпись VPN — id активного узла при пустом имени; «узел не
+    /// выбран», если узла нет в каталоге.
+    #[test]
+    fn screen_01_with_routing_vpn_caption_fallbacks() {
+        let routing = json!({"services": {"vpn": {"observed": "direct"}}});
+        let mut snapshot = routing_snapshot();
+        snapshot["catalog"]["nodes"][0]["name"] = json!("");
+        let data = screen_01_with_routing(
+            &snapshot,
+            &profiles_list(),
+            None,
+            None,
+            Some(&routing),
+            None,
+        )
+        .unwrap();
+        assert_eq!(data.paths[2].caption, "node-frankfurt");
+        let snapshot = crate::fixtures::snapshot();
+        let data = screen_01_with_routing(
+            &snapshot,
+            &profiles_list(),
+            None,
+            None,
+            Some(&routing),
+            None,
+        )
+        .unwrap();
+        assert_eq!(data.paths[2].caption, "узел не выбран");
+    }
+
+    /// R-D3-fix1: подпись VPN — имя узла из кэша state.get
+    /// (data.active_node/catalog.nodes), а не из снимка; при пустом имени —
+    /// id узла.
+    #[test]
+    fn screen_01_with_routing_vpn_caption_from_state_get() {
+        let routing = json!({"services": {"vpn": {"observed": "direct"}}});
+        let snapshot = crate::fixtures::snapshot();
+        let state_get = json!({"data": {
+            "active_node": "node-85fcce19a496dd31697c",
+            "catalog": {"nodes": [
+                {"id": "node-85fcce19a496dd31697c", "name": "Нидерланды"},
+                {"id": "node-2", "name": ""}
+            ]}
+        }});
+        let data = screen_01_with_routing(
+            &snapshot,
+            &profiles_list(),
+            None,
+            None,
+            Some(&routing),
+            Some(&state_get),
+        )
+        .unwrap();
+        assert_eq!(data.paths[2].caption, "Нидерланды");
+        let state_get = json!({"data": {
+            "active_node": "node-2",
+            "catalog": {"nodes": [{"id": "node-2", "name": ""}]}
+        }});
+        let data = screen_01_with_routing(
+            &snapshot,
+            &profiles_list(),
+            None,
+            None,
+            Some(&routing),
+            Some(&state_get),
+        )
+        .unwrap();
+        assert_eq!(data.paths[2].caption, "node-2");
+    }
+
+    /// R-D3-fix2: при observed «unavailable» (ядро перезапущено) и
+    /// running-сеансе статус VPN — «Вкл.»; stopped-снимок даёт None.
+    #[test]
+    fn screen_01_with_routing_vpn_unavailable_running_session_is_on() {
+        let routing = json!({"services": {"vpn": {"observed": "unavailable"}}});
+        let snapshot = routing_snapshot();
+        let data = screen_01_with_routing(
+            &snapshot,
+            &profiles_list(),
+            None,
+            None,
+            Some(&routing),
+            None,
+        )
+        .expect("running");
+        assert_eq!(data.paths[2].status, "Вкл.");
+        let mut stopped = snapshot;
+        stopped["session"] = json!("stopped");
+        assert!(
+            screen_01_with_routing(&stopped, &profiles_list(), None, None, Some(&routing), None,)
+                .is_none()
+        );
+    }
+
     /// Тумблер пути переключается локально; индекс 0 («Напрямую») — no-op.
     #[test]
     fn toggle_path_flips_locally_and_ignores_direct() {
@@ -8086,6 +8516,93 @@ mod tests {
         assert_eq!(data.ready_count, 1);
         assert_eq!(data.total_count, 3);
         assert_eq!(data.subscription_label, "Обновлена сегодня");
+    }
+
+    /// R-D3: экран 06 из connection.nodes — метки в порядке «активный ·
+    /// применён · ожидает применения · рекомендован», пустое имя — id,
+    /// все статусы Unchecked, ready_count — число «применён», подписка
+    /// пуста; endpoint из каталога снимка в подпись не попадает.
+    #[test]
+    fn screen_06_live_from_nodes_reply() {
+        let nodes_reply = json!({
+            "nodes": [
+                {"id": "n1", "name": "Франкфурт"},
+                {"id": "n2", "name": "Хельсинки"},
+                {"id": "n3", "name": ""}
+            ],
+            "catalog_rev": 1,
+            "config_rev": 12,
+            "active_node": "n1",
+            "recommended_node": "n3"
+        });
+        let snapshot = json!({
+            "active_node": "n1",
+            "applied_node": "n2",
+            "pending_node": "n3",
+            "catalog": {"rev": 1, "nodes": [
+                {"id": "n1", "name": "Франкфурт", "endpoint": "external:n1"},
+                {"id": "n2", "name": "Хельсинки", "endpoint": "external:n2"},
+                {"id": "n3", "name": "Варшава", "endpoint": "external:n3"}
+            ]}
+        });
+        let data = screen_06_live(true, Some(&nodes_reply), Some(&snapshot)).expect("nodes");
+        assert!(data.auto_select);
+        assert_eq!(data.total_count, 3);
+        assert_eq!(data.ready_count, 1);
+        assert_eq!(data.subscription_label, "");
+        assert_eq!(data.nodes[0].name, "Франкфурт");
+        assert_eq!(data.nodes[0].subtitle, "активный");
+        assert_eq!(data.nodes[1].subtitle, "применён");
+        // Пустое имя — id; метки через « · » в заданном порядке.
+        assert_eq!(data.nodes[2].name, "n3");
+        assert_eq!(data.nodes[2].subtitle, "ожидает применения · рекомендован");
+        assert!(
+            data.nodes
+                .iter()
+                .all(|node| node.status == NodeStatus::Unchecked)
+        );
+        // endpoint из каталога снимка в подпись не попадает.
+        assert!(
+            data.nodes
+                .iter()
+                .all(|node| !node.subtitle.contains("external"))
+        );
+    }
+
+    /// R-D3: connection.nodes нет — узлы из каталога снимка (endpoint не
+    /// показывается); «рекомендован» без ответа connection.nodes не
+    /// появляется.
+    #[test]
+    fn screen_06_live_falls_back_to_catalog() {
+        let snapshot = json!({
+            "active_node": "n1",
+            "applied_node": "n1",
+            "pending_node": null,
+            "catalog": {"rev": 1, "nodes": [
+                {"id": "n1", "name": "Франкфурт", "endpoint": "external:n1"},
+                {"id": "n2", "name": "Хельсинки", "endpoint": "external:n2"}
+            ]}
+        });
+        let data = screen_06_live(false, None, Some(&snapshot)).expect("catalog");
+        assert!(!data.auto_select);
+        assert_eq!(data.total_count, 2);
+        assert_eq!(data.ready_count, 1);
+        assert_eq!(data.nodes[0].subtitle, "активный · применён");
+        assert_eq!(data.nodes[1].subtitle, "узел каталога");
+        assert!(
+            data.nodes
+                .iter()
+                .all(|node| !node.subtitle.contains("external"))
+        );
+    }
+
+    /// R-D3: ни списка узлов, ни каталога — None (вызов оставляет
+    /// фикстуру); пустой ответ connection.nodes — фолбэк на снимок.
+    #[test]
+    fn screen_06_live_none_without_nodes() {
+        assert!(screen_06_live(true, None, None).is_none());
+        assert!(screen_06_live(true, Some(&json!({})), Some(&json!({}))).is_none());
+        assert!(screen_06_live(true, Some(&json!({"nodes": []})), None).is_none());
     }
 
     /// Экран 07: статусы → подписи, дефолтный выбор — zapret2; живой

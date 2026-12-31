@@ -4097,18 +4097,21 @@ fn main() {
                 // Диалог 48 (ТЗ R48): «Уведомления» поверх экрана 14.
                 apply_notifications_dialog(&ui, &shared.notifications);
                 // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
-                // — локальный выбор поверх снимка.
+                // — локальный выбор поверх снимка; пути и сервисы — из кэша
+                // routing.state (REAL), без него — фикстура.
                 let data01 = if show01 {
                     snapshot.as_ref().and_then(|value| {
                         let profiles_list = shared
                             .data
                             .get("profiles.list")
                             .unwrap_or_else(|| fixtures::data()["profiles.list"].clone());
-                        model::screen_01(
+                        model::screen_01_with_routing(
                             value,
                             &profiles_list,
                             shared.screen01_profile,
                             shared.screen01_mode,
+                            shared.data.get("routing.state").as_ref(),
+                            shared.data.get("state.get").as_ref(),
                         )
                     })
                 } else {
@@ -4304,10 +4307,16 @@ fn main() {
                     );
                     apply_screen_05(&ui, &data05);
                 }
-                // Данные экрана 06: узлы — локальные (FIXTURE), «Автоматически» —
-                // локальный переключатель; реальных методов списка узлов нет.
+                // Данные экрана 06: узлы — из кэша connection.nodes (REAL)
+                // или каталога снимка; «Автоматически» — локальный
+                // переключатель; без данных — фикстура.
                 if show06 {
-                    let data06 = model::screen_06_data(shared.screen06_auto);
+                    let data06 = model::screen_06_live(
+                        shared.screen06_auto,
+                        shared.data.get("connection.nodes").as_ref(),
+                        snapshot.as_ref(),
+                    )
+                    .unwrap_or_else(|| model::screen_06_data(shared.screen06_auto));
                     apply_screen_06(&ui, &data06);
                 }
                 // Данные экрана 07: строки — фикстура (FIXTURE; реального

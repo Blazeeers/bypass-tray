@@ -763,16 +763,21 @@ pub fn traffic_ingest(shared: &mut Shared, value: &Value) {
         .push_point(started, rx_total, tx_total);
 }
 
-/// Стартовый набор чтений (ТЗ R7, R-D5): при link connected после каждого
-/// изменения снимка (в том числе после восстановления связи — `seq` меняется
-/// на переходе link). `profiles.list` — источник имён профилей (реальное
-/// ядро не отдаёт имя в `state.get`).
-pub fn initial_queries() -> [&'static str; 4] {
+/// Стартовый набор чтений (ТЗ R7, R-D5, R-D3, R-D3-fix2): при link
+/// connected после каждого изменения снимка (в том числе после
+/// восстановления связи — `seq` меняется на переходе link).
+/// `profiles.list` — источник имён профилей (реальное ядро не отдаёт имя в
+/// `state.get`); `connection.nodes` — список узлов экрана 06 и серверов-замен
+/// экрана 45; `state.get` — активный узел и каталог экрана 01 (ТЗ R-D3-fix2:
+/// без стартового чтения подпись VPN — «узел не выбран»).
+pub fn initial_queries() -> [&'static str; 6] {
     [
         "core.hello",
         "routing.state",
         "modules.list",
         "profiles.list",
+        "connection.nodes",
+        "state.get",
     ]
 }
 
@@ -1112,14 +1117,17 @@ mod tests {
         }
     }
 
-    /// R-D5: стартовый набор чтений содержит profiles.list (имена профилей
-    /// приходят из ядра, а не из фикстуры).
+    /// R-D5/R-D3/R-D3-fix2: стартовый набор чтений содержит profiles.list
+    /// (имена профилей приходят из ядра), connection.nodes (узлы экрана 06)
+    /// и state.get (активный узел экрана 01).
     #[test]
     fn initial_queries_include_profiles_list() {
         assert!(initial_queries().contains(&"profiles.list"));
         assert!(initial_queries().contains(&"core.hello"));
         assert!(initial_queries().contains(&"routing.state"));
         assert!(initial_queries().contains(&"modules.list"));
+        assert!(initial_queries().contains(&"connection.nodes"));
+        assert!(initial_queries().contains(&"state.get"));
     }
 
     /// Кэш данных в Shared: модель берёт core_version из core.hello.
