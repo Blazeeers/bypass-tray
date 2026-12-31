@@ -28,8 +28,11 @@ pub struct Config {
     pub backoff_base_ms: u64,
     /// Максимум backoff, мс.
     pub backoff_max_ms: u64,
-    /// Тайм-аут запросов `state.get` и команд.
+    /// Тайм-аут запросов чтения (`state.get` и канал чтения).
     pub request_timeout: Duration,
+    /// Тайм-аут команд: ядро может подтверждать запуск долго (проба узла —
+    /// ~9 с; bypass-ctl по умолчанию `-timeout 60s`).
+    pub command_timeout: Duration,
     /// Seed детерминированного источника jitter.
     pub rng_seed: u64,
 }
@@ -41,6 +44,7 @@ impl Default for Config {
             backoff_base_ms: 250,
             backoff_max_ms: 10_000,
             request_timeout: Duration::from_secs(5),
+            command_timeout: Duration::from_secs(60),
             rng_seed: 0x5eed_2026,
         }
     }
@@ -327,7 +331,7 @@ impl<P: ApiProvider> AppState<P> {
             };
         };
         let result = api
-            .request(method, params, self.core.config.request_timeout)
+            .request(method, params, self.core.config.command_timeout)
             .await;
         // Обрыв/смена поколения в момент ожидания: не повторяем, сверяемся через state.get.
         let epoch_changed = {
@@ -364,7 +368,12 @@ impl<P: ApiProvider> AppState<P> {
                 }
                 other => CommandOutcome::Failed {
                     kind: other.kind().to_string(),
-                    message: other.to_string(),
+                    // Текст ядра — как есть: UI показывает его в тосте
+                    // («Ошибка: исполнитель не подтвердил запуск»).
+                    message: match other {
+                        CoreCallError::Rpc { message, .. } => message.clone(),
+                        _ => other.to_string(),
+                    },
                 },
             },
         }
@@ -516,7 +525,7 @@ impl<P: ApiProvider> AppState<P> {
             return disconnected_failure();
         };
         let result = api
-            .request(method, params, self.core.config.request_timeout)
+            .request(method, params, self.core.config.command_timeout)
             .await;
         // Обрыв/смена поколения в момент ожидания: не повторяем, сверяемся.
         let epoch_changed = {
@@ -555,7 +564,12 @@ impl<P: ApiProvider> AppState<P> {
                 }
                 other => CommandOutcome::Failed {
                     kind: other.kind().to_string(),
-                    message: other.to_string(),
+                    // Текст ядра — как есть: UI показывает его в тосте
+                    // («Ошибка: исполнитель не подтвердил запуск»).
+                    message: match other {
+                        CoreCallError::Rpc { message, .. } => message.clone(),
+                        _ => other.to_string(),
+                    },
                 },
             },
         }

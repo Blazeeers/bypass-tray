@@ -390,6 +390,7 @@ fn session_state_name(state: &state::SessionState) -> String {
         state::SessionState::Starting => "starting",
         state::SessionState::Running => "running",
         state::SessionState::Stopping => "stopping",
+        state::SessionState::Degraded => "degraded",
         state::SessionState::Error { .. } => "error",
     }
     .to_string()

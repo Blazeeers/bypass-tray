@@ -153,9 +153,10 @@ async fn run_client(
     handler: &IntentHandler,
     queries: &QueryHandler,
 ) -> Result<(), PipeError> {
+    let mut read_buf: Vec<u8> = Vec::new();
     loop {
         tokio::select! {
-            line = read_line(pipe) => {
+            line = read_line(pipe, &mut read_buf) => {
                 let line = line?;
                 let value: Value = match serde_json::from_slice(&line) {
                     Ok(value) => value,
@@ -213,24 +214,32 @@ fn snapshot_seq(snapshot: &Value) -> u64 {
     snapshot.get("seq").and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// Кадр = строка до `\n`; накопленный объём сверх [`MAX_LINE_BYTES`] → разрыв.
-async fn read_line<R: AsyncReadExt + Unpin>(reader: &mut R) -> Result<Vec<u8>, PipeError> {
-    let mut line: Vec<u8> = Vec::new();
+/// Кадр = строка до `\n`; остаток чанка после первого кадра остаётся в `buf`
+/// (R-D5: кадры, записанные одной записью, не теряются). Накопленный объём
+/// текущей строки сверх [`MAX_LINE_BYTES`] → разрыв.
+async fn read_line<R: AsyncReadExt + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+) -> Result<Vec<u8>, PipeError> {
     let mut chunk = [0u8; 4096];
     loop {
+        if let Some(end) = buf.iter().position(|&byte| byte == b'\n') {
+            let line = buf[..end].to_vec();
+            buf.drain(..=end);
+            if line.len() > MAX_LINE_BYTES {
+                return Err(PipeError::TooLong);
+            }
+            return Ok(line);
+        }
+        // '\n' в буфере нет: весь buf — текущая строка.
+        if buf.len() > MAX_LINE_BYTES {
+            return Err(PipeError::TooLong);
+        }
         let read = reader.read(&mut chunk).await?;
         if read == 0 {
             return Err(PipeError::Closed);
         }
-        for &byte in &chunk[..read] {
-            if byte == b'\n' {
-                return Ok(line);
-            }
-            line.push(byte);
-            if line.len() > MAX_LINE_BYTES {
-                return Err(PipeError::TooLong);
-            }
-        }
+        buf.extend_from_slice(&chunk[..read]);
     }
 }
 
@@ -247,6 +256,7 @@ async fn write_frame<W: AsyncWriteExt + Unpin>(
 /// Клиент канала (UI): подключение к имени [`pipe_name`] сеанса.
 pub struct PipeClient {
     pipe: NamedPipeClient,
+    read_buf: Vec<u8>,
 }
 
 impl PipeClient {
@@ -257,7 +267,12 @@ impl PipeClient {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             match ClientOptions::new().open(name.as_str()) {
-                Ok(pipe) => return Ok(Self { pipe }),
+                Ok(pipe) => {
+                    return Ok(Self {
+                        pipe,
+                        read_buf: Vec::new(),
+                    });
+                }
                 Err(error) => {
                     let code = error.raw_os_error();
                     let transient = code == Some(ERROR_PIPE_BUSY as i32)
@@ -319,7 +334,7 @@ impl PipeClient {
 
     /// Следующее сообщение сервера; разрыв → [`PipeError::Closed`].
     pub async fn recv(&mut self) -> Result<ServerMessage, PipeError> {
-        let line = read_line(&mut self.pipe).await?;
+        let line = read_line(&mut self.pipe, &mut self.read_buf).await?;
         let value: Value = serde_json::from_slice(&line).map_err(|_| PipeError::Closed)?;
         ServerMessage::from_value(&value).ok_or(PipeError::Closed)
     }
@@ -329,5 +344,60 @@ impl PipeClient {
         line.push(b'\n');
         self.pipe.write_all(&line).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R-D5: три кадра одной записью читаются подряд — остаток чанка не теряется.
+    #[tokio::test]
+    async fn glued_frames_read_back_to_back() {
+        let (mut writer, mut reader) = tokio::io::duplex(4096);
+        writer
+            .write_all(b"{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n")
+            .await
+            .unwrap();
+        let mut buf = Vec::new();
+        for expected in [b"{\"n\":1}", b"{\"n\":2}", b"{\"n\":3}"] {
+            let line = read_line(&mut reader, &mut buf).await.unwrap();
+            assert_eq!(line, expected);
+        }
+        assert!(buf.is_empty());
+    }
+
+    /// Кадр, разрезанный посреди строки на два чтения, собирается.
+    #[tokio::test]
+    async fn frame_split_across_reads_assembles() {
+        let (mut writer, mut reader) = tokio::io::duplex(64);
+        writer.write_all(b"{\"n\":12").await.unwrap();
+        let rest = tokio::spawn(async move {
+            writer.write_all(b"3}\n").await.unwrap();
+        });
+        let mut buf = Vec::new();
+        let line = read_line(&mut reader, &mut buf).await.unwrap();
+        assert_eq!(line, b"{\"n\":123}");
+        rest.await.unwrap();
+    }
+
+    /// EOF как прежде: пустой поток и хвост без '\n' → Closed.
+    #[tokio::test]
+    async fn eof_is_closed_as_before() {
+        let (writer, mut reader) = tokio::io::duplex(64);
+        drop(writer);
+        let mut buf = Vec::new();
+        assert!(matches!(
+            read_line(&mut reader, &mut buf).await,
+            Err(PipeError::Closed)
+        ));
+
+        let (mut writer, mut reader) = tokio::io::duplex(64);
+        writer.write_all(b"partial").await.unwrap();
+        drop(writer);
+        assert!(matches!(
+            read_line(&mut reader, &mut buf).await,
+            Err(PipeError::Closed)
+        ));
     }
 }

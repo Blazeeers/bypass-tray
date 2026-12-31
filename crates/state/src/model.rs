@@ -26,7 +26,12 @@ pub enum SessionState {
     Starting,
     Running,
     Stopping,
-    Error { message: String },
+    /// Штатное состояние ядра после провала старта (узел не прошёл проверку):
+    /// из него разрешён `connection.start`.
+    Degraded,
+    Error {
+        message: String,
+    },
 }
 
 impl SessionState {
@@ -37,6 +42,7 @@ impl SessionState {
             "starting" => Self::Starting,
             "running" => Self::Running,
             "stopping" => Self::Stopping,
+            "degraded" | "recovery" => Self::Degraded,
             other => Self::Error {
                 message: other.to_string(),
             },

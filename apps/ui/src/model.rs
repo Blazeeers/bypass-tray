@@ -63,6 +63,9 @@ pub fn link_chip(link: &Value) -> String {
 pub fn session_chip(session: &Value) -> String {
     match variant_key(session).as_str() {
         "stopped" => "Сеанс остановлен".to_string(),
+        // degraded — штатное состояние ядра после провала старта: сеанс не
+        // работает, «Подключить» снова доступна (R-D4).
+        "degraded" => "Сеанс остановлен с ошибкой".to_string(),
         "starting" => "Запуск…".to_string(),
         "running" => "Сеанс работает".to_string(),
         "stopping" => "Остановка…".to_string(),
@@ -379,10 +382,12 @@ pub fn caption_01(profile_name: &str) -> String {
     format!("Новые соединения · профиль «{profile_name}»")
 }
 
-/// Имя активного профиля (P6-fix D1): из снимка (`profile.name`), если
-/// пусто — из кэша `profiles.list` по `profile.id` снимка, иначе по полю
-/// `active`. `state.get` имя профиля не отдаёт (`ProfileInfo.name = None`),
-/// поэтому живое имя берётся из списка профилей.
+/// Имя активного профиля (P6-fix D1, R-D5): из снимка (`profile.name`), если
+/// пусто — из кэша `profiles.list` по `profile.id` снимка, иначе по
+/// top-level `active_profile` списка (реальный ответ ядра не содержит поля
+/// `active` у профиля — активный задан top-level). `state.get` имя профиля
+/// не отдаёт (`ProfileInfo.name = None`), поэтому живое имя берётся из
+/// списка профилей.
 pub fn active_profile_name(snapshot: &Value, profiles_list: &Value) -> String {
     let name = snapshot["profile"]["name"].as_str().unwrap_or_default();
     if !name.is_empty() {
@@ -397,6 +402,14 @@ pub fn active_profile_name(snapshot: &Value, profiles_list: &Value) -> String {
         && let Some(profile) = profiles
             .iter()
             .find(|profile| profile["id"].as_str() == Some(id))
+    {
+        return profile["name"].as_str().unwrap_or_default().to_string();
+    }
+    let active_id = profiles_list["active_profile"].as_str().unwrap_or_default();
+    if !active_id.is_empty()
+        && let Some(profile) = profiles
+            .iter()
+            .find(|profile| profile["id"].as_str() == Some(active_id))
     {
         return profile["name"].as_str().unwrap_or_default().to_string();
     }
@@ -785,6 +798,7 @@ pub fn screen_02(
         {
             Some("running") => "Подключено".to_string(),
             Some("stopped") => "Остановлено".to_string(),
+            Some("degraded") => "Остановлено с ошибкой".to_string(),
             Some("starting") => "Запуск…".to_string(),
             Some("stopping") => "Остановка…".to_string(),
             _ => "Нет данных".to_string(),
@@ -4338,9 +4352,11 @@ pub fn routing_mode_text(mode: &Value) -> String {
 }
 
 /// Экран 40 «Подключение остановлено»: ядро подключено и сеанс остановлен
-/// (ТЗ R8). Сеанс работает — экран 40 не показывается.
+/// или деградирован (ТЗ R8, R-D4: из degraded разрешён connection.start).
+/// Сеанс работает — экран 40 не показывается.
 pub fn screen_40(link: &Value, session: &Value) -> bool {
-    variant_key(link) == "connected" && variant_key(session) == "stopped"
+    variant_key(link) == "connected"
+        && matches!(variant_key(session).as_str(), "stopped" | "degraded")
 }
 
 /// Версия ядра: из `core.hello` в кэше чтений, если есть; иначе пусто
@@ -6836,6 +6852,11 @@ mod tests {
         assert_eq!(session_chip(&json!("starting")), "Запуск…");
         assert_eq!(session_chip(&json!("running")), "Сеанс работает");
         assert_eq!(session_chip(&json!("stopping")), "Остановка…");
+        // R-D4: degraded — сеанс не работает, «Подключить» доступна.
+        assert_eq!(
+            session_chip(&json!("degraded")),
+            "Сеанс остановлен с ошибкой"
+        );
         assert_eq!(session_chip(&json!("unknown")), "Нет данных");
         assert_eq!(
             session_chip(&json!({"error": {"message": "x"}})),
@@ -7039,8 +7060,11 @@ mod tests {
     #[test]
     fn screen_40_only_when_stopped_and_connected() {
         assert!(screen_40(&json!("connected"), &json!("stopped")));
+        // R-D4: degraded — экран 40 с кнопкой «Подключить».
+        assert!(screen_40(&json!("connected"), &json!("degraded")));
         assert!(!screen_40(&json!("connected"), &json!("running")));
         assert!(!screen_40(&json!("disconnected"), &json!("stopped")));
+        assert!(!screen_40(&json!("disconnected"), &json!("degraded")));
     }
 
     fn profiles_list() -> Value {
@@ -7393,6 +7417,13 @@ mod tests {
         assert_eq!(data.uptime_text, "—");
         assert!(!data.stop_enabled);
         assert!(!data.restart_enabled);
+        // R-D4: degraded — «Остановлено с ошибкой», кнопки неактивны.
+        let mut degraded = stopped.clone();
+        degraded["session"] = json!("degraded");
+        let data = screen_02(Some(&degraded), &fixture, None, None, None);
+        assert_eq!(data.state_text, "Остановлено с ошибкой");
+        assert!(!data.stop_enabled);
+        assert!(!data.restart_enabled);
         let data = screen_02(
             Some(&running),
             &fixture,
@@ -7432,6 +7463,21 @@ mod tests {
         assert_eq!(active_profile_name(&empty, &json!({"profiles": []})), "");
         // Нет снимка-имени и списка — пусто.
         assert_eq!(active_profile_name(&live, &json!({})), "");
+    }
+
+    /// R-D5: реальная форма profiles.list ядра — активный задан top-level
+    /// `active_profile` (поля `active` у профиля нет): имя «Работа».
+    #[test]
+    fn active_profile_name_real_core_shape() {
+        let list = json!({"active_profile": "rabota", "config_rev": 85, "profiles": [
+            {"id": "rabota", "name": "Работа"}
+        ]});
+        // По id снимка.
+        let live = json!({"profile": {"id": "rabota", "name": null}});
+        assert_eq!(active_profile_name(&live, &list), "Работа");
+        // id не найден в списке — по top-level active_profile.
+        let unknown = json!({"profile": {"id": "net-takogo", "name": null}});
+        assert_eq!(active_profile_name(&unknown, &list), "Работа");
     }
 
     /// Экран 03: активный шаблон по `profile.id` снимка, остальные не активны;

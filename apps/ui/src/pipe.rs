@@ -763,9 +763,21 @@ pub fn traffic_ingest(shared: &mut Shared, value: &Value) {
         .push_point(started, rx_total, tx_total);
 }
 
+/// Стартовый набор чтений (ТЗ R7, R-D5): при link connected после каждого
+/// изменения снимка (в том числе после восстановления связи — `seq` меняется
+/// на переходе link). `profiles.list` — источник имён профилей (реальное
+/// ядро не отдаёт имя в `state.get`).
+pub fn initial_queries() -> [&'static str; 4] {
+    [
+        "core.hello",
+        "routing.state",
+        "modules.list",
+        "profiles.list",
+    ]
+}
+
 /// Один refresh на изменение снимка (смысловой `seq` — config_rev/session/
-/// link): при link connected запрашиваются `core.hello`, `routing.state`
-/// (ТЗ R7) и `modules.list` (статусы экрана 07, ТЗ R15).
+/// link): при link connected запрашиваются [`initial_queries`].
 /// Без таймера-опроса: следующий запрос — на следующем изменении снимка.
 async fn refresh_data(
     client: &mut PipeClient,
@@ -782,7 +794,7 @@ async fn refresh_data(
     if snapshot.get("link").and_then(Value::as_str) != Some("connected") {
         return Ok(()); // ядро не подключено — читать нечего.
     }
-    for method in ["core.hello", "routing.state", "modules.list"] {
+    for method in initial_queries() {
         let id = query_id(counter);
         pending.insert(
             id.clone(),
@@ -1098,6 +1110,16 @@ mod tests {
             assert_eq!(parts.len(), 3, "три части: {id}");
             assert!(parts[2].parse::<u128>().is_ok(), "время в мс: {id}");
         }
+    }
+
+    /// R-D5: стартовый набор чтений содержит profiles.list (имена профилей
+    /// приходят из ядра, а не из фикстуры).
+    #[test]
+    fn initial_queries_include_profiles_list() {
+        assert!(initial_queries().contains(&"profiles.list"));
+        assert!(initial_queries().contains(&"core.hello"));
+        assert!(initial_queries().contains(&"routing.state"));
+        assert!(initial_queries().contains(&"modules.list"));
     }
 
     /// Кэш данных в Shared: модель берёт core_version из core.hello.

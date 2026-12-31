@@ -19,6 +19,7 @@ fn cfg(poll_ms: u64, backoff_base_ms: u64, backoff_max_ms: u64) -> Config {
         backoff_base_ms,
         backoff_max_ms,
         request_timeout: Duration::from_secs(5),
+        command_timeout: Duration::from_secs(60),
         rng_seed: 7,
     }
 }
@@ -312,6 +313,7 @@ async fn command_timeout_reconciles_without_retry() {
         .await;
     let config = Config {
         request_timeout: Duration::from_millis(50),
+        command_timeout: Duration::from_millis(50),
         ..cfg(20, 10, 40)
     };
     let app = AppState::new(FakeProvider::new(shared.clone()), config);
@@ -785,4 +787,66 @@ async fn read_rpc_error_fails_with_code_kind() {
         }
         other => panic!("ожидался Failed, получен {other:?}"),
     }
+}
+
+/// R-D4: degraded/recovery — штатное состояние ядра (после провала старта),
+/// не Error; неизвестное значение по-прежнему Error. Сериализация — "degraded".
+#[test]
+fn session_state_from_core_degraded() {
+    assert_eq!(SessionState::from_core("degraded"), SessionState::Degraded);
+    assert_eq!(SessionState::from_core("recovery"), SessionState::Degraded);
+    assert_eq!(
+        SessionState::from_core("неведомое"),
+        SessionState::Error {
+            message: "неведомое".to_string()
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&SessionState::Degraded).unwrap(),
+        "\"degraded\""
+    );
+}
+
+/// R-D2: ответ ядра BUSY приходит позже request_timeout, но раньше
+/// command_timeout — Failed с текстом ядра (не OutcomeUnknown, не повтор).
+#[tokio::test]
+async fn command_busy_after_request_timeout_fails_with_core_message() {
+    let shared = FakeShared::new();
+    shared
+        .set_delay("connection.start", Duration::from_millis(150))
+        .await;
+    shared
+        .set_outcome(
+            "connection.start",
+            CallOutcome::Err(CoreCallError::Rpc {
+                code: protocol::rpc::CODE_BUSY,
+                message: "исполнитель не подтвердил запуск".to_string(),
+            }),
+        )
+        .await;
+    let config = Config {
+        request_timeout: Duration::from_millis(50),
+        command_timeout: Duration::from_millis(2000),
+        ..cfg(20, 10, 40)
+    };
+    let app = AppState::new(FakeProvider::new(shared.clone()), config);
+    app.start().await.unwrap();
+
+    let outcome = app
+        .apply_intent(Intent::StartSession {
+            operation_id: new_operation_id(),
+        })
+        .await;
+    match outcome {
+        CommandOutcome::Failed { kind, message } => {
+            assert_eq!(kind, protocol::ErrorCode::Busy.name());
+            assert_eq!(message, "исполнитель не подтвердил запуск");
+        }
+        other => panic!("ожидался Failed, получен {other:?}"),
+    }
+    assert_eq!(
+        shared.call_count("connection.start").await,
+        1,
+        "без повторного start"
+    );
 }

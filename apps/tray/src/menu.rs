@@ -68,7 +68,7 @@ pub fn status_label(snapshot: &StateSnapshot) -> &'static str {
         LinkState::Connecting | LinkState::Reconnecting { .. } => "Подключение к ядру…",
         LinkState::Connected => match &snapshot.session {
             SessionState::Running | SessionState::Starting | SessionState::Stopping => "Подключено",
-            SessionState::Stopped => "Сеанс остановлен",
+            SessionState::Stopped | SessionState::Degraded => "Сеанс остановлен",
             SessionState::Unknown | SessionState::Error { .. } => "Ядро недоступно",
         },
     }
@@ -139,7 +139,9 @@ pub fn tooltip(snapshot: &StateSnapshot) -> String {
         LinkState::Connecting | LinkState::Reconnecting { .. } => "Подключение к ядру…",
         LinkState::Connected => match &snapshot.session {
             SessionState::Running | SessionState::Starting => "Сеанс работает",
-            SessionState::Stopped | SessionState::Stopping => "Сеанс остановлен",
+            SessionState::Stopped | SessionState::Stopping | SessionState::Degraded => {
+                "Сеанс остановлен"
+            }
             SessionState::Unknown | SessionState::Error { .. } => "Ядро недоступно",
         },
     };
