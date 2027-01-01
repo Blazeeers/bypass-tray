@@ -3583,7 +3583,6 @@ component ScreenWizard inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
-                            alignment: LayoutAlignment.start;
                             name-input := FieldEdit {
                                 dark: root.dark;
                                 text: root.name;
@@ -5096,7 +5095,6 @@ component Screen05 inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
-                            alignment: LayoutAlignment.start;
                             search-input := FieldEdit {
                                 dark: root.dark;
                                 placeholder-text: "Название, домен или программа";
@@ -8575,7 +8573,6 @@ component CreateScenarioDialog inherits FocusScope {
                             padding-left: 12px;
                             padding-right: 6px;
                             spacing: 8px;
-                            alignment: LayoutAlignment.start;
                             value-input := FieldEdit {
                                 dark: root.dark;
                                 text: root.value;
@@ -9016,7 +9013,6 @@ component ExceptionDialog inherits FocusScope {
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
-                            alignment: LayoutAlignment.start;
                             target-input := FieldEdit {
                                 dark: root.dark;
                                 text: root.target;
@@ -9176,7 +9172,6 @@ component AddSiteDialog inherits FocusScope {
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 12px;
-                                alignment: LayoutAlignment.start;
                                 name-input := FieldEdit {
                                     dark: root.dark;
                                     text: root.name;
@@ -9207,7 +9202,6 @@ component AddSiteDialog inherits FocusScope {
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 12px;
-                                alignment: LayoutAlignment.start;
                                 domain-input := FieldEdit {
                                     dark: root.dark;
                                     text: root.domain;
@@ -9484,13 +9478,12 @@ component AddServerDialog inherits FocusScope {
                         border-width: Palette.border-width;
                         border-color: root.error != ""
                             ? (dark ? Palette.dark-error : Palette.light-error)
-                            : (root.focused-field == 1
+                            : (address-input.focused
                                 ? (dark ? Palette.dark-accent : Palette.light-accent)
                                 : (dark ? Palette.dark-border : Palette.light-border));
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
-                            alignment: LayoutAlignment.start;
                             address-input := FieldEdit {
                                 dark: root.dark;
                                 text: root.address;
@@ -9518,13 +9511,12 @@ component AddServerDialog inherits FocusScope {
                         border-radius: Palette.radius-control;
                         background: dark ? Palette.dark-inset : Palette.light-inset;
                         border-width: Palette.border-width;
-                        border-color: root.focused-field == 2
+                        border-color: name-input.focused
                             ? (dark ? Palette.dark-accent : Palette.light-accent)
                             : (dark ? Palette.dark-border : Palette.light-border);
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
-                            alignment: LayoutAlignment.start;
                             name-input := FieldEdit {
                                 dark: root.dark;
                                 text: root.name;

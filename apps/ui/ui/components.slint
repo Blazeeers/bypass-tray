@@ -926,6 +926,10 @@ export component FieldEdit inherits Rectangle {
         TextHorizontalAlignment.start;
     callback edited(text: string);
     callback accepted(text: string);
+    // Реальный фокус внутреннего TextInput (клик ставит фокус в него сам);
+    // наружу — рамка акцента в диалоге ведётся от него, а не от модельного
+    // focused-field (он обновляется лишь при вводе текста).
+    out property <bool> focused: input.has-focus;
     horizontal-stretch: 1;
     // Растягивается на всю высоту обёртки экрана (32–40 DIP): при
     // vertical-stretch: 0 TextInput схлопывался до высоты шрифта, и клик по
