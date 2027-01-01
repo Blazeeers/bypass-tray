@@ -2540,6 +2540,145 @@ pub fn mask_or_none(value: &str) -> String {
     }
 }
 
+// ---- Импорт ссылок (ТЗ P0-g) ----
+// Предпросмотр и commit импорта ссылок (`connection.import.preview` /
+// `connection.import.commit`): ядро отдаёт отчёт — записи, счётчики,
+// предупреждения и digest; предпросмотр ядро не меняет. `input` содержит
+// приватные ссылки: в журнал и тосты не попадает, текст ошибки берётся
+// только из ответа ядра. Вид пока не подключён к разметке (UI — будущий
+// этап), поэтому `#[allow(dead_code)]` — как у `mask_or_none`: защита и
+// источник тестов.
+
+/// Текст ошибки, когда ядро не ответило (нет `entries` и нет текста
+/// ошибки в ответе).
+#[allow(dead_code)]
+pub const IMPORT_NO_REPLY: &str = "Ядро не ответило";
+
+/// Одна запись предпросмотра импорта (контракт: `id`, `name`, `protocol`,
+/// `action`).
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ImportEntryView {
+    pub id: String,
+    pub name: String,
+    pub protocol: String,
+    pub action: String,
+}
+
+/// Предпросмотр импорта ссылок: `ok=false` — ошибка (`error` — текст из
+/// ответа ядра); иначе записи, счётчики, предупреждения и `digest` — как
+/// пришли в ответе.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ImportPreviewView {
+    pub ok: bool,
+    pub entries: Vec<ImportEntryView>,
+    pub added: u32,
+    pub unchanged: u32,
+    pub conflict: u32,
+    pub invalid: u32,
+    pub warnings: Vec<String>,
+    pub digest: String,
+    pub error: Option<String>,
+}
+
+/// Разбор ответа `connection.import.preview`: поля лежат прямо в ответе
+/// или в `reply["data"]` — учитываются оба варианта. `entries` нет или
+/// это не массив — ошибка: текст из ответа (`error`/`message`) либо
+/// [`IMPORT_NO_REPLY`]; `input` в текст ошибки не подставляется.
+#[allow(dead_code)]
+pub fn import_preview_view(reply: &Value) -> ImportPreviewView {
+    let source = reply
+        .get("data")
+        .filter(|data| data.is_object())
+        .unwrap_or(reply);
+    let Some(entries) = source.get("entries").and_then(Value::as_array) else {
+        return ImportPreviewView {
+            ok: false,
+            error: Some(import_error_text(reply)),
+            ..Default::default()
+        };
+    };
+    let count = |key: &str| source[key].as_u64().unwrap_or(0) as u32;
+    ImportPreviewView {
+        ok: true,
+        entries: entries.iter().map(import_entry_view).collect(),
+        added: count("added"),
+        unchanged: count("unchanged"),
+        conflict: count("conflict"),
+        invalid: count("invalid"),
+        warnings: source["warnings"]
+            .as_array()
+            .map(|warnings| {
+                warnings
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|text| !text.trim().is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        digest: source["digest"].as_str().unwrap_or_default().to_string(),
+        error: None,
+    }
+}
+
+/// Запись предпросмотра: строки как пришли (нет поля — пустая строка).
+fn import_entry_view(entry: &Value) -> ImportEntryView {
+    let pick = |key: &str| {
+        entry
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    ImportEntryView {
+        id: pick("id"),
+        name: pick("name"),
+        protocol: pick("protocol"),
+        action: pick("action"),
+    }
+}
+
+/// Текст ошибки предпросмотра: `error` или `message` ответа (в том числе
+/// внутри `data`), иначе [`IMPORT_NO_REPLY`].
+fn import_error_text(reply: &Value) -> String {
+    let sources = [reply, reply.get("data").unwrap_or(reply)];
+    for source in sources {
+        for key in ["error", "message"] {
+            if let Some(text) = source
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+            {
+                return text.to_string();
+            }
+        }
+    }
+    IMPORT_NO_REPLY.to_string()
+}
+
+/// Сводка предпросмотра для показа: при `ok=false` — текст ошибки, иначе
+/// счётчики «Новых/уже есть/конфликтов/невалидных».
+#[allow(dead_code)]
+pub fn import_preview_note(view: &ImportPreviewView) -> String {
+    if !view.ok {
+        return view.error.clone().unwrap_or_default();
+    }
+    format!(
+        "Новых: {}, уже есть: {}, конфликтов: {}, невалидных: {}",
+        view.added, view.unchanged, view.conflict, view.invalid
+    )
+}
+
+/// Кнопка «Добавить» доступна: предпросмотр успешен и есть новые ссылки
+/// без конфликтов и невалидных (нечего добавлять или есть конфликт/ошибка
+/// — кнопка недоступна).
+#[allow(dead_code)]
+pub fn import_commit_enabled(view: &ImportPreviewView) -> bool {
+    view.ok && view.added > 0 && view.conflict == 0 && view.invalid == 0
+}
+
 // ---- Экран 48 «Уведомления» (ТЗ R48) ----
 // Модалка поверх экрана 14 «Общие настройки»: четыре тумблера с подписями
 // (эталон 48.png). В registry.json (79 методов) ключей notifications.* в
@@ -12274,5 +12413,115 @@ mod tests {
     fn screen32_ids_keep_screen_06() {
         assert!(crate::fixtures::SCREEN_IDS.contains(&"06"));
         assert!(crate::fixtures::SCREEN_IDS.contains(&"32"));
+    }
+
+    // ---- Импорт ссылок (ТЗ P0-g) ----
+
+    /// Отчёт предпросмотра: записи, счётчики, предупреждения и digest
+    /// разобраны; сводка содержит счётчики; поля в обёртке `data` — тот
+    /// же разбор.
+    #[test]
+    fn import_preview_view_summary() {
+        let reply = serde_json::json!({
+            "entries": [
+                {"id": "e1", "name": "Сервер", "protocol": "vless", "action": "add"},
+                {"id": "e2", "name": "Резерв", "protocol": "vmess", "action": "unchanged"},
+            ],
+            "added": 1,
+            "unchanged": 1,
+            "conflict": 0,
+            "invalid": 0,
+            "warnings": ["Предупреждение", ""],
+            "digest": "abc123",
+            "config_rev": 7,
+            "catalog_rev": 3,
+        });
+        let view = import_preview_view(&reply);
+        assert!(view.ok);
+        assert_eq!(view.error, None);
+        assert_eq!(view.entries.len(), 2);
+        assert_eq!(
+            view.entries[0],
+            ImportEntryView {
+                id: "e1".to_string(),
+                name: "Сервер".to_string(),
+                protocol: "vless".to_string(),
+                action: "add".to_string(),
+            }
+        );
+        assert_eq!(view.added, 1);
+        assert_eq!(view.unchanged, 1);
+        assert_eq!(view.conflict, 0);
+        assert_eq!(view.invalid, 0);
+        assert_eq!(view.warnings, vec!["Предупреждение".to_string()]);
+        assert_eq!(view.digest, "abc123");
+        let note = import_preview_note(&view);
+        assert!(note.contains("Новых: 1"), "{note}");
+        assert!(note.contains("уже есть: 1"), "{note}");
+        assert!(import_commit_enabled(&view));
+        // Поля в обёртке `data` — тот же разбор.
+        let wrapped = serde_json::json!({"data": reply});
+        let wrapped_view = import_preview_view(&wrapped);
+        assert!(wrapped_view.ok && wrapped_view.digest == "abc123");
+    }
+
+    /// Ошибка предпросмотра: нет `entries` (или это не массив) либо
+    /// `error` в ответе — `ok=false`, текст ошибки непустой (из ответа
+    /// ядра), сводка равна ему, «Добавить» недоступна.
+    #[test]
+    fn import_preview_view_error() {
+        let empty = import_preview_view(&serde_json::json!({}));
+        assert!(!empty.ok);
+        assert_eq!(empty.error.as_deref(), Some(IMPORT_NO_REPLY));
+        assert!(!import_preview_note(&empty).is_empty());
+        assert!(!import_commit_enabled(&empty));
+
+        let failed = import_preview_view(&serde_json::json!({"error": "Неверный ввод"}));
+        assert!(!failed.ok);
+        assert_eq!(failed.error.as_deref(), Some("Неверный ввод"));
+        assert_eq!(import_preview_note(&failed), "Неверный ввод");
+        assert!(!import_commit_enabled(&failed));
+
+        let not_array = import_preview_view(&serde_json::json!({"entries": "список"}));
+        assert!(!not_array.ok);
+        assert_eq!(not_array.error.as_deref(), Some(IMPORT_NO_REPLY));
+    }
+
+    /// «Добавить» доступна только при ok, `added > 0`, `conflict == 0` и
+    /// `invalid == 0`.
+    #[test]
+    fn import_commit_enabled_rules() {
+        let view = |added: u32, conflict: u32, invalid: u32| ImportPreviewView {
+            ok: true,
+            added,
+            conflict,
+            invalid,
+            ..Default::default()
+        };
+        assert!(import_commit_enabled(&view(1, 0, 0)));
+        assert!(!import_commit_enabled(&view(0, 0, 0)));
+        assert!(!import_commit_enabled(&view(1, 1, 0)));
+        assert!(!import_commit_enabled(&view(1, 0, 1)));
+        let mut failed = view(1, 0, 0);
+        failed.ok = false;
+        assert!(!import_commit_enabled(&failed));
+    }
+
+    /// Секреты: текст ошибки берётся как есть из ответа ядра — функция
+    /// сама не добавляет `input` (note при ok=false — это error ответа
+    /// ядра).
+    #[test]
+    fn import_preview_never_leaks_input() {
+        let reply = serde_json::json!({"error": "Неверная ссылка: vless://secret@example.net"});
+        let view = import_preview_view(&reply);
+        assert!(!view.ok);
+        assert_eq!(
+            view.error.as_deref(),
+            Some("Неверная ссылка: vless://secret@example.net")
+        );
+        assert_eq!(
+            import_preview_note(&view),
+            "Неверная ссылка: vless://secret@example.net"
+        );
     }
 }

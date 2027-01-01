@@ -119,6 +119,19 @@ pub enum QueuedIntent {
         import_id: String,
         expected_config_rev: u64,
     },
+    /// `connection.import.preview` импорта ссылок (ТЗ P0-g): чтение —
+    /// приватный текст ссылок уходит в параметр `input`; предпросмотр
+    /// ядро не меняет.
+    ImportPreview {
+        input: String,
+    },
+    /// `connection.import.commit` импорта ссылок (ТЗ P0-g): добавление
+    /// новых ссылок; `digest` — sha256 текста предпросмотра; operation_id
+    /// и ревизия навешиваются шлюзом.
+    ImportCommit {
+        input: String,
+        digest: String,
+    },
 }
 
 /// Общее состояние потока pipe и потока Slint.
@@ -855,6 +868,27 @@ async fn drain_intents(
                 .await?;
             continue;
         }
+        // Импорт ссылок (ТЗ P0-g): `connection.import.preview` — чтение
+        // с параметром `input` (приватные ссылки в журнал не попадают);
+        // ответ уходит в кэш чтений.
+        if let QueuedIntent::ImportPreview { input } = intent {
+            let id = state::new_operation_id();
+            pending.insert(
+                id.clone(),
+                PendingQuery {
+                    method: "connection.import.preview".to_string(),
+                    sent_at: Instant::now(),
+                },
+            );
+            client
+                .send_query(
+                    &id,
+                    "connection.import.preview",
+                    &import_preview_params(&input),
+                )
+                .await?;
+            continue;
+        }
         let id = state::new_operation_id();
         let kind = match &intent {
             QueuedIntent::StartSession => "StartSession",
@@ -872,6 +906,8 @@ async fn drain_intents(
             QueuedIntent::RoutesApply => "RoutesApply",
             QueuedIntent::TransferRestore { .. } => "TransferRestore",
             QueuedIntent::TransferAnalyze { .. } => "TransferAnalyze",
+            QueuedIntent::ImportPreview { .. } => "ImportPreview",
+            QueuedIntent::ImportCommit { .. } => "ImportCommit",
             QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
@@ -937,8 +973,16 @@ async fn drain_intents(
                 import_id,
                 expected_config_rev,
             } => transfer_restore_wire(&import_id, expected_config_rev, id.clone()),
+            // Импорт ссылок (ТЗ P0-g): commit — вызов с приватным `input`
+            // и `digest` предпросмотра; ревизия — на уровне намерения.
+            QueuedIntent::ImportCommit { input, digest } => {
+                import_commit_wire(input, digest, expected_rev, id.clone())
+            }
             QueuedIntent::TransferAnalyze { .. } => {
                 unreachable!("TransferAnalyze обработан выше как чтение")
+            }
+            QueuedIntent::ImportPreview { .. } => {
+                unreachable!("ImportPreview обработан выше как чтение")
             }
             QueuedIntent::Query(_) => unreachable!("Query обработан выше"),
         };
@@ -1015,6 +1059,35 @@ pub fn transfer_restore_wire(import_id: &str, expected_rev: u64, operation_id: S
             "operation_id": operation_id,
             "expected_config_rev": expected_rev,
             "import_id": import_id,
+        }),
+        expected_config_rev: Some(expected_rev),
+    }
+}
+
+/// Параметры чтения `connection.import.preview` (ТЗ P0-g): контракт
+/// объявляет только `input` — приватный текст ссылок.
+pub fn import_preview_params(input: &str) -> Value {
+    serde_json::json!({ "input": input })
+}
+
+/// Wire-намерение `connection.import.commit` (ТЗ P0-g): контракт требует
+/// operation_id, expected_config_rev, `input` и `digest`; `input` —
+/// приватный текст ссылок (маскируется ядром, в журнал не попадает),
+/// `digest` — sha256 текста предпросмотра.
+pub fn import_commit_wire(
+    input: String,
+    digest: String,
+    expected_rev: u64,
+    operation_id: String,
+) -> Intent {
+    Intent::Call {
+        operation_id: operation_id.clone(),
+        method: "connection.import.commit".to_string(),
+        params: serde_json::json!({
+            "operation_id": operation_id,
+            "expected_config_rev": expected_rev,
+            "input": input,
+            "digest": digest,
         }),
         expected_config_rev: Some(expected_rev),
     }
@@ -1239,6 +1312,57 @@ mod tests {
         assert_eq!(value["params"]["operation_id"], "op-9");
         assert_eq!(value["params"]["expected_config_rev"], 12);
         assert_eq!(value["params"]["import_id"], "op-import");
+    }
+
+    /// Wire-намерение `connection.import.commit` (ТЗ P0-g): метод и ключи
+    /// params — ровно operation_id, expected_config_rev, `input` и
+    /// `digest`; ревизия в params и в кадре совпадает.
+    #[test]
+    fn import_commit_wire_carries_contract_params() {
+        let intent = import_commit_wire(
+            "vless://example".to_string(),
+            "d34db".to_string(),
+            12,
+            "op-9".to_string(),
+        );
+        let value = serde_json::to_value(&intent).unwrap();
+        assert_eq!(value["type"], "Call");
+        assert_eq!(value["method"], "connection.import.commit");
+        assert_eq!(value["operation_id"], "op-9");
+        let mut keys: Vec<&str> = value["params"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            ["digest", "expected_config_rev", "input", "operation_id"]
+        );
+        assert_eq!(value["params"]["operation_id"], "op-9");
+        assert_eq!(value["params"]["input"], "vless://example");
+        assert_eq!(value["params"]["digest"], "d34db");
+        assert_eq!(
+            value["params"]["expected_config_rev"], value["expected_config_rev"],
+            "ревизия в params и в кадре совпадает"
+        );
+    }
+
+    /// Чтение `connection.import.preview` (ТЗ P0-g): в `client.send_query`
+    /// уходят ровно параметры `{"input": ...}` — других ключей нет
+    /// (контракт объявляет только `input`).
+    #[test]
+    fn import_preview_query_carries_input_only() {
+        let params = import_preview_params("vless://example");
+        let keys: Vec<&str> = params
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["input"]);
+        assert_eq!(params["input"], "vless://example");
     }
 
     /// Wire-намерение `routing.respond` (ТЗ R32): тип, действие, токен и
