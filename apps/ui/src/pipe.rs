@@ -105,12 +105,9 @@ pub enum QueuedIntent {
         token: String,
         expected_config_rev: u64,
     },
-    /// `routes.apply` экрана 41 (ТЗ R41): имя пути и новое состояние;
-    /// operation_id и ревизия навешиваются шлюзом.
-    RoutesApply {
-        path: String,
-        on: bool,
-    },
+    /// `routes.apply` экрана 41 (ТЗ R41): operation_id и ревизия навешиваются
+    /// шлюзом; выбор отдельного пути в контракте не описан (docs/core-gaps).
+    RoutesApply,
     /// `transfer.analyze` диалога 45 (ТЗ R45): чтение файла переноса;
     /// путь — соглашение UI (файлового диалога нет), ответ — в кэш чтений.
     TransferAnalyze {
@@ -872,7 +869,7 @@ async fn drain_intents(
             QueuedIntent::ProfileCopy { .. } => "ProfileCopy",
             QueuedIntent::UpdaterCheck => "UpdaterCheck",
             QueuedIntent::RespondAction { .. } => "RespondAction",
-            QueuedIntent::RoutesApply { .. } => "RoutesApply",
+            QueuedIntent::RoutesApply => "RoutesApply",
             QueuedIntent::TransferRestore { .. } => "TransferRestore",
             QueuedIntent::TransferAnalyze { .. } => "TransferAnalyze",
             QueuedIntent::Query(_) => "Query",
@@ -933,9 +930,7 @@ async fn drain_intents(
                 token,
                 expected_config_rev,
             } => respond_wire(action, &token, expected_config_rev, id.clone()),
-            QueuedIntent::RoutesApply { path, on } => {
-                routes_wire(&path, on, expected_rev, id.clone())
-            }
+            QueuedIntent::RoutesApply => routes_wire(expected_rev, id.clone()),
             // Диалог 45 (ТЗ R45): восстановление из копии; `import_id` —
             // соглашение UI (ответ analyze), ревизия — на уровне намерения.
             QueuedIntent::TransferRestore {
@@ -993,18 +988,17 @@ pub fn profile_copy_wire(
     }
 }
 
-/// Wire-намерение `routes.apply` (ТЗ R41): operation_id и ревизия
-/// обязательны по контракту; выбор пути в контракте не описан — форма
-/// `path`/`on` соглашение UI (docs/core-gaps).
-pub fn routes_wire(path: &str, on: bool, expected_rev: u64, operation_id: String) -> Intent {
+/// Wire-намерение `routes.apply` (ТЗ R41): контракт — operation_id и
+/// expected_config_rev; ядро выполняет reconfigure по текущим слоям.
+/// Выбор отдельного пути в контракте не описан (docs/core-gaps), поэтому
+/// UI не шлёт никаких дополнительных полей.
+pub fn routes_wire(expected_rev: u64, operation_id: String) -> Intent {
     Intent::Call {
         operation_id: operation_id.clone(),
         method: "routes.apply".to_string(),
         params: serde_json::json!({
             "operation_id": operation_id,
             "expected_config_rev": expected_rev,
-            "path": path,
-            "on": on,
         }),
         expected_config_rev: Some(expected_rev),
     }
@@ -1216,10 +1210,11 @@ mod tests {
     }
 
     /// Wire-намерение `routes.apply` (ТЗ R41): метод, operation_id и
-    /// ревизия в кадре; выбор пути — в params (соглашение UI).
+    /// ревизия в кадре и в params; ключей `path`/`on` в params нет —
+    /// контракт объявляет только operation_id и expected_config_rev.
     #[test]
     fn routes_apply_wire_carries_operation_id_and_rev() {
-        let intent = routes_wire("Обход DPI", false, 12, "op-9".to_string());
+        let intent = routes_wire(12, "op-9".to_string());
         let value = serde_json::to_value(&intent).unwrap();
         assert_eq!(value["type"], "Call");
         assert_eq!(value["method"], "routes.apply");
@@ -1227,8 +1222,8 @@ mod tests {
         assert_eq!(value["expected_config_rev"], 12);
         assert_eq!(value["params"]["operation_id"], "op-9");
         assert_eq!(value["params"]["expected_config_rev"], 12);
-        assert_eq!(value["params"]["path"], "Обход DPI");
-        assert_eq!(value["params"]["on"], false);
+        assert!(value["params"].get("path").is_none());
+        assert!(value["params"].get("on").is_none());
     }
 
     /// Wire-намерение `transfer.restore` (ТЗ R45): метод, `import_id`,

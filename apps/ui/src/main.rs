@@ -1756,8 +1756,8 @@ fn main() {
     });
     // Тумблеры путей экрана 01 в ручном режиме (ТЗ R41): переключение
     // локально (оптимистично); если ядро подтверждает `routes` в
-    // capabilities — один `routes.apply` с operation_id и ревизией, иначе
-    // тост (пробел контракта — docs/core-gaps).
+    // capabilities — `routes.apply` без выбора пути (в контракте его нет —
+    // docs/core-gaps), иначе тост.
     let shared_path = Arc::clone(&shared);
     ui.on_path_toggled(move |index| {
         let mut shared = shared_path.lock().unwrap();
@@ -1770,14 +1770,7 @@ fn main() {
         next[idx - 1] = !next[idx - 1];
         shared.screen01_routes = Some(next);
         if model::routes_supported(shared.data.get("core.hello").as_ref()) {
-            let path = fixtures::screen_41()["paths"][idx]["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
-            shared.queue.push_back(QueuedIntent::RoutesApply {
-                path,
-                on: next[idx - 1],
-            });
+            shared.queue.push_back(QueuedIntent::RoutesApply);
         } else {
             shared.toast = model::ROUTES_UNSUPPORTED_TOAST.to_string();
         }
