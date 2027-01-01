@@ -387,12 +387,16 @@ pub fn caption_01(profile_name: &str) -> String {
 /// top-level `active_profile` списка (реальный ответ ядра не содержит поля
 /// `active` у профиля — активный задан top-level). `state.get` имя профиля
 /// не отдаёт (`ProfileInfo.name = None`), поэтому живое имя берётся из
-/// списка профилей.
-pub fn active_profile_name(snapshot: &Value, profiles_list: &Value) -> String {
+/// списка профилей. P0-a: без списка (`None`) имя — только из снимка,
+/// иначе пустая строка (демо-имена не подставляются).
+pub fn active_profile_name(snapshot: &Value, profiles_list: Option<&Value>) -> String {
     let name = snapshot["profile"]["name"].as_str().unwrap_or_default();
     if !name.is_empty() {
         return name.to_string();
     }
+    let Some(profiles_list) = profiles_list else {
+        return String::new();
+    };
     let profiles = profiles_list["profiles"].as_array();
     let Some(profiles) = profiles else {
         return String::new();
@@ -436,10 +440,11 @@ pub fn disable_scope_text(paths: &[Path01]) -> String {
 
 /// Модель экрана 01 из снимка (сеанс running) и списка профилей;
 /// `selected_idx`/`mode_idx` — локальный выбор пользователя (None — из
-/// снимка). Не-running сеанс → None (экран 40).
+/// снимка). Не-running сеанс → None (экран 40). P0-a: `profiles_list = None`
+/// или пустой список — экран строится, чипы пусты, подпись без демо-имён.
 pub fn screen_01(
     snapshot: &Value,
-    profiles_list: &Value,
+    profiles_list: Option<&Value>,
     selected_idx: Option<usize>,
     mode_idx: Option<usize>,
 ) -> Option<Screen01Data> {
@@ -459,7 +464,7 @@ pub fn screen_01(
 /// Экран 42 (ТЗ R42): состояние экрана 01 в режиме «Автоматически» с
 /// выбранным резервным путём. В снимке ядра поля о резерве нет — данные
 /// FIXTURE (`fixtures::screen_42`).
-pub fn screen_42(snapshot: &Value, profiles_list: &Value) -> Option<Screen01Data> {
+pub fn screen_42(snapshot: &Value, profiles_list: Option<&Value>) -> Option<Screen01Data> {
     if !session_is_running(&snapshot["session"]) {
         return None;
     }
@@ -474,49 +479,73 @@ pub fn screen_42(snapshot: &Value, profiles_list: &Value) -> Option<Screen01Data
 }
 
 /// Сборка данных экрана 01 из фикстуры и локального выбора; `reserve` —
-/// состояние резерва экрана 42 (ТЗ R42).
+/// состояние резерва экрана 42 (ТЗ R42). P0-a: без списка профилей (`None`)
+/// или с пустым списком экран всё равно строится — чипы пусты, подпись —
+/// `caption_01` по имени выбранного профиля, иначе по `profile.name`
+/// снимка, иначе «Новые соединения»; инфополоса — из профиля, иначе пустая.
 fn screen_01_build(
     snapshot: &Value,
-    profiles_list: &Value,
+    profiles_list: Option<&Value>,
     selected_idx: Option<usize>,
     mode: ModeKind,
     fixture: Value,
     reserve: bool,
 ) -> Option<Screen01Data> {
-    let profiles = profiles_list["profiles"].as_array()?;
-    if profiles.is_empty() {
-        return None;
-    }
+    let profiles: Vec<&Value> = profiles_list
+        .and_then(|list| list["profiles"].as_array())
+        .map(|profiles| profiles.iter().collect())
+        .unwrap_or_default();
     let active_id = snapshot["profile"]["id"].as_str().unwrap_or_default();
-    let selected = selected_idx
-        .unwrap_or_else(|| {
-            profiles
-                .iter()
-                .position(|profile| profile["id"].as_str().unwrap_or_default() == active_id)
-                .unwrap_or(0)
-        })
-        .min(profiles.len() - 1);
-    let selected_id = profiles[selected]["id"].as_str().unwrap_or_default();
-    let chips: Vec<Chip01> = profiles
-        .iter()
-        .take(4)
-        .map(|profile| Chip01 {
-            name: profile["name"].as_str().unwrap_or_default().to_string(),
-            selected: profile["id"].as_str().unwrap_or_default() == selected_id,
-        })
-        .collect();
+    let selected = if profiles.is_empty() {
+        None
+    } else {
+        Some(
+            selected_idx
+                .unwrap_or_else(|| {
+                    profiles
+                        .iter()
+                        .position(|profile| profile["id"].as_str().unwrap_or_default() == active_id)
+                        .unwrap_or(0)
+                })
+                .min(profiles.len() - 1),
+        )
+    };
+    let selected_id = selected.map(|index| profiles[index]["id"].as_str().unwrap_or_default());
+    let chips: Vec<Chip01> = match selected_id {
+        Some(selected_id) => profiles
+            .iter()
+            .take(4)
+            .map(|profile| Chip01 {
+                name: profile["name"].as_str().unwrap_or_default().to_string(),
+                selected: profile["id"].as_str().unwrap_or_default() == selected_id,
+            })
+            .collect(),
+        None => Vec::new(),
+    };
     let manual = mode == ModeKind::Manual;
     let from_fixture = manual || reserve;
     let caption = if from_fixture {
         fixture["caption"].as_str().unwrap_or_default().to_string()
     } else {
-        caption_01(profiles[selected]["name"].as_str().unwrap_or_default())
+        let selected_name = selected
+            .and_then(|index| profiles[index]["name"].as_str())
+            .unwrap_or_default();
+        if !selected_name.is_empty() {
+            caption_01(selected_name)
+        } else {
+            let snapshot_name = snapshot["profile"]["name"].as_str().unwrap_or_default();
+            if !snapshot_name.is_empty() {
+                caption_01(snapshot_name)
+            } else {
+                "Новые соединения".to_string()
+            }
+        }
     };
     let info_text = if from_fixture {
         fixture["info"].as_str().unwrap_or_default().to_string()
     } else {
-        profiles[selected]["description"]
-            .as_str()
+        selected
+            .and_then(|index| profiles[index]["description"].as_str())
             .unwrap_or_default()
             .to_string()
     };
@@ -629,7 +658,7 @@ fn screen_01_build(
 /// пустой `routing.state` — то же, что [`screen_01`] (фикстура).
 pub fn screen_01_with_routing(
     snapshot: &Value,
-    profiles_list: &Value,
+    profiles_list: Option<&Value>,
     selected_idx: Option<usize>,
     mode_idx: Option<usize>,
     routing_state: Option<&Value>,
@@ -998,7 +1027,7 @@ pub fn screen_02(
             .unwrap_or_else(|| "—".to_string()),
         // P6-fix D1: имя активного профиля — из снимка либо из `profiles.list`.
         profile_name: match (snapshot, profiles_list) {
-            (Some(value), Some(profiles_list)) => active_profile_name(value, profiles_list),
+            (Some(value), Some(profiles_list)) => active_profile_name(value, Some(profiles_list)),
             (Some(value), None) => value["profile"]["name"]
                 .as_str()
                 .unwrap_or_default()
@@ -7309,7 +7338,7 @@ mod tests {
     #[test]
     fn screen_01_counts_and_caption_from_snapshot() {
         let value = crate::fixtures::snapshot();
-        let data = screen_01(&value, &profiles_list(), None, None).expect("running");
+        let data = screen_01(&value, Some(&profiles_list()), None, None).expect("running");
         assert_eq!(data.mode, ModeKind::Auto);
         assert_eq!(data.caption, "Новые соединения · профиль «Повседневный»");
         assert_eq!(data.available, 4);
@@ -7327,7 +7356,7 @@ mod tests {
         assert_eq!(data.services.len(), 6);
         // Не-running сеанс — экрана 01 нет (→ 40).
         let stopped = crate::fixtures::snapshot_stopped();
-        assert!(screen_01(&stopped, &profiles_list(), None, None).is_none());
+        assert!(screen_01(&stopped, Some(&profiles_list()), None, None).is_none());
     }
 
     /// Выбор профиля меняет подпись и выбранный чип; режим — локальный
@@ -7336,7 +7365,7 @@ mod tests {
     #[test]
     fn screen_01_profile_pick_and_mode_override() {
         let value = crate::fixtures::snapshot();
-        let data = screen_01(&value, &profiles_list(), Some(1), Some(1)).expect("running");
+        let data = screen_01(&value, Some(&profiles_list()), Some(1), Some(1)).expect("running");
         assert_eq!(data.caption, "Новые соединения · профиль «Игровой»");
         assert!(!data.profiles[0].selected);
         assert!(data.profiles[1].selected);
@@ -7350,7 +7379,7 @@ mod tests {
     #[test]
     fn disable_scope_text_lists_enabled_paths_except_vpn() {
         let value = crate::fixtures::snapshot();
-        let data = screen_01(&value, &profiles_list(), None, None).unwrap();
+        let data = screen_01(&value, Some(&profiles_list()), None, None).unwrap();
         assert_eq!(
             disable_scope_text(&data.paths),
             "Будут остановлены Обход DPI и Мост Telegram; строгий VPN останется."
@@ -7364,7 +7393,7 @@ mod tests {
     #[test]
     fn screen_01_manual_mode_uses_screen_41_fixture() {
         let value = crate::fixtures::snapshot();
-        let data = screen_01(&value, &profiles_list(), None, Some(2)).expect("running");
+        let data = screen_01(&value, Some(&profiles_list()), None, Some(2)).expect("running");
         assert_eq!(data.mode, ModeKind::Manual);
         assert_eq!(data.mode.index(), 2);
         assert_eq!(
@@ -7449,7 +7478,8 @@ mod tests {
     /// резервом, портал — Правило · только VPN.
     #[test]
     fn screen_42_fixture_counts_and_statuses() {
-        let data = screen_42(&crate::fixtures::snapshot(), &profiles_list()).expect("running");
+        let data =
+            screen_42(&crate::fixtures::snapshot(), Some(&profiles_list())).expect("running");
         assert!(data.reserve);
         assert_eq!(data.mode, ModeKind::Auto);
         assert_eq!(data.available, 4);
@@ -7471,7 +7501,7 @@ mod tests {
     /// попадают в «Доступно».
     #[test]
     fn screen_42_unchecked_not_available() {
-        let data = screen_42(&crate::fixtures::snapshot(), &profiles_list()).unwrap();
+        let data = screen_42(&crate::fixtures::snapshot(), Some(&profiles_list())).unwrap();
         for index in [2, 3] {
             assert_eq!(
                 data.services[index].status_info.state,
@@ -7485,19 +7515,19 @@ mod tests {
     /// Экран 42: пути без тумблеров, «Вкл.» справа; не-running сеанс — None.
     #[test]
     fn screen_42_paths_without_toggles() {
-        let data = screen_42(&crate::fixtures::snapshot(), &profiles_list()).unwrap();
+        let data = screen_42(&crate::fixtures::snapshot(), Some(&profiles_list())).unwrap();
         let statuses: Vec<&str> = data.paths.iter().map(|path| path.status.as_str()).collect();
         assert_eq!(statuses, ["", "Вкл.", "Вкл.", "Вкл."]);
         assert_eq!(data.routes_enabled, [true, true, true]);
         let stopped = crate::fixtures::snapshot_stopped();
-        assert!(screen_42(&stopped, &profiles_list()).is_none());
+        assert!(screen_42(&stopped, Some(&profiles_list())).is_none());
     }
 
     /// «Почему?» на экране 42 открывает шторку 29: YouTube — индекс 3,
     /// заголовок и заметка — из фикстуры.
     #[test]
     fn screen_42_why_target_opens_drawer_29() {
-        let data = screen_42(&crate::fixtures::snapshot(), &profiles_list()).unwrap();
+        let data = screen_42(&crate::fixtures::snapshot(), Some(&profiles_list())).unwrap();
         let names: Vec<&str> = data
             .services
             .iter()
@@ -7523,7 +7553,13 @@ mod tests {
     /// из фикстуры (включая «правило» в нижнем регистре).
     #[test]
     fn screen_01_auto_unchanged_by_reserve() {
-        let data = screen_01(&crate::fixtures::snapshot(), &profiles_list(), None, None).unwrap();
+        let data = screen_01(
+            &crate::fixtures::snapshot(),
+            Some(&profiles_list()),
+            None,
+            None,
+        )
+        .unwrap();
         assert!(!data.reserve);
         assert_eq!(data.services[0].status, "Доступно · Авто");
         assert_eq!(data.services[4].status, "Доступно · правило · только VPN");
@@ -7564,6 +7600,28 @@ mod tests {
         })
     }
 
+    /// P0-a: сеанс running, списка профилей нет (`None`) или он пуст —
+    /// экран 01 всё равно строится (не None), чипы пусты, подпись без
+    /// демо-имён и без «профиль «»»; авто-режим с routing.state — тоже.
+    #[test]
+    fn screen_01_running_without_profiles_list() {
+        let mut snapshot = crate::fixtures::snapshot();
+        snapshot["profile"]["name"] = json!(null);
+        for list in [None, Some(&json!({"profiles": []}))] {
+            let data = screen_01_with_routing(&snapshot, list, None, None, None, None)
+                .expect("running session — screen 01 built even without profiles");
+            assert!(data.profiles.is_empty());
+            assert_eq!(data.caption, "Новые соединения");
+            assert!(!data.caption.contains("Повседневный"));
+            assert!(!data.caption.contains("Игровой"));
+            assert_eq!(data.info_text, "");
+            let routing = routing_state();
+            let data = screen_01_with_routing(&snapshot, list, None, None, Some(&routing), None)
+                .expect("auto mode with routing.state — screen 01 built");
+            assert!(data.profiles.is_empty());
+        }
+    }
+
     /// R-D3: экран 01 (авто) из routing.state — подпись VPN — имя активного
     /// узла, статусы путей из desired/observed, YouTube/Discord/Telegram —
     /// Available, остальные — Unchecked, счётчики сходятся.
@@ -7573,7 +7631,7 @@ mod tests {
         let routing = routing_state();
         let data = screen_01_with_routing(
             &snapshot,
-            &profiles_list(),
+            Some(&profiles_list()),
             None,
             None,
             Some(&routing),
@@ -7612,9 +7670,10 @@ mod tests {
     #[test]
     fn screen_01_with_routing_without_state_matches_screen_01() {
         let snapshot = crate::fixtures::snapshot();
-        let expected = screen_01(&snapshot, &profiles_list(), None, None).unwrap();
+        let expected = screen_01(&snapshot, Some(&profiles_list()), None, None).unwrap();
         let data =
-            screen_01_with_routing(&snapshot, &profiles_list(), None, None, None, None).unwrap();
+            screen_01_with_routing(&snapshot, Some(&profiles_list()), None, None, None, None)
+                .unwrap();
         assert_eq!(data, expected);
     }
 
@@ -7623,10 +7682,10 @@ mod tests {
     fn screen_01_with_routing_manual_uses_fixture() {
         let snapshot = crate::fixtures::snapshot();
         let routing = routing_state();
-        let expected = screen_01(&snapshot, &profiles_list(), None, Some(2)).unwrap();
+        let expected = screen_01(&snapshot, Some(&profiles_list()), None, Some(2)).unwrap();
         let data = screen_01_with_routing(
             &snapshot,
-            &profiles_list(),
+            Some(&profiles_list()),
             None,
             Some(2),
             Some(&routing),
@@ -7647,7 +7706,7 @@ mod tests {
         snapshot["catalog"]["nodes"][0]["name"] = json!("");
         let data = screen_01_with_routing(
             &snapshot,
-            &profiles_list(),
+            Some(&profiles_list()),
             None,
             None,
             Some(&routing),
@@ -7658,7 +7717,7 @@ mod tests {
         let snapshot = crate::fixtures::snapshot();
         let data = screen_01_with_routing(
             &snapshot,
-            &profiles_list(),
+            Some(&profiles_list()),
             None,
             None,
             Some(&routing),
@@ -7684,7 +7743,7 @@ mod tests {
         }});
         let data = screen_01_with_routing(
             &snapshot,
-            &profiles_list(),
+            Some(&profiles_list()),
             None,
             None,
             Some(&routing),
@@ -7698,7 +7757,7 @@ mod tests {
         }});
         let data = screen_01_with_routing(
             &snapshot,
-            &profiles_list(),
+            Some(&profiles_list()),
             None,
             None,
             Some(&routing),
@@ -7717,7 +7776,7 @@ mod tests {
         let snapshot = routing_snapshot();
         let data = screen_01_with_routing(
             &snapshot,
-            &profiles_list(),
+            Some(&profiles_list()),
             None,
             None,
             Some(&routing),
@@ -7728,8 +7787,15 @@ mod tests {
         let mut stopped = snapshot;
         stopped["session"] = json!("stopped");
         assert!(
-            screen_01_with_routing(&stopped, &profiles_list(), None, None, Some(&routing), None,)
-                .is_none()
+            screen_01_with_routing(
+                &stopped,
+                Some(&profiles_list()),
+                None,
+                None,
+                Some(&routing),
+                None,
+            )
+            .is_none()
         );
     }
 
@@ -7750,7 +7816,7 @@ mod tests {
             let snapshot = routing_snapshot();
             let data = screen_01_with_routing(
                 &snapshot,
-                &profiles_list(),
+                Some(&profiles_list()),
                 None,
                 None,
                 Some(&routing),
@@ -7765,7 +7831,7 @@ mod tests {
     #[test]
     fn toggle_path_flips_locally_and_ignores_direct() {
         let value = crate::fixtures::snapshot();
-        let mut data = screen_01(&value, &profiles_list(), None, Some(2)).unwrap();
+        let mut data = screen_01(&value, Some(&profiles_list()), None, Some(2)).unwrap();
         toggle_path(&mut data, 2);
         assert_eq!(data.routes_enabled, [true, false, true]);
         assert_eq!(data.paths[2].status, "Выкл.");
@@ -7780,7 +7846,7 @@ mod tests {
     #[test]
     fn path_toggles_manual_only() {
         let value = crate::fixtures::snapshot();
-        let mut data = screen_01(&value, &profiles_list(), None, Some(2)).unwrap();
+        let mut data = screen_01(&value, Some(&profiles_list()), None, Some(2)).unwrap();
         toggle_path(&mut data, 1);
         let toggles = path_toggles(&data);
         assert_eq!(toggles.len(), 3);
@@ -7788,7 +7854,7 @@ mod tests {
         assert!(!toggles[0].enabled);
         assert_eq!(toggles[2].name, "Мост Telegram");
         assert!(toggles[2].enabled);
-        let auto = screen_01(&value, &profiles_list(), None, None).unwrap();
+        let auto = screen_01(&value, Some(&profiles_list()), None, None).unwrap();
         assert!(path_toggles(&auto).is_empty());
     }
 
@@ -7812,7 +7878,7 @@ mod tests {
     #[test]
     fn all_routes_off_services_without_path() {
         let value = crate::fixtures::snapshot();
-        let mut data = screen_01(&value, &profiles_list(), None, Some(2)).unwrap();
+        let mut data = screen_01(&value, Some(&profiles_list()), None, Some(2)).unwrap();
         set_routes(&mut data, [false, false, false]);
         assert_eq!(data.services[0].status, "Без пути · Вручную");
         assert_eq!(data.services[4].status, "Без пути · Правило · только VPN");
@@ -7914,18 +7980,36 @@ mod tests {
         ]});
         // Имя есть в снимке — оно и берётся.
         let with_name = json!({"profile": {"id": "default", "name": "Из снимка"}});
-        assert_eq!(active_profile_name(&with_name, &list), "Из снимка");
+        assert_eq!(active_profile_name(&with_name, Some(&list)), "Из снимка");
         // Живой снимок без name: имя по id из profiles.list.
         let live = json!({"profile": {"id": "igrovoy", "name": null}});
-        assert_eq!(active_profile_name(&live, &list), "Игровой");
+        assert_eq!(active_profile_name(&live, Some(&list)), "Игровой");
         // id не найден в списке — имя по полю active.
         let unknown = json!({"profile": {"id": "net-takogo", "name": null}});
-        assert_eq!(active_profile_name(&unknown, &list), "Повседневный");
+        assert_eq!(active_profile_name(&unknown, Some(&list)), "Повседневный");
         // Нет ни id, ни active — пусто.
         let empty = json!({"profile": {}});
-        assert_eq!(active_profile_name(&empty, &json!({"profiles": []})), "");
+        assert_eq!(
+            active_profile_name(&empty, Some(&json!({"profiles": []}))),
+            ""
+        );
         // Нет снимка-имени и списка — пусто.
-        assert_eq!(active_profile_name(&live, &json!({})), "");
+        assert_eq!(active_profile_name(&live, Some(&json!({}))), "");
+    }
+
+    /// P0-a: без списка профилей (`None`) имя — только из снимка; без
+    /// имени в снимке — пусто (демо-имена не подставляются).
+    #[test]
+    fn active_profile_name_none_list() {
+        let without_name = json!({"profile": {"id": "rabota"}});
+        assert_eq!(active_profile_name(&without_name, None), "");
+        let with_name = json!({"profile": {"id": "rabota", "name": "Работа"}});
+        assert_eq!(active_profile_name(&with_name, None), "Работа");
+        // Список есть — существующее поведение: имя по top-level active_profile.
+        let list = json!({"active_profile": "rabota", "profiles": [
+            {"id": "rabota", "name": "Работа"}
+        ]});
+        assert_eq!(active_profile_name(&without_name, Some(&list)), "Работа");
     }
 
     /// R-D5: реальная форма profiles.list ядра — активный задан top-level
@@ -7937,10 +8021,10 @@ mod tests {
         ]});
         // По id снимка.
         let live = json!({"profile": {"id": "rabota", "name": null}});
-        assert_eq!(active_profile_name(&live, &list), "Работа");
+        assert_eq!(active_profile_name(&live, Some(&list)), "Работа");
         // id не найден в списке — по top-level active_profile.
         let unknown = json!({"profile": {"id": "net-takogo", "name": null}});
-        assert_eq!(active_profile_name(&unknown, &list), "Работа");
+        assert_eq!(active_profile_name(&unknown, Some(&list)), "Работа");
     }
 
     /// Экран 03: активный шаблон по `profile.id` снимка, остальные не активны;
@@ -8139,7 +8223,7 @@ mod tests {
     fn pending_profile_scheme_keeps_old_profile() {
         let snapshot = crate::fixtures::screen_31();
         let profiles = crate::fixtures::data()["profiles.list"].clone();
-        let data = screen_01(&snapshot, &profiles, None, None).expect("running");
+        let data = screen_01(&snapshot, Some(&profiles), None, None).expect("running");
         assert!(data.caption.contains("Повседневный"));
         assert!(!data.caption.contains("Игровой"));
     }

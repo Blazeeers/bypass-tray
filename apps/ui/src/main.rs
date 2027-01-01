@@ -4096,18 +4096,16 @@ fn main() {
                 apply_screen32(&ui, &shared.screen32);
                 // Диалог 48 (ТЗ R48): «Уведомления» поверх экрана 14.
                 apply_notifications_dialog(&ui, &shared.notifications);
-                // Данные экрана 01: профили из кэша (или фикстура), режим/профиль
-                // — локальный выбор поверх снимка; пути и сервисы — из кэша
-                // routing.state (REAL), без него — фикстура.
+                // Данные экрана 01: профили из кэша (P0-a: без кэша — чипы
+                // пусты, без фикстура), режим/профиль — локальный выбор
+                // поверх снимка; пути и сервисы — из кэша routing.state
+                // (REAL), без него — фикстура.
                 let data01 = if show01 {
                     snapshot.as_ref().and_then(|value| {
-                        let profiles_list = shared
-                            .data
-                            .get("profiles.list")
-                            .unwrap_or_else(|| fixtures::data()["profiles.list"].clone());
+                        let profiles_list = shared.data.get("profiles.list");
                         model::screen_01_with_routing(
                             value,
-                            &profiles_list,
+                            profiles_list.as_ref(),
                             shared.screen01_profile,
                             shared.screen01_mode,
                             shared.data.get("routing.state").as_ref(),
@@ -4240,16 +4238,14 @@ fn main() {
                             None
                         }
                     };
-                    let profiles_list = shared
-                        .data
-                        .get("profiles.list")
-                        .unwrap_or_else(|| fixtures::data()["profiles.list"].clone());
+                    // P0-a: имя профиля — из снимка; список — только из кэша.
+                    let profiles_list = shared.data.get("profiles.list");
                     let data = model::screen_02(
                         snapshot.as_ref(),
                         &fixture,
                         shared.screen02_pending.as_deref(),
                         uptime,
-                        Some(&profiles_list),
+                        profiles_list.as_ref(),
                     );
                     apply_screen_02(&ui, &data);
                     ui.set_s02_capture(
@@ -4490,13 +4486,13 @@ fn main() {
                 }
                 // Данные экрана 40: профиль/режим из снимка, захват из settings.get.
                 // P6-fix D1: `state.get` имя профиля не отдаёт — имя активного
-                // берётся из кэша `profiles.list` (по id снимка либо active).
+                // берётся из кэша `profiles.list` (по id снимка либо active);
+                // P0-a: без кэша — только имя снимка, без фикстура.
                 if let Some(value) = snapshot.as_ref() {
-                    let profiles_list = shared
-                        .data
-                        .get("profiles.list")
-                        .unwrap_or_else(|| fixtures::data()["profiles.list"].clone());
-                    ui.set_profile_name(model::active_profile_name(value, &profiles_list).into());
+                    let profiles_list = shared.data.get("profiles.list");
+                    ui.set_profile_name(
+                        model::active_profile_name(value, profiles_list.as_ref()).into(),
+                    );
                     ui.set_routing_text(model::routing_mode_text(&value["routing_mode"]).into());
                 }
                 let capture = shared

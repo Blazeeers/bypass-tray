@@ -248,7 +248,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             let snapshot = fixtures::snapshot();
             let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_01(true);
-            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+            if let Some(data) = model::screen_01(&snapshot, Some(&profiles_list), None, None) {
                 crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
@@ -261,7 +261,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             let snapshot = fixtures::snapshot();
             let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_01(true);
-            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+            if let Some(data) = model::screen_01(&snapshot, Some(&profiles_list), None, None) {
                 crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
@@ -329,7 +329,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             let snapshot = fixtures::snapshot();
             let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_01(true);
-            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+            if let Some(data) = model::screen_01(&snapshot, Some(&profiles_list), None, None) {
                 crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
@@ -402,7 +402,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             let snapshot = fixtures::screen_31();
             let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_01(true);
-            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+            if let Some(data) = model::screen_01(&snapshot, Some(&profiles_list), None, None) {
                 crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
@@ -432,7 +432,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             let snapshot = fixtures::snapshot();
             let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_01(true);
-            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, Some(2)) {
+            if let Some(data) = model::screen_01(&snapshot, Some(&profiles_list), None, Some(2)) {
                 crate::apply_screen_01(&ui, &data, &fixtures::screen_41()["group"]);
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
@@ -446,7 +446,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             let snapshot = fixtures::snapshot();
             let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_01(true);
-            if let Some(data) = model::screen_42(&snapshot, &profiles_list) {
+            if let Some(data) = model::screen_42(&snapshot, Some(&profiles_list)) {
                 crate::apply_screen_01(&ui, &data, &fixtures::screen_42()["group"]);
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
@@ -460,7 +460,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             let snapshot = fixtures::snapshot();
             let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_01(true);
-            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+            if let Some(data) = model::screen_01(&snapshot, Some(&profiles_list), None, None) {
                 crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
@@ -818,7 +818,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             let snapshot = fixtures::snapshot();
             let profiles_list = fixtures::data()["profiles.list"].clone();
             ui.set_show_01(true);
-            if let Some(data) = model::screen_01(&snapshot, &profiles_list, None, None) {
+            if let Some(data) = model::screen_01(&snapshot, Some(&profiles_list), None, None) {
                 crate::apply_screen_01(&ui, &data, &fixtures::screen_01()["group"]);
                 ui.set_disable_text(model::disable_scope_text(&data.paths).into());
             }
