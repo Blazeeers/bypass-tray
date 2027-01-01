@@ -1,11 +1,15 @@
-//! Шлюз данных UI ↔ ядро: белый список методов и валидация вызовов (ТЗ R5).
+//! Шлюз данных UI ↔ ядро: классификация методов и валидация вызовов (ТЗ R5, P0-d).
 //!
-//! Белый список — ЕДИНСТВЕННЫЙ барьер между UI/трея и ядром: расширять его
-//! можно только по контракту `contracts/ipc/v1/registry.json` (имена методов и
-//! обязательные параметры). Секреты (`modules.credentials.get`) в список не
-//! входят и в UI не отдаются.
+//! Источник истины — снапшот контракта ядра `contracts/ipc/v1/registry.json`
+//! (встроен через `include_str!`; происхождение и правило обновления — рядом
+//! лежащий `SOURCE.md`). Белый список — ЕДИНСТВЕННЫЙ барьер между UI/трея и
+//! ядром: классификация метода и обязательные параметры выводятся из реестра,
+//! расхождение шлюза с контрактом ловит тест в `mod tests`. Секреты
+//! (`modules.credentials.get`, константа `SECRET_METHODS`) в UI не отдаются.
 
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// Доступ к методу: чтение (без guard'а) или команда (guard + ревизия).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,102 +40,111 @@ impl DenyReason {
     }
 }
 
-/// Методы чтения (registry.json): без guard'а, результат — в UI.
-const READ_METHODS: &[&str] = &[
-    "core.hello",
-    "core.health",
-    "health.get",
-    "health.run",
-    "state.get",
-    "routes.list",
-    "routes.audit",
-    "networks.list",
-    "connections.list",
-    "connection.nodes",
-    "profiles.list",
-    "routing.state",
-    "settings.get",
-    "reachability.status",
-    "reachability.explain",
-    "quality.nodes",
-    "quality.history",
-    "quality.test",
-    "jobs.list",
-    "jobs.get",
-    "operations.get",
-    "modules.list",
-    "modules.get",
-    "modules.plan",
-    "modules.runtime.status",
-    "modules.profiles.list",
-    "modules.profiles.validate",
-    "modules.settings.get",
-    "updater.status",
-    "updater.policy.get",
-    "updater.hello",
-    "transfer.analyze",
-    "checks.run",
-    "migration.tray.plan",
-];
+/// Методы с секретами: в UI не отдаются, `classify` всегда `None`.
+const SECRET_METHODS: &[&str] = &["modules.credentials.get"];
 
-/// Методы-команды (registry.json): guard состояния + сверка ревизии.
-const COMMAND_METHODS: &[&str] = &[
-    "connection.start",
-    "connection.stop",
-    "connection.restart",
-    "connection.select",
-    "profiles.apply",
-    "routing.respond",
-    "routes.apply",
-    "routes.rollback",
-    "settings.patch",
-    "zapret.set_strategy",
-    "zapret.sweep",
-    "zapret.restart",
-    "tgws.restart",
-    "jobs.cancel",
-    "modules.enable",
-    "modules.disable",
-    "modules.runtime.start",
-    "modules.runtime.stop",
-    "modules.runtime.restart",
-    "modules.profiles.select",
-    "modules.settings.update",
-    "service_catalog.import",
-    "transfer.export",
-    "transfer.import",
-    "transfer.restore",
-    "updater.check",
-    "updater.install",
-    "updater.rollback",
-    "updater.policy.set",
-    "updater.modules.apply",
-    "updater.modules.rollback",
-    "core.prepare_update",
-    "core.commit_update",
-    "core.abort_update",
-    "guard.arm",
-    "panic.disable_all",
-    "panic.resume",
-    "system.elevated",
-    "migration.tray.apply",
-    "droute.install",
-    "droute.uninstall",
-];
+/// Снапшот контракта ядра, встроенный в бинарник при компиляции.
+const REGISTRY_JSON: &str = include_str!("../../../contracts/ipc/v1/registry.json");
 
-/// Классификация метода по белому списку; всё остальное (включая
-/// `events.subscribe` и `modules.credentials.get`) — `None` (вызов запрещён).
-pub fn classify(method: &str) -> Option<Access> {
-    if READ_METHODS.contains(&method) {
-        return Some(Access::Read);
-    }
-    if COMMAND_METHODS.contains(&method) {
-        return Some(Access::Command);
-    }
-    None
+/// Минимальная запись метода реестра: тип операции, каналы, обязательность параметров.
+struct MethodEntry {
+    op_type: String,
+    channels: Vec<String>,
+    /// Имя параметра → `required`.
+    params: HashMap<String, bool>,
 }
 
-/// Валидация чтения: метод должен быть в списке чтения.
+/// Реестр, разобранный один раз (файл встроен, разбор детерминирован).
+fn registry() -> &'static HashMap<String, MethodEntry> {
+    static REGISTRY: OnceLock<HashMap<String, MethodEntry>> = OnceLock::new();
+    REGISTRY.get_or_init(parse_registry)
+}
+
+fn parse_registry() -> HashMap<String, MethodEntry> {
+    let root: Value = serde_json::from_str(REGISTRY_JSON)
+        .expect("contracts/ipc/v1/registry.json: не удалось разобрать встроенный реестр");
+    let methods = root["methods"]
+        .as_object()
+        .expect("contracts/ipc/v1/registry.json: нет объекта 'methods'");
+    let mut out = HashMap::with_capacity(methods.len());
+    for (name, entry) in methods {
+        let op_type = entry["op_type"]
+            .as_str()
+            .unwrap_or_else(|| panic!("метод {name}: нет op_type"))
+            .to_string();
+        let channels = entry["channels"]
+            .as_array()
+            .unwrap_or_else(|| panic!("метод {name}: нет массива channels"))
+            .iter()
+            .map(|channel| {
+                channel
+                    .as_str()
+                    .unwrap_or_else(|| panic!("метод {name}: канал не строка"))
+                    .to_string()
+            })
+            .collect();
+        let params = entry["params"]
+            .as_object()
+            .map(|params| {
+                params
+                    .iter()
+                    .map(|(pname, param)| {
+                        (pname.clone(), param["required"].as_bool().unwrap_or(false))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.insert(
+            name.clone(),
+            MethodEntry {
+                op_type,
+                channels,
+                params,
+            },
+        );
+    }
+    out
+}
+
+/// Классификация метода по реестру; всё остальное — `None` (вызов запрещён):
+/// неизвестные методы, секреты (`SECRET_METHODS`), методы без канала
+/// `commands` (например, `events.subscribe`) и неизвестный `op_type`.
+pub fn classify(method: &str) -> Option<Access> {
+    if SECRET_METHODS.contains(&method) {
+        return None;
+    }
+    let entry = registry().get(method)?;
+    if !entry.channels.iter().any(|channel| channel == "commands") {
+        return None;
+    }
+    match entry.op_type.as_str() {
+        "read" => Some(Access::Read),
+        "mutate" | "long" | "transaction" => Some(Access::Command),
+        _ => None,
+    }
+}
+
+/// Нужен ли методу непустой `operation_id`
+/// (реестр: `params.operation_id.required`).
+pub fn requires_operation_id(method: &str) -> bool {
+    registry()
+        .get(method)
+        .and_then(|entry| entry.params.get("operation_id"))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// Нужна ли методу `expected_config_rev`
+/// (реестр: `params.expected_config_rev.required`).
+pub fn requires_revision(method: &str) -> bool {
+    registry()
+        .get(method)
+        .and_then(|entry| entry.params.get("expected_config_rev"))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// Валидация чтения: метод должен быть чтением по реестру.
 pub fn validate_read(method: &str) -> Result<(), DenyReason> {
     match classify(method) {
         Some(Access::Read) => Ok(()),
@@ -139,8 +152,9 @@ pub fn validate_read(method: &str) -> Result<(), DenyReason> {
     }
 }
 
-/// Валидация команды: метод в списке команд, непустой `operation_id` и
-/// обязательная `expected_config_rev` (registry.json).
+/// Валидация команды: метод — команда по реестру, затем обязательные параметры
+/// по реестру: `operation_id` (если `required`) и `expected_config_rev`
+/// (если `required`).
 pub fn validate_command(
     method: &str,
     operation_id: &str,
@@ -150,10 +164,10 @@ pub fn validate_command(
         Some(Access::Command) => {}
         _ => return Err(DenyReason::MethodNotAllowed),
     }
-    if operation_id.is_empty() {
+    if requires_operation_id(method) && operation_id.is_empty() {
         return Err(DenyReason::OperationIdRequired);
     }
-    if expected_config_rev.is_none() {
+    if requires_revision(method) && expected_config_rev.is_none() {
         return Err(DenyReason::InvalidParams);
     }
     Ok(())
@@ -171,65 +185,105 @@ pub fn validate_params(params: &Value) -> Result<(), DenyReason> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeSet;
 
     #[test]
-    fn classify_read_methods() {
-        for method in READ_METHODS {
-            assert_eq!(
-                classify(method),
-                Some(Access::Read),
-                "{method} должен быть чтением"
-            );
+    fn classify_matches_registry() {
+        let methods = registry();
+        assert_eq!(methods.len(), 79, "число методов в реестре");
+        let mut op_types = BTreeSet::new();
+        let mut reads = 0;
+        let mut commands = 0;
+        for (name, entry) in methods {
+            op_types.insert(entry.op_type.clone());
+            let expected = if SECRET_METHODS.contains(&name.as_str())
+                || !entry.channels.iter().any(|channel| channel == "commands")
+            {
+                None
+            } else {
+                match entry.op_type.as_str() {
+                    "read" => Some(Access::Read),
+                    "mutate" | "long" | "transaction" => Some(Access::Command),
+                    _ => None,
+                }
+            };
+            assert_eq!(classify(name), expected, "метод {name}");
+            match expected {
+                Some(Access::Read) => reads += 1,
+                Some(Access::Command) => commands += 1,
+                _ => {}
+            }
         }
-    }
-
-    #[test]
-    fn classify_command_methods() {
-        for method in COMMAND_METHODS {
-            assert_eq!(
-                classify(method),
-                Some(Access::Command),
-                "{method} должен быть командой"
-            );
-        }
-    }
-
-    #[test]
-    fn classify_unknown_and_secrets_denied() {
+        // Все op_type реестра покрыты классификацией.
+        let expected_op_types: BTreeSet<String> = ["read", "mutate", "long", "transaction"]
+            .map(String::from)
+            .into_iter()
+            .collect();
+        assert_eq!(op_types, expected_op_types);
+        assert_eq!(reads, 30);
+        assert_eq!(commands, 47);
+        // Явные известные случаи.
+        assert_eq!(classify("events.subscribe"), None); // только канал "events"
+        assert_eq!(classify("modules.credentials.get"), None); // секреты
         assert_eq!(classify("bogus.method"), None);
-        assert_eq!(classify("events.subscribe"), None);
-        // Секреты не отдаём в UI.
-        assert_eq!(classify("modules.credentials.get"), None);
         assert_eq!(classify(""), None);
     }
 
     #[test]
-    fn validate_read_accepts_read_and_denies_rest() {
-        assert!(validate_read("profiles.list").is_ok());
-        assert!(validate_read("health.run").is_ok());
+    fn validate_command_known_divergences() {
+        // quality.test — мутация, а не чтение (старый READ_METHODS держал его в чтении).
+        assert_eq!(classify("quality.test"), Some(Access::Command));
+        assert!(validate_command("quality.test", "op", None).is_ok());
+        // catalog.update и reachability.reset отсутствовали в старом COMMAND_METHODS.
+        assert_eq!(classify("catalog.update"), Some(Access::Command));
+        assert_eq!(classify("reachability.reset"), Some(Access::Command));
+        // У catalog.update ревизия обязательна; у reachability.reset — нет.
         assert_eq!(
-            validate_read("connection.start"),
-            Err(DenyReason::MethodNotAllowed)
+            validate_command("catalog.update", "op", None),
+            Err(DenyReason::InvalidParams)
         );
-        assert_eq!(
-            validate_read("bogus.method"),
-            Err(DenyReason::MethodNotAllowed)
-        );
+        assert!(validate_command("reachability.reset", "op", None).is_ok());
     }
 
     #[test]
-    fn validate_command_requires_operation_id_and_revision() {
-        assert!(validate_command("connection.start", "op-1", Some(5)).is_ok());
+    fn validate_command_optional_params_per_registry() {
+        // Без ревизии: zapret.restart, routes.rollback (expected_config_rev нет в params).
+        assert!(validate_command("zapret.restart", "op", None).is_ok());
+        assert!(validate_command("routes.rollback", "op", None).is_ok());
+        // Без operation_id: system.elevated, updater.policy.set; необязательный: updater.check.
+        assert!(validate_command("system.elevated", "", None).is_ok());
+        assert!(validate_command("updater.policy.set", "", None).is_ok());
+        assert!(validate_command("updater.check", "", None).is_ok());
+        // connection.start: оба параметра обязательны.
         assert_eq!(
             validate_command("connection.start", "", Some(5)),
             Err(DenyReason::OperationIdRequired)
         );
         assert_eq!(
-            validate_command("connection.start", "op-1", None),
+            validate_command("connection.start", "op", None),
             Err(DenyReason::InvalidParams)
         );
+        assert!(validate_command("connection.start", "op", Some(5)).is_ok());
+    }
+
+    #[test]
+    fn validate_read_accepts_read_and_denies_rest() {
+        assert!(validate_read("profiles.list").is_ok());
         assert_eq!(
-            validate_command("profiles.list", "op-1", Some(5)),
+            validate_read("connection.start"),
+            Err(DenyReason::MethodNotAllowed)
+        );
+        assert_eq!(
+            validate_read("quality.test"),
+            Err(DenyReason::MethodNotAllowed)
+        );
+        // health.run — op_type "long" в реестре, значит команда, не чтение.
+        assert_eq!(
+            validate_read("health.run"),
+            Err(DenyReason::MethodNotAllowed)
+        );
+        assert_eq!(
+            validate_read("bogus.method"),
             Err(DenyReason::MethodNotAllowed)
         );
     }
@@ -251,6 +305,33 @@ mod tests {
         assert_eq!(
             DenyReason::OperationIdRequired.as_str(),
             "operation_id_required"
+        );
+    }
+
+    #[test]
+    fn every_command_method_has_operation_id_or_is_documented() {
+        // Фиксированный состав команд без обязательного operation_id (снапшот 01.01.2027):
+        // core.abort_update, core.commit_update, core.prepare_update, system.elevated,
+        // updater.policy.set — параметра operation_id нет вовсе;
+        // updater.check — operation_id необязателен (required: false).
+        let mut without_operation_id: Vec<&str> = registry()
+            .iter()
+            .filter(|(name, _)| classify(name) == Some(Access::Command))
+            .filter(|(name, _)| !requires_operation_id(name))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        without_operation_id.sort_unstable();
+        assert!(!without_operation_id.is_empty());
+        assert_eq!(
+            without_operation_id,
+            [
+                "core.abort_update",
+                "core.commit_update",
+                "core.prepare_update",
+                "system.elevated",
+                "updater.check",
+                "updater.policy.set",
+            ]
         );
     }
 }
