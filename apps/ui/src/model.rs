@@ -311,9 +311,10 @@ pub struct PathToggleItem {
     pub enabled: bool,
 }
 
-/// Данные экрана 01 «Схема подключения» (ТЗ R9); при режиме «Вручную» —
-/// состояние экрана 41 (ТЗ R41, `fixtures::screen_41`). Счётчики — из
-/// списка сервисов; пути/сервисы — фикстура.
+/// Данные экрана 01 «Схема подключения» (ТЗ R9). Счётчики — из списка
+/// сервисов. Рабочий UI строит пути/сервисы из живых данных
+/// ([`screen_01_with_routing`], ТЗ P0-c); фикстура — только каталог
+/// подписей/иконок и захват эталонов ([`screen_01`], [`screen_42`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen01Data {
     pub mode: ModeKind,
@@ -442,6 +443,8 @@ pub fn disable_scope_text(paths: &[Path01]) -> String {
 /// `selected_idx`/`mode_idx` — локальный выбор пользователя (None — из
 /// снимка). Не-running сеанс → None (экран 40). P0-a: `profiles_list = None`
 /// или пустой список — экран строится, чипы пусты, подпись без демо-имён.
+/// Демо-данные для захвата эталонов (`capture.rs`); рабочий UI идёт через
+/// [`screen_01_with_routing`] (ТЗ P0-c).
 pub fn screen_01(
     snapshot: &Value,
     profiles_list: Option<&Value>,
@@ -463,7 +466,9 @@ pub fn screen_01(
 
 /// Экран 42 (ТЗ R42): состояние экрана 01 в режиме «Автоматически» с
 /// выбранным резервным путём. В снимке ядра поля о резерве нет — данные
-/// FIXTURE (`fixtures::screen_42`).
+/// FIXTURE (`fixtures::screen_42`). Демо-данные для захвата эталонов
+/// (`capture.rs`); рабочий UI идёт через [`screen_01_with_routing`]
+/// (ТЗ P0-c).
 pub fn screen_42(snapshot: &Value, profiles_list: Option<&Value>) -> Option<Screen01Data> {
     if !session_is_running(&snapshot["session"]) {
         return None;
@@ -483,6 +488,8 @@ pub fn screen_42(snapshot: &Value, profiles_list: Option<&Value>) -> Option<Scre
 /// или с пустым списком экран всё равно строится — чипы пусты, подпись —
 /// `caption_01` по имени выбранного профиля, иначе по `profile.name`
 /// снимка, иначе «Новые соединения»; инфополоса — из профиля, иначе пустая.
+/// Используется [`screen_01`]/[`screen_42`] для захвата эталонов
+/// (`capture.rs`); рабочий UI через эту сборку не идёт (ТЗ P0-c).
 fn screen_01_build(
     snapshot: &Value,
     profiles_list: Option<&Value>,
@@ -650,12 +657,17 @@ fn screen_01_build(
     })
 }
 
-/// Экран 01 из реальных данных маршрутизации (ТЗ R-D3): в автоматическом
-/// режиме пути и сервисы строятся из `routing.state` (desired/observed
-/// zapret/vpn/tgws, `effective.*_via_vpn`) и кэша state.get (имя активного
-/// узла);
-/// чипы/подпись/инфополоса — как в [`screen_01`]. Режим «Вручную» или
-/// пустой `routing.state` — то же, что [`screen_01`] (фикстура).
+/// Инфополоса ручного режима (ТЗ P0-c): пути выбирает пользователь
+/// переключателями на схеме.
+const MANUAL_INFO: &str = "Пути выбираете вы. Измените их переключателями на схеме.";
+
+/// Экран 01 из живых данных (ТЗ R-D3, P0-c): пути и сервисы строятся из
+/// `routing.state` (desired/observed zapret/vpn/tgws, `effective.*_via_vpn`)
+/// и кэша state.get (имя активного узла); чипы/подпись/инфополоса — из
+/// профиля/снимка. Фикстура даёт только каталог подписей/иконок
+/// (icon/name карточек); без `routing.state` статусы путей — «Неизвестно»,
+/// сервисы — «Не проверено». Режим «Вручную» так же: фикстурные статусы не
+/// берутся (инфополоса — [`MANUAL_INFO`]).
 pub fn screen_01_with_routing(
     snapshot: &Value,
     profiles_list: Option<&Value>,
@@ -664,16 +676,76 @@ pub fn screen_01_with_routing(
     routing_state: Option<&Value>,
     state_get: Option<&Value>,
 ) -> Option<Screen01Data> {
+    if !session_is_running(&snapshot["session"]) {
+        return None;
+    }
     let mode = ModeKind::from_idx(mode_idx.unwrap_or(routing_mode_idx(&snapshot["routing_mode"])));
-    let Some(routing_state) = routing_state.filter(|_| mode != ModeKind::Manual) else {
-        return screen_01(snapshot, profiles_list, selected_idx, mode_idx);
+    let manual = mode == ModeKind::Manual;
+    // Каталог подписей (ТЗ P0-c): только icon/name карточек путей и
+    // сервисов; caption/status/dot/on из фикстуры не берутся (исключение —
+    // карточка 0 «Напрямую»: её caption/status статичны).
+    let labels = crate::fixtures::screen_01();
+    let profiles: Vec<&Value> = profiles_list
+        .and_then(|list| list["profiles"].as_array())
+        .map(|profiles| profiles.iter().collect())
+        .unwrap_or_default();
+    let active_id = snapshot["profile"]["id"].as_str().unwrap_or_default();
+    let selected = if profiles.is_empty() {
+        None
+    } else {
+        Some(
+            selected_idx
+                .unwrap_or_else(|| {
+                    profiles
+                        .iter()
+                        .position(|profile| profile["id"].as_str().unwrap_or_default() == active_id)
+                        .unwrap_or(0)
+                })
+                .min(profiles.len() - 1),
+        )
     };
-    let mut data = screen_01(snapshot, profiles_list, selected_idx, mode_idx)?;
-    let fixture = crate::fixtures::screen_01();
-    let services = &routing_state["services"];
+    let selected_id = selected.map(|index| profiles[index]["id"].as_str().unwrap_or_default());
+    let chips: Vec<Chip01> = match selected_id {
+        Some(selected_id) => profiles
+            .iter()
+            .take(4)
+            .map(|profile| Chip01 {
+                name: profile["name"].as_str().unwrap_or_default().to_string(),
+                selected: profile["id"].as_str().unwrap_or_default() == selected_id,
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    let caption = {
+        let selected_name = selected
+            .and_then(|index| profiles[index]["name"].as_str())
+            .unwrap_or_default();
+        if !selected_name.is_empty() {
+            caption_01(selected_name)
+        } else {
+            let snapshot_name = snapshot["profile"]["name"].as_str().unwrap_or_default();
+            if !snapshot_name.is_empty() {
+                caption_01(snapshot_name)
+            } else {
+                "Новые соединения".to_string()
+            }
+        }
+    };
+    let info_text = if manual {
+        MANUAL_INFO.to_string()
+    } else {
+        selected
+            .and_then(|index| profiles[index]["description"].as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    // routing.state: без него — Null (desired false, observed пустые);
+    // статусы путей 1–3 — «Неизвестно».
+    let routing = routing_state.cloned().unwrap_or(Value::Null);
+    let services = &routing["services"];
     let desired = |name: &str| services[name]["desired"].as_str() == Some("on");
-    // [1] Обход DPI: статус — desired zapret, подпись — «zapret2 · observed»
-    // (observed «unavailable»/пустой не показывается).
+    // [1] Обход DPI: подпись — «zapret2 · observed» (observed «unavailable»/
+    // пустой не показывается); статус — desired zapret.
     let zapret_observed = services["zapret"]["observed"].as_str().unwrap_or_default();
     let dpi_caption = if zapret_observed.is_empty() || zapret_observed == "unavailable" {
         "zapret2".to_string()
@@ -706,73 +778,100 @@ pub fn screen_01_with_routing(
     } else {
         "TGWS".to_string()
     };
-    let tgws_on = desired("tgws");
-    data.paths = fixture["paths"]
-        .as_array()
-        .map(|paths| {
-            paths
-                .iter()
-                .enumerate()
-                .map(|(index, path)| {
-                    let mut caption = path["caption"].as_str().unwrap_or_default().to_string();
-                    let mut status = path["status"].as_str().unwrap_or_default().to_string();
-                    match index {
-                        1 => {
-                            caption = dpi_caption.clone();
-                            status = if desired("zapret") {
-                                "Вкл."
-                            } else {
-                                "Выкл."
-                            }
-                            .to_string();
-                        }
-                        2 => {
-                            caption = vpn_caption.clone();
-                            status = vpn_status.to_string();
-                        }
-                        3 => {
-                            caption = tgws_caption.clone();
-                            status = if tgws_on { "Вкл." } else { "Выкл." }.to_string();
-                        }
-                        _ => {}
+    let path_labels = labels["paths"].as_array();
+    let label = |index: usize, key: &str| {
+        path_labels
+            .and_then(|paths| paths.get(index))
+            .and_then(|path| path[key].as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let unknown = routing_state.is_none();
+    let paths: Vec<Path01> = (0..4)
+        .map(|index| {
+            let (caption, status) = match index {
+                // [0] Напрямую: статичные caption/status из каталога.
+                0 => (label(0, "caption"), label(0, "status")),
+                1 => (
+                    dpi_caption.clone(),
+                    if unknown {
+                        "Неизвестно"
+                    } else if desired("zapret") {
+                        "Вкл."
+                    } else {
+                        "Выкл."
                     }
-                    Path01 {
-                        icon: path["icon"].as_str().unwrap_or_default().to_string(),
-                        name: path["name"].as_str().unwrap_or_default().to_string(),
-                        caption,
-                        status,
+                    .to_string(),
+                ),
+                2 => (vpn_caption.clone(), vpn_status.to_string()),
+                _ => (
+                    tgws_caption.clone(),
+                    if unknown {
+                        "Неизвестно"
+                    } else if desired("tgws") {
+                        "Вкл."
+                    } else {
+                        "Выкл."
                     }
-                })
-                .collect()
+                    .to_string(),
+                ),
+            };
+            Path01 {
+                icon: label(index, "icon"),
+                name: label(index, "name"),
+                caption,
+                status,
+            }
         })
-        .unwrap_or_default();
-    // Сервисы: YouTube/Discord — effective.*_via_vpn, Telegram — tgws
+        .collect();
+    // Сервисы: 6 карточек — icon/name из каталога. Политика: Manual — из
+    // статичной подписи фикстуры (сервис на правиле остаётся Rule +
+    // strict_vpn, остальные — Manual), прочие режимы — Auto. Состояние:
+    // Manual/нет routing.state — Unchecked, иначе — available(name):
+    // YouTube/Discord — effective.*_via_vpn, Telegram — tgws
     // (desired/observed running); остальные — «Не проверено» (проверок
-    // доступности в API нет). Политика — Авто, dot — только Available.
-    let effective = &routing_state["effective"];
+    // доступности в API нет). dot — только Available.
+    let effective = &routing["effective"];
     let available = |name: &str| match name {
         "YouTube" => effective["youtube_via_vpn"].as_bool() == Some(true),
         "Discord" => effective["discord_via_vpn"].as_bool() == Some(true),
         "Telegram" => desired("tgws") || services["tgws"]["observed"].as_str() == Some("running"),
         _ => false,
     };
-    data.services = fixture["services"]
-        .as_array()
+    let service_labels = labels["services"].as_array();
+    let services: Vec<Service01> = service_labels
         .map(|services| {
             services
                 .iter()
                 .map(|service| {
                     let name = service["name"].as_str().unwrap_or_default();
-                    let state = if available(name) {
+                    let fixture_status =
+                        service_status_from_text(service["status"].as_str().unwrap_or_default());
+                    let (policy, strict_vpn, via_reserve) = if manual {
+                        (
+                            if fixture_status.policy == ServicePolicy::Rule {
+                                ServicePolicy::Rule
+                            } else {
+                                ServicePolicy::Manual
+                            },
+                            fixture_status.strict_vpn,
+                            fixture_status.via_reserve,
+                        )
+                    } else {
+                        (ServicePolicy::Auto, false, false)
+                    };
+                    let state = if manual || unknown {
+                        ServiceState::Unchecked
+                    } else if available(name) {
                         ServiceState::Available
                     } else {
                         ServiceState::Unchecked
                     };
                     let status_info = ServiceStatus {
                         state,
-                        policy: ServicePolicy::Auto,
-                        strict_vpn: false,
-                        via_reserve: false,
+                        policy,
+                        strict_vpn,
+                        via_reserve,
                     };
                     Service01 {
                         icon: service["icon"].as_str().unwrap_or_default().to_string(),
@@ -786,18 +885,25 @@ pub fn screen_01_with_routing(
         })
         .unwrap_or_default();
     let starts = |prefix: &str| {
-        data.services
+        services
             .iter()
             .filter(|service| service.status.starts_with(prefix))
             .count() as u32
     };
-    data.available = starts("Доступно");
-    data.total = data.services.len() as u32;
-    data.unchecked = starts("Не проверено");
-    data.no_path = starts("Без пути");
-    data.routes_enabled = [true; 3];
-    data.reserve = false;
-    Some(data)
+    Some(Screen01Data {
+        mode,
+        caption,
+        profiles: chips,
+        info_text,
+        available: starts("Доступно"),
+        total: services.len() as u32,
+        unchecked: starts("Не проверено"),
+        no_path: starts("Без пути"),
+        paths,
+        services,
+        routes_enabled: [true; 3],
+        reserve: false,
+    })
 }
 
 /// Переключить путь по индексу карточки (1 — Обход DPI, 2 — VPN, 3 — Мост
@@ -7671,23 +7777,48 @@ mod tests {
         assert!(!data.reserve);
     }
 
-    /// R-D3: routing.state нет — результат равен screen_01 (фикстура).
+    /// P0-c: авто-режим без routing.state — статусы путей 1–3
+    /// «Неизвестно» (ни одного «Вкл.»/«Выкл.»), сервисы
+    /// «Не проверено · Авто», dot=false, available == 0; подпись — по
+    /// профилю, не фикстура.
     #[test]
-    fn screen_01_with_routing_without_state_matches_screen_01() {
+    fn screen_01_with_routing_without_routing_state() {
         let snapshot = crate::fixtures::snapshot();
-        let expected = screen_01(&snapshot, Some(&profiles_list()), None, None).unwrap();
         let data =
             screen_01_with_routing(&snapshot, Some(&profiles_list()), None, None, None, None)
-                .unwrap();
-        assert_eq!(data, expected);
+                .expect("running");
+        assert_eq!(data.caption, "Новые соединения · профиль «Повседневный»");
+        for path in data.paths.iter().skip(1).take(3) {
+            assert_eq!(path.status, "Неизвестно");
+        }
+        assert!(
+            data.paths
+                .iter()
+                .all(|path| path.status != "Вкл." && path.status != "Выкл.")
+        );
+        for service in &data.services {
+            assert_eq!(service.status, "Не проверено · Авто");
+            assert!(!service.dot);
+            assert_eq!(service.status_info.state, ServiceState::Unchecked);
+        }
+        assert_eq!(data.available, 0);
+        assert_eq!(data.unchecked, 6);
+        assert_eq!(data.total, 6);
     }
 
-    /// R-D3: режим «Вручную» — фикстура screen_41 даже при routing.state.
+    /// P0-c: режим «Вручную» с routing.state — статусы путей живые
+    /// (desired/observed), сервисы — «Не проверено · Вручную» (портал —
+    /// правило), не Available.
     #[test]
-    fn screen_01_with_routing_manual_uses_fixture() {
+    fn screen_01_with_routing_manual_with_routing_state() {
         let snapshot = crate::fixtures::snapshot();
-        let routing = routing_state();
-        let expected = screen_01(&snapshot, Some(&profiles_list()), None, Some(2)).unwrap();
+        let routing = json!({
+            "services": {
+                "zapret": {"desired": "on", "observed": "running"},
+                "vpn": {"desired": "on", "observed": "running"},
+                "tgws": {"desired": "on", "observed": "running", "endpoint": "порт 1443"}
+            }
+        });
         let data = screen_01_with_routing(
             &snapshot,
             Some(&profiles_list()),
@@ -7696,10 +7827,62 @@ mod tests {
             Some(&routing),
             None,
         )
-        .unwrap();
-        assert_eq!(data, expected);
+        .expect("running");
         assert_eq!(data.mode, ModeKind::Manual);
-        assert_eq!(data.paths[1].caption, "zapret2 · 18 доменов");
+        assert_eq!(data.info_text, MANUAL_INFO);
+        assert_eq!(data.paths[1].caption, "zapret2 · running");
+        assert_eq!(data.paths[1].status, "Вкл.");
+        assert_eq!(data.paths[2].status, "Вкл.");
+        assert_eq!(data.paths[3].caption, "TGWS · порт 1443");
+        assert_eq!(data.paths[3].status, "Вкл.");
+        for service in &data.services {
+            assert_eq!(service.status_info.state, ServiceState::Unchecked);
+            assert!(!service.dot);
+        }
+        assert_eq!(data.services[0].status, "Не проверено · Вручную");
+        assert_eq!(
+            data.services[4].status,
+            "Не проверено · Правило · только VPN"
+        );
+        assert_eq!(data.available, 0);
+        assert_eq!(data.unchecked, 6);
+    }
+
+    /// P0-c: режим «Вручную» без routing.state — никаких фикстурных
+    /// статусов/подписей: caption/info живые, статусы путей 1–3
+    /// «Неизвестно», сервисы «Не проверено · Вручную» (портал — правило).
+    #[test]
+    fn screen_01_with_routing_manual_has_no_fixture_statuses() {
+        let snapshot = crate::fixtures::snapshot();
+        let data =
+            screen_01_with_routing(&snapshot, Some(&profiles_list()), None, Some(2), None, None)
+                .expect("running");
+        assert_eq!(data.mode, ModeKind::Manual);
+        assert!(!data.caption.contains("Маршруты обновлены"));
+        assert_eq!(data.info_text, MANUAL_INFO);
+        assert_eq!(data.paths[0].status, "");
+        assert_eq!(data.paths[1].caption, "zapret2");
+        assert_eq!(data.paths[1].status, "Неизвестно");
+        assert!(!data.paths[2].caption.contains("Франкфурт"));
+        assert_eq!(data.paths[2].status, "Неизвестно");
+        assert_eq!(data.paths[3].caption, "TGWS");
+        assert_eq!(data.paths[3].status, "Неизвестно");
+        for service in &data.services {
+            assert_eq!(service.status_info.state, ServiceState::Unchecked);
+            assert!(!service.dot);
+        }
+        assert_eq!(data.services[0].status, "Не проверено · Вручную");
+        assert_eq!(data.services[1].status, "Не проверено · Вручную");
+        assert_eq!(data.services[2].status, "Не проверено · Вручную");
+        assert_eq!(data.services[3].status, "Не проверено · Вручную");
+        assert_eq!(
+            data.services[4].status,
+            "Не проверено · Правило · только VPN"
+        );
+        assert_eq!(data.services[5].status, "Не проверено · Вручную");
+        assert_eq!(data.available, 0);
+        assert_eq!(data.unchecked, 6);
+        assert_eq!(data.total, 6);
     }
 
     /// R-D3: подпись VPN — id активного узла при пустом имени; «узел не
