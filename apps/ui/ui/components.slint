@@ -99,11 +99,15 @@ export component ActionButton inherits Rectangle {
         ? root.btn-width
         : label.preferred-width + 32px;
     border-radius: Palette.radius-control;
-    background: root.primary
-        ? (root.dark ? Palette.dark-accent : Palette.light-accent)
-        : (root.selected || root.outlined
-            ? (root.dark ? Palette.dark-inset : Palette.light-inset)
-            : Colors.transparent);
+    // Заблокированная выглядит недоступно: inset-фон (как outlined), а не
+    // акцентный — иначе primary-кнопка с muted-подписью читается как активная.
+    background: root.blocked
+        ? (root.dark ? Palette.dark-inset : Palette.light-inset)
+        : (root.primary
+            ? (root.dark ? Palette.dark-accent : Palette.light-accent)
+            : (root.selected || root.outlined
+                ? (root.dark ? Palette.dark-inset : Palette.light-inset)
+                : Colors.transparent));
     border-width: scope.has-focus
         ? 2px
         : (root.outlined ? Palette.border-width : 0px);
@@ -227,10 +231,16 @@ export component Panel inherits Rectangle {
     in property <bool> dark;
     in property <length> radius: Palette.radius-panel;
     in property <color> panel-background: dark ? Palette.dark-panel : Palette.light-panel;
+    // Поглощает клики внутри панели (диалоги с затемнением): клики, которые
+    // не завершены дочерними элементами (заголовок, подписи, зазоры), иначе
+    // доходят до TouchArea затемнения и закрывают диалог. Пустой TouchArea
+    // принимает нажатие и не вызывает ничего.
+    in property <bool> absorb-clicks: false;
     border-radius: root.radius;
     background: root.panel-background;
     border-width: Palette.border-width;
     border-color: dark ? Palette.dark-border : Palette.light-border;
+    if root.absorb-clicks : TouchArea { }
     VerticalLayout {
         padding: Palette.gap-lg;
         spacing: Palette.gap;
@@ -359,6 +369,9 @@ export component Modal inherits Rectangle {
                 border-color: dark ? Palette.dark-border : Palette.light-border;
                 accessible-role: AccessibleRole.groupbox;
                 accessible-label: root.title;
+                // Поглощает клики внутри карточки: незавершённые клики иначе
+                // доходят до TouchArea затемнения и закрывают модалку.
+                TouchArea { }
                 VerticalLayout {
                     padding: Palette.gap-lg;
                     spacing: Palette.gap-lg;
@@ -425,6 +438,9 @@ export component Drawer inherits Rectangle {
             border-color: dark ? Palette.dark-border : Palette.light-border;
             accessible-role: AccessibleRole.groupbox;
             accessible-label: root.title;
+            // Поглощает клики внутри карточки: незавершённые клики иначе
+            // доходят до TouchArea затемнения и закрывают панель.
+            TouchArea { }
             VerticalLayout {
                 padding: Palette.gap-lg;
                 spacing: Palette.gap-lg;
@@ -486,6 +502,9 @@ export component SideDrawer inherits Rectangle {
         }
         accessible-role: AccessibleRole.groupbox;
         accessible-label: root.title;
+        // Поглощает клики внутри панели: незавершённые клики иначе доходят
+        // до TouchArea затемнения и закрывают шторку.
+        TouchArea { }
         VerticalLayout {
             padding: Palette.gap-lg;
             spacing: Palette.gap-lg;
@@ -908,7 +927,10 @@ export component FieldEdit inherits Rectangle {
     callback edited(text: string);
     callback accepted(text: string);
     horizontal-stretch: 1;
-    vertical-stretch: 0;
+    // Растягивается на всю высоту обёртки экрана (32–40 DIP): при
+    // vertical-stretch: 0 TextInput схлопывался до высоты шрифта, и клик по
+    // полосам видимого поля попадал мимо ввода (в диалогах — в затемнение).
+    vertical-stretch: 1;
     clip: true;
     // Плейсхолдер поверх ввода: TextInput его не рисует.
     if root.placeholder-text != "" && root.text == "" : Text {
