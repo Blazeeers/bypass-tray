@@ -1,9 +1,9 @@
 # Источник registry.json
 
 - Источник: репозиторий Blazeeers/bypass-manager (локальная копия `bypass-manager-deepseek`),
-  ветка Main, коммит `6595da3af6aa6e186c576d65ca0fd4967abcc564`,
+  ветка deepseek-completion, коммит `e7df851703b9e04f6130bb1b40970fb33f43a008`,
   путь `contracts/ipc/v1/registry.json`.
-- Размер: 50193 байта; sha256: `9F2C41F9487BAB8B577E0B583503DBECEC4AC4E5F3F8FBAD3859FFB87EC1C2C9`.
+- Размер: 51583 байта; sha256: `B228446957BFD0944A8A52430CC58D741762235D08AC09AF51C92859EDC47A10`.
 - Дата снятия копии: 01.01.2027.
 - Правило: копия обновляется вместе с изменением контракта ядра; руками не правится.
 - Тест `gateway` (`crates/state/src/gateway.rs`) сверяет шлюз именно с этой копией.

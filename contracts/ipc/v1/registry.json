@@ -100,6 +100,72 @@
       ],
       "masking": []
     },
+    "connection.import.commit": {
+      "service": "core",
+      "family": "data",
+      "min_api": 1,
+      "capability": "catalog",
+      "op_type": "long",
+      "channels": [
+        "commands"
+      ],
+      "resources": [
+        "config"
+      ],
+      "params": {
+        "operation_id": {
+          "type": "string",
+          "required": true
+        },
+        "expected_config_rev": {
+          "type": "integer",
+          "required": true
+        },
+        "input": {
+          "type": "string",
+          "required": true
+        },
+        "digest": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "errors": [
+        "STALE_REVISION",
+        "OPERATION_CONFLICT",
+        "BUSY",
+        "INVALID_PARAMS",
+        "UPDATE_IN_PROGRESS"
+      ],
+      "masking": [
+        "input"
+      ]
+    },
+    "connection.import.preview": {
+      "service": "core",
+      "family": "data",
+      "min_api": 1,
+      "capability": "connection.read",
+      "op_type": "read",
+      "channels": [
+        "commands"
+      ],
+      "resources": [
+        "catalog"
+      ],
+      "params": {
+        "input": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "errors": [
+        "INVALID_PARAMS"
+      ],
+      "masking": [
+        "input"
+      ]
+    },
     "connection.nodes": {
       "service": "core",
       "family": "data",
