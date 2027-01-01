@@ -652,10 +652,11 @@ pub fn screen_01_with_routing(
         format!("zapret2 · {zapret_observed}")
     };
     // [2] VPN: подпись — имя активного узла (endpoint не показывается);
-    // статус — vpn.observed не остановлен, а при «unavailable» (ядро
-    // перезапущено, наблюдателя нет) — по сеансу (ТЗ R-D3-fix2). Узел и
-    // каталог берутся из кэша state.get (data.active_node/catalog.nodes);
-    // если кэша нет — из снимка.
+    // статус — строго по vpn.observed: running → «Вкл.», stopped/off/
+    // direct/прочее → «Выкл.», unavailable/пусто → «Неизвестно»; флаг
+    // сеанса не используется (ТЗ R-D3-fix3). Узел и каталог берутся из
+    // кэша state.get (data.active_node/catalog.nodes); если кэша нет —
+    // из снимка.
     let state = state_get.and_then(|v| v.get("data").or(Some(v)));
     let source = state.unwrap_or(snapshot);
     let active_id = source["active_node"].as_str().unwrap_or_default();
@@ -676,8 +677,11 @@ pub fn screen_01_with_routing(
         })
         .unwrap_or_else(|| "узел не выбран".to_string());
     let vpn_observed = services["vpn"]["observed"].as_str().unwrap_or_default();
-    let vpn_on =
-        !matches!(vpn_observed, "" | "stopped") || session_is_running(&snapshot["session"]);
+    let vpn_status = match vpn_observed {
+        "running" => "Вкл.",
+        "" | "unavailable" => "Неизвестно",
+        _ => "Выкл.",
+    };
     // [3] Мост Telegram: подпись — «TGWS · endpoint» (или observed, если
     // endpoint пуст); статус — desired tgws.
     let tgws_endpoint = services["tgws"]["endpoint"].as_str().unwrap_or_default();
@@ -711,7 +715,7 @@ pub fn screen_01_with_routing(
                         }
                         2 => {
                             caption = vpn_caption.clone();
-                            status = if vpn_on { "Вкл." } else { "Выкл." }.to_string();
+                            status = vpn_status.to_string();
                         }
                         3 => {
                             caption = tgws_caption.clone();
@@ -7583,7 +7587,7 @@ mod tests {
         assert_eq!(data.paths[1].caption, "zapret2 · running");
         assert_eq!(data.paths[1].status, "Вкл.");
         assert_eq!(data.paths[2].caption, "Франкфурт");
-        assert_eq!(data.paths[2].status, "Вкл.");
+        assert_eq!(data.paths[2].status, "Выкл.");
         assert_eq!(data.paths[3].caption, "TGWS · порт 1443");
         assert_eq!(data.paths[3].status, "Вкл.");
         // Сервисы: порядок фикстуры — WWW, Steam, YouTube, Discord,
@@ -7704,10 +7708,11 @@ mod tests {
         assert_eq!(data.paths[2].caption, "node-2");
     }
 
-    /// R-D3-fix2: при observed «unavailable» (ядро перезапущено) и
-    /// running-сеансе статус VPN — «Вкл.»; stopped-снимок даёт None.
+    /// R-D3-fix3: при observed «unavailable» (ядро перезапущено,
+    /// наблюдателя нет) статус VPN — «Неизвестно» независимо от сеанса;
+    /// stopped-снимок даёт None.
     #[test]
-    fn screen_01_with_routing_vpn_unavailable_running_session_is_on() {
+    fn screen_01_with_routing_vpn_unavailable_is_unknown() {
         let routing = json!({"services": {"vpn": {"observed": "unavailable"}}});
         let snapshot = routing_snapshot();
         let data = screen_01_with_routing(
@@ -7719,13 +7724,41 @@ mod tests {
             None,
         )
         .expect("running");
-        assert_eq!(data.paths[2].status, "Вкл.");
+        assert_eq!(data.paths[2].status, "Неизвестно");
         let mut stopped = snapshot;
         stopped["session"] = json!("stopped");
         assert!(
             screen_01_with_routing(&stopped, &profiles_list(), None, None, Some(&routing), None,)
                 .is_none()
         );
+    }
+
+    /// R-D3-fix3: статус VPN строго по vpn.observed: running → «Вкл.»,
+    /// stopped/off/direct → «Выкл.», пустое/unavailable → «Неизвестно».
+    #[test]
+    fn screen_01_with_routing_vpn_status_from_observed() {
+        let cases = [
+            ("running", "Вкл."),
+            ("stopped", "Выкл."),
+            ("direct", "Выкл."),
+            ("off", "Выкл."),
+            ("", "Неизвестно"),
+            ("unavailable", "Неизвестно"),
+        ];
+        for (observed, expected) in cases {
+            let routing = json!({"services": {"vpn": {"observed": observed}}});
+            let snapshot = routing_snapshot();
+            let data = screen_01_with_routing(
+                &snapshot,
+                &profiles_list(),
+                None,
+                None,
+                Some(&routing),
+                None,
+            )
+            .expect("running");
+            assert_eq!(data.paths[2].status, expected, "observed = {observed:?}");
+        }
     }
 
     /// Тумблер пути переключается локально; индекс 0 («Напрямую») — no-op.
