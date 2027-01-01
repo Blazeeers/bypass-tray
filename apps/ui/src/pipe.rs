@@ -611,6 +611,30 @@ async fn client_peek(
                             // Диалог 45 (ТЗ R45): закрытие/баннер/тост ставит
                             // backup_ack; общий тост не нужен.
                             model::backup_ack(&mut shared.lock().unwrap(), &result);
+                        } else if kind == "ImportCommit" {
+                            // Импорт ссылок (ТЗ P0-h): успех — модалка 32
+                            // закрывается и каталог/состояние перечитываются;
+                            // ошибка — диалог и предпросмотр остаются.
+                            let mut shared = shared.lock().unwrap();
+                            match &result {
+                                Outcome::Applied { .. } => {
+                                    shared.screen32 = model::screen32_after_commit_ok();
+                                    shared.toast = "Сервер добавлен в каталог".to_string();
+                                    shared.queue.push_back(QueuedIntent::Query(
+                                        "connection.nodes".to_string(),
+                                    ));
+                                    shared.queue.push_back(QueuedIntent::Query(
+                                        "state.get".to_string(),
+                                    ));
+                                    shared.queue.push_back(QueuedIntent::Query(
+                                        "routing.state".to_string(),
+                                    ));
+                                }
+                                _ => {
+                                    model::screen32_after_commit_err(&mut shared.screen32);
+                                    shared.toast = model::ack_toast(&kind, &result);
+                                }
+                            }
                         } else {
                             shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                         }

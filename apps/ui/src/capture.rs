@@ -461,6 +461,11 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             crate::apply_screen_06(&ui, &model::screen_06_data(true));
             let mut dialog = model::Screen32Data::default();
             model::screen32_open(&mut dialog);
+            // Демо-поля эталона (32.png): модель их не ставит (ТЗ P0-h) —
+            // capture заполняет фикстуре сам.
+            let fixture = fixtures::screen_32();
+            dialog.address = fixture["address"].as_str().unwrap_or_default().to_string();
+            dialog.name = fixture["name"].as_str().unwrap_or_default().to_string();
             crate::apply_screen32(&ui, &dialog);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }

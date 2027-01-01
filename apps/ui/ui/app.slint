@@ -9363,12 +9363,21 @@ component AddServerDialog inherits FocusScope {
     in property <string> error: "";
     in property <bool> list-open: false;
     in property <int> focused-field: 0;
+    // Предпросмотр импорта (ТЗ P0-h): сводка, записи, предупреждения;
+    // busy — проверка/импорт в полёте; commit-enabled — «Добавить»
+    // разрешена предпросмотром.
+    in property <string> preview-note: "";
+    in property <[string]> preview-entries: [];
+    in property <[string]> preview-warnings: [];
+    in property <bool> busy: false;
+    in property <bool> commit-enabled: false;
     callback cancel();
     callback source-clicked();
     callback source-pick(int);
     callback address-edited(string);
     callback name-edited(string);
     callback check();
+    callback commit();
     visible: root.open;
     width: 100%;
     height: 100%;
@@ -9535,7 +9544,32 @@ component AddServerDialog inherits FocusScope {
                             }
                         }
                     }
-                    // Низ справа: outlined «Отмена» и primary «Проверить».
+                    // Предпросмотр импорта (ТЗ P0-h): сводка, записи и
+                    // предупреждения между инфо-блоком и кнопками.
+                    if root.preview-note != "" : Text {
+                        text: root.preview-note;
+                        color: dark ? Palette.dark-text : Palette.light-text;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    for e in root.preview-entries : Text {
+                        text: e;
+                        color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    for w in root.preview-warnings : Text {
+                        text: w;
+                        color: dark ? Palette.dark-error : Palette.light-error;
+                        font-family: "Segoe UI";
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    // Низ справа: outlined «Отмена», primary «Проверить»
+                    // (блокирована на время проверки/импорта) и primary
+                    // «Добавить» (разрешена предпросмотром).
                     HorizontalLayout {
                         padding-top: 4px;
                         alignment: LayoutAlignment.end;
@@ -9552,7 +9586,16 @@ component AddServerDialog inherits FocusScope {
                             dark: root.dark;
                             primary: true;
                             btn-height: 36px;
+                            blocked: root.busy;
                             clicked => { root.check(); }
+                        }
+                        ActionButton {
+                            text: "Добавить";
+                            dark: root.dark;
+                            primary: true;
+                            btn-height: 36px;
+                            blocked: !root.commit-enabled || root.busy;
+                            clicked => { root.commit(); }
                         }
                     }
                 }
@@ -11069,7 +11112,8 @@ export component AppShell inherits Window {
     in property <bool> s06-auto: true;
     in property <string> s06-counter: "";
     in property <string> s06-subscription: "";
-    // Модалка 32 «Добавить сервер» (ТЗ R49): форма поверх экрана 06.
+    // Модалка 32 «Добавить сервер» (ТЗ R49, P0-h): форма поверх экрана 06;
+    // предпросмотр импорта и блокировка кнопок на время проверки/импорта.
     in property <bool> s32-open: false;
     in property <[string]> s32-sources: [];
     in property <string> s32-source: "";
@@ -11078,6 +11122,11 @@ export component AppShell inherits Window {
     in property <string> s32-error: "";
     in property <bool> s32-list-open: false;
     in property <int> s32-focused-field: 0;
+    in property <string> s32-preview-note: "";
+    in property <[string]> s32-preview-entries: [];
+    in property <[string]> s32-preview-warnings: [];
+    in property <bool> s32-busy: false;
+    in property <bool> s32-commit-enabled: false;
     // Экран 07 «Модули».
     in property <bool> show-07: false;
     in property <[string]> s07-names: [];
@@ -11351,6 +11400,7 @@ export component AppShell inherits Window {
     callback s32-address-edited(string);
     callback s32-name-edited(string);
     callback s32-check();
+    callback s32-commit();
     callback s07-row-picked(int);
     callback s07-install();
     callback s08-refresh();
@@ -12616,11 +12666,17 @@ export component AppShell inherits Window {
         error: root.s32-error;
         list-open: root.s32-list-open;
         focused-field: root.s32-focused-field;
+        preview-note: root.s32-preview-note;
+        preview-entries: root.s32-preview-entries;
+        preview-warnings: root.s32-preview-warnings;
+        busy: root.s32-busy;
+        commit-enabled: root.s32-commit-enabled;
         cancel => { root.s32-cancel(); }
         source-clicked => { root.s32-source-clicked(); }
         source-pick(idx) => { root.s32-source-pick(idx); }
         address-edited(text) => { root.s32-address-edited(text); }
         name-edited(text) => { root.s32-name-edited(text); }
         check => { root.s32-check(); }
+        commit => { root.s32-commit(); }
     }
 }

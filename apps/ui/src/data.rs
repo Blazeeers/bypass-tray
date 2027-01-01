@@ -22,7 +22,6 @@ impl UiData {
 
     /// Текст ошибки последнего неудачного ответа метода (`None` — ошибки нет
     /// или последний ответ — успех).
-    #[allow(dead_code)] // публичный API кэша ТЗ R7: экраны ошибок — будущие этапы
     pub fn error(&self, method: &str) -> Option<String> {
         self.errors.get(method).cloned()
     }
@@ -40,6 +39,13 @@ impl UiData {
                 self.values.remove(method);
             }
         }
+    }
+
+    /// Снять ответ метода целиком (значение и ошибку): перед новым
+    /// запросом старый ответ не должен читаться как ответ на новый.
+    pub fn clear(&mut self, method: &str) {
+        self.values.remove(method);
+        self.errors.remove(method);
     }
 }
 
@@ -70,6 +76,26 @@ mod tests {
             Some(json!({"profiles": [{"id": "a"}]}))
         );
         assert!(data.error("profiles.list").is_none());
+    }
+
+    /// `clear` снимает и значение, и ошибку метода; соседние методы не
+    /// трогаются.
+    #[test]
+    fn clear_removes_value_and_error() {
+        let mut data = UiData::default();
+        data.set("connection.import.preview", Ok(json!({"entries": []})));
+        data.clear("connection.import.preview");
+        assert!(data.get("connection.import.preview").is_none());
+        assert!(data.error("connection.import.preview").is_none());
+
+        data.set("connection.import.preview", Err("timeout".into()));
+        data.clear("connection.import.preview");
+        assert!(data.get("connection.import.preview").is_none());
+        assert!(data.error("connection.import.preview").is_none());
+
+        data.set("state.get", Ok(json!({"config_rev": 1})));
+        data.clear("connection.import.preview");
+        assert!(data.get("state.get").is_some());
     }
 
     #[test]

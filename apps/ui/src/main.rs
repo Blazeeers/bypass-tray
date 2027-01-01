@@ -1067,7 +1067,8 @@ pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
 
 /// Данные модалки 32 «Добавить сервер» из модели в свойства Slint (capture
 /// и опрос): каталог источников, поле-выбор, маскируемый адрес (значение
-/// в журнал не попадает), название, ошибка и фокус.
+/// в журнал не попадает), название, ошибка и фокус; предпросмотр импорта
+/// (ТЗ P0-h): сводка, записи, предупреждения и блокировка кнопок.
 pub fn apply_screen32(ui: &AppShell, data: &model::Screen32Data) {
     let sources: Vec<slint::SharedString> = model::SCREEN32_SOURCES
         .iter()
@@ -1081,6 +1082,26 @@ pub fn apply_screen32(ui: &AppShell, data: &model::Screen32Data) {
     ui.set_s32_error(data.error.clone().into());
     ui.set_s32_list_open(data.list_open);
     ui.set_s32_focused_field(data.focus as i32);
+    ui.set_s32_preview_note(model::screen32_preview_note(data).into());
+    let entries: Vec<slint::SharedString> = model::screen32_preview_entries(data)
+        .iter()
+        .map(|entry| entry.as_str().into())
+        .collect();
+    ui.set_s32_preview_entries(slint::ModelRc::from(entries.as_slice()));
+    let warnings: Vec<slint::SharedString> = model::screen32_preview_warnings(data)
+        .iter()
+        .map(|warning| warning.as_str().into())
+        .collect();
+    ui.set_s32_preview_warnings(slint::ModelRc::from(warnings.as_slice()));
+    ui.set_s32_busy(data.checking || data.committing);
+    ui.set_s32_commit_enabled(
+        !data.committing
+            && data
+                .preview
+                .as_ref()
+                .map(model::import_commit_enabled)
+                .unwrap_or(false),
+    );
 }
 
 /// Данные экрана 07 из модели в свойства Slint (capture и опрос).
@@ -3027,10 +3048,11 @@ fn main() {
         shared.screen06_auto = !shared.screen06_auto;
     });
 
-    // Модалка 32 «Добавить сервер» (ТЗ R49): вход — «+ Добавить» экрана
-    // 06; «Проверить» — валидация адреса (ошибка под полем), валидно —
-    // закрыть и тост (метод добавления узла в ядре отсутствует —
-    // FIXTURE); «Отмена»/Esc/фон — закрыть без изменений. Адрес не
+    // Модалка 32 «Добавить сервер» (ТЗ R49, P0-h): вход — «+ Добавить»
+    // экрана 06; «Проверить» — предпросмотр импорта
+    // (`connection.import.preview`, ошибка валидации — под полем);
+    // «Добавить» — commit (`connection.import.commit`) по digest
+    // предпросмотра; «Отмена»/Esc/фон — закрыть без изменений. Адрес не
     // логируется и не попадает в тосты.
     let shared_s32 = Arc::clone(&shared);
     ui.on_s06_add_server(move || {
@@ -3063,8 +3085,27 @@ fn main() {
     let shared_s32 = Arc::clone(&shared);
     ui.on_s32_check(move || {
         let mut shared = shared_s32.lock().unwrap();
-        if model::screen32_check(&mut shared.screen32).is_ok() {
-            shared.toast = model::SCREEN32_DONE_TOAST.to_string();
+        match model::screen32_check_request(&shared.screen32) {
+            Ok(input) => {
+                model::screen32_begin_check(&mut shared.screen32);
+                shared.data.clear("connection.import.preview");
+                shared
+                    .queue
+                    .push_back(pipe::QueuedIntent::ImportPreview { input });
+            }
+            Err(error) => {
+                shared.screen32.error = error;
+            }
+        }
+    });
+    let shared_s32 = Arc::clone(&shared);
+    ui.on_s32_commit(move || {
+        let mut shared = shared_s32.lock().unwrap();
+        if let Some((input, digest)) = model::screen32_commit_request(&shared.screen32) {
+            model::screen32_begin_commit(&mut shared.screen32);
+            shared
+                .queue
+                .push_back(pipe::QueuedIntent::ImportCommit { input, digest });
         }
     });
 
@@ -4086,8 +4127,12 @@ fn main() {
                 apply_exception_dialog(&ui, &shared.exc_dialog, shared.exc_menu);
                 apply_add_site_dialog(&ui, &shared.add_site, &shared.screen05_rows);
                 ui.set_as_path_menu_open(shared.as_path_menu);
-                // Модалка 32 (ТЗ R49): «Добавить сервер» поверх экрана 06.
-                apply_screen32(&ui, &shared.screen32);
+                // Модалка 32 (ТЗ R49, P0-h): «Добавить сервер» поверх
+                // экрана 06; ответ предпросмотра разбирается из кэша
+                // (повторное заимствование — дискретные поля guard'а).
+                let s32_shared: &mut pipe::Shared = &mut shared;
+                model::screen32_sync(&mut s32_shared.screen32, &s32_shared.data);
+                apply_screen32(&ui, &s32_shared.screen32);
                 // Диалог 48 (ТЗ R48): «Уведомления» поверх экрана 14.
                 apply_notifications_dialog(&ui, &shared.notifications);
                 // Данные экрана 01: профили из кэша (P0-a: без кэша — чипы

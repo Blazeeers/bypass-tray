@@ -2401,13 +2401,13 @@ pub fn add_site_ack(shared: &mut crate::pipe::Shared, outcome: &Outcome) {
     }
 }
 
-// ---- Экран 32 «Добавить сервер» (ТЗ R49) ----
+// ---- Экран 32 «Добавить сервер» (ТЗ R49, P0-h) ----
 // Модалка поверх экрана 06 «Серверы VPN»: источник, адрес (маскированный
-// ввод), название; валидация по «Проверить». В контракте ядра нет метода
-// добавления узла (`connection.nodes` — только чтение, docs/core-gaps) —
-// «Проверить» с валидными данными закрывает модалку и показывает тост
-// (FIXTURE, без мутации данных). Адрес и прочие секреты никогда не
-// логируются и не попадают в тосты ([`mask_or_none`]).
+// ввод), название; валидация по «Проверить». «Проверить» с валидным
+// адресом шлёт `connection.import.preview` (предпросмотр ядро не меняет),
+// «Добавить» — `connection.import.commit` по digest предпросмотра. Адрес
+// и прочие секреты никогда не логируются и не попадают в тосты
+// ([`mask_or_none`]).
 
 /// Каталог поля «Источник» (ТЗ R49).
 pub const SCREEN32_SOURCES: [&str; 3] = ["Ссылка или подписка", "Подписка", "Файл конфигурации"];
@@ -2421,13 +2421,15 @@ pub const SCREEN32_ADDRESS_EMPTY: &str = "Укажите ссылку или п�
 pub const SCREEN32_LINK_UNSUPPORTED: &str = "Неподдерживаемая ссылка";
 pub const SCREEN32_SUBSCRIPTION_HTTPS: &str = "Ссылка подписки должна начинаться с https://";
 
-/// Тост «Проверить» с валидными данными: метод добавления узла в ядре
-/// отсутствует — добавление обещано после обновления ядра (FIXTURE).
-pub const SCREEN32_DONE_TOAST: &str = "Добавление сервера будет доступно после обновления ядра";
+/// «Подписка» как источник не поддерживается ядром: валидный https-адрес
+/// тоже отклоняется на «Проверить» — ядру нужна ссылка, а не подписка.
+pub const SCREEN32_SUBSCRIPTION_UNSUPPORTED: &str =
+    "Ссылка-подписка в этой версии не поддерживается ядром — вставьте сами ссылки";
 
 /// Состояние модалки 32: источник, адрес (секрет — в журнал и тосты не
 /// попадает), название, ошибка валидации, фокус (0 — нет, 1 — адрес,
-/// 2 — название) и раскрытый список «Источник».
+/// 2 — название), раскрытый список «Источник», ход проверки/импорта
+/// («Проверить»/«Добавить» блокируются) и предпросмотр из кэша чтений.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Screen32Data {
     pub open: bool,
@@ -2437,21 +2439,23 @@ pub struct Screen32Data {
     pub error: String,
     pub focus: usize,
     pub list_open: bool,
+    /// Запрошен предпросмотр (`connection.import.preview` в полёте).
+    pub checking: bool,
+    /// Отправлен commit (`connection.import.commit` в полёте).
+    pub committing: bool,
+    /// Ответ предпросмотра (None — предпросмотра нет).
+    pub preview: Option<ImportPreviewView>,
+    /// Текст, для которого снят предпросмотр (сверка с полем адреса).
+    pub preview_input: String,
 }
 
-/// «+ Добавить» на экране 06: открыть модалку значениями эталона (32.png):
-/// источник «Ссылка или подписка», название «Мой сервер», адрес —
-/// фикстура (на экране маскируется точками).
+/// «+ Добавить» на экране 06: открыть модалку без демо-данных — поля
+/// пустые, предпросмотра нет (эталонные значения для capture ставит сам
+/// capture).
 pub fn screen32_open(data: &mut Screen32Data) {
-    let fixture = crate::fixtures::screen_32();
     *data = Screen32Data {
         open: true,
-        source: fixture["source"]
-            .as_str()
-            .unwrap_or(SCREEN32_SOURCES[0])
-            .to_string(),
-        address: fixture["address"].as_str().unwrap_or_default().to_string(),
-        name: fixture["name"].as_str().unwrap_or_default().to_string(),
+        source: SCREEN32_SOURCES[0].to_string(),
         ..Default::default()
     };
 }
@@ -2467,7 +2471,8 @@ pub fn screen32_toggle_list(data: &mut Screen32Data) {
 }
 
 /// Смена источника: ошибка сбрасывается (прошлая проверка не относится
-/// к новому источнику), список закрывается.
+/// к новому источнику), список закрывается; предпросмотр и ход проверки/
+/// импорта сбрасываются (предыдущий относится к другому вводу).
 pub fn screen32_set_source(data: &mut Screen32Data, source: &str) {
     if !SCREEN32_SOURCES.contains(&source) {
         return;
@@ -2475,14 +2480,24 @@ pub fn screen32_set_source(data: &mut Screen32Data, source: &str) {
     data.source = source.to_string();
     data.error = String::new();
     data.list_open = false;
+    data.preview = None;
+    data.preview_input = String::new();
+    data.checking = false;
+    data.committing = false;
 }
 
 /// Правка адреса: фокус на адресе, ошибка сбрасывается (до следующего
-/// «Проверить»).
+/// «Проверить»); предпросмотр и ход проверки/импорта сбрасываются.
+/// Название в импорт не передаётся — [`screen32_set_name`] предпросмотр
+/// не сбрасывает.
 pub fn screen32_set_address(data: &mut Screen32Data, value: &str) {
     data.address = value.to_string();
     data.focus = 1;
     data.error = String::new();
+    data.preview = None;
+    data.preview_input = String::new();
+    data.checking = false;
+    data.committing = false;
 }
 
 /// Правка названия: фокус на названии.
@@ -2512,19 +2527,119 @@ pub fn screen32_address_error(data: &Screen32Data) -> Option<String> {
     }
 }
 
-/// «Проверить»: невалидно — ошибка и фокус на адресе (поле подсвечено);
-/// валидно — модалка закрыта (тост ставит вызывающая сторона). Ошибка
-/// показывается до правки поля (анимация 120 мс не реализована —
-/// ограничение Slint, см. docs/migration/status.md).
-pub fn screen32_check(data: &mut Screen32Data) -> Result<(), String> {
+/// «Проверить»: невалидный адрес — Err (текст под полем); источник
+/// «Подписка» — Err (ядру нужна ссылка, а не подписка); иначе Ok —
+/// текст для `connection.import.preview` (адрес без краёвых пробелов).
+/// Пустой ввод ловит [`screen32_address_error`].
+pub fn screen32_check_request(data: &Screen32Data) -> Result<String, String> {
     if let Some(error) = screen32_address_error(data) {
-        data.error = error;
-        data.focus = 1;
-        return Err(data.error.clone());
+        return Err(error);
     }
-    data.error = String::new();
-    screen32_close(data);
-    Ok(())
+    if data.source == "Подписка" {
+        return Err(SCREEN32_SUBSCRIPTION_UNSUPPORTED.to_string());
+    }
+    Ok(data.address.trim().to_string())
+}
+
+/// «Проверить» с валидным адресом: предпросмотр запрошен (кнопки
+/// блокируются), прежний предпросмотр снят.
+pub fn screen32_begin_check(data: &mut Screen32Data) {
+    data.checking = true;
+    data.committing = false;
+    data.preview = None;
+    data.preview_input = String::new();
+}
+
+/// Разбор ответа предпросмотра из кэша чтений: только пока идёт проверка
+/// (`checking`); ошибка кэша важнее значения (кэш хранит одно из двух).
+/// Ответ уходит в [`ImportPreviewView`], проверка снята.
+pub fn screen32_sync(data: &mut Screen32Data, cache: &UiData) {
+    if !data.checking {
+        return;
+    }
+    let reply = match cache.error("connection.import.preview") {
+        Some(error) => Some(serde_json::json!({ "error": error })),
+        None => cache.get("connection.import.preview"),
+    };
+    let Some(reply) = reply else {
+        return;
+    };
+    data.preview = Some(import_preview_view(&reply));
+    data.preview_input = data.address.trim().to_string();
+    data.checking = false;
+}
+
+/// «Добавить»: предпросмотр разрешает commit (нет конфликтов и
+/// невалидных, есть новые) и commit не в полёте — иначе None. Пустой
+/// digest (ядро не ответило) — тоже None.
+pub fn screen32_commit_request(data: &Screen32Data) -> Option<(String, String)> {
+    if data.committing {
+        return None;
+    }
+    let view = data.preview.as_ref()?;
+    if !import_commit_enabled(view) || view.digest.is_empty() {
+        return None;
+    }
+    Some((data.preview_input.clone(), view.digest.clone()))
+}
+
+/// «Добавить» нажата: commit в полёте (кнопка блокируется до ответа).
+pub fn screen32_begin_commit(data: &mut Screen32Data) {
+    data.committing = true;
+}
+
+/// Успешный commit: модалка закрывается — состояние сбрасывается
+/// полностью.
+pub fn screen32_after_commit_ok() -> Screen32Data {
+    Screen32Data::default()
+}
+
+/// Ошибка commit: диалог и предпросмотр остаются — снят только флаг
+/// полёта (кнопку можно нажать снова).
+pub fn screen32_after_commit_err(data: &mut Screen32Data) {
+    data.committing = false;
+}
+
+/// Строки предпросмотра: «{name} · {protocol} · {action}» (пустые поля
+/// пропускаются); пусто, если предпросмотра нет или он не успешен.
+pub fn screen32_preview_entries(data: &Screen32Data) -> Vec<String> {
+    let Some(view) = data.preview.as_ref().filter(|view| view.ok) else {
+        return Vec::new();
+    };
+    view.entries
+        .iter()
+        .map(|entry| {
+            [
+                entry.name.as_str(),
+                entry.protocol.as_str(),
+                entry.action.as_str(),
+            ]
+            .iter()
+            .filter(|field| !field.trim().is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" · ")
+        })
+        .collect()
+}
+
+/// Сводка предпросмотра: пусто, если предпросмотра нет; иначе
+/// [`import_preview_note`] (счётчики либо текст ошибки ядра).
+pub fn screen32_preview_note(data: &Screen32Data) -> String {
+    data.preview
+        .as_ref()
+        .map(import_preview_note)
+        .unwrap_or_default()
+}
+
+/// Предупреждения предпросмотра: пусто, если предпросмотра нет или он не
+/// успешен.
+pub fn screen32_preview_warnings(data: &Screen32Data) -> Vec<String> {
+    data.preview
+        .as_ref()
+        .filter(|view| view.ok)
+        .map(|view| view.warnings.clone())
+        .unwrap_or_default()
 }
 
 /// Маскирование секрета для строк (журнал/тосты): пустое — пусто,
@@ -2540,23 +2655,19 @@ pub fn mask_or_none(value: &str) -> String {
     }
 }
 
-// ---- Импорт ссылок (ТЗ P0-g) ----
+// ---- Импорт ссылок (ТЗ P0-g, P0-h) ----
 // Предпросмотр и commit импорта ссылок (`connection.import.preview` /
 // `connection.import.commit`): ядро отдаёт отчёт — записи, счётчики,
 // предупреждения и digest; предпросмотр ядро не меняет. `input` содержит
 // приватные ссылки: в журнал и тосты не попадает, текст ошибки берётся
-// только из ответа ядра. Вид пока не подключён к разметке (UI — будущий
-// этап), поэтому `#[allow(dead_code)]` — как у `mask_or_none`: защита и
-// источник тестов.
+// только из ответа ядра. Вид подключён к диалогу 32 (ТЗ P0-h).
 
 /// Текст ошибки, когда ядро не ответило (нет `entries` и нет текста
 /// ошибки в ответе).
-#[allow(dead_code)]
 pub const IMPORT_NO_REPLY: &str = "Ядро не ответило";
 
 /// Одна запись предпросмотра импорта (контракт: `id`, `name`, `protocol`,
 /// `action`).
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ImportEntryView {
     pub id: String,
@@ -2568,7 +2679,6 @@ pub struct ImportEntryView {
 /// Предпросмотр импорта ссылок: `ok=false` — ошибка (`error` — текст из
 /// ответа ядра); иначе записи, счётчики, предупреждения и `digest` — как
 /// пришли в ответе.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ImportPreviewView {
     pub ok: bool,
@@ -2586,7 +2696,6 @@ pub struct ImportPreviewView {
 /// или в `reply["data"]` — учитываются оба варианта. `entries` нет или
 /// это не массив — ошибка: текст из ответа (`error`/`message`) либо
 /// [`IMPORT_NO_REPLY`]; `input` в текст ошибки не подставляется.
-#[allow(dead_code)]
 pub fn import_preview_view(reply: &Value) -> ImportPreviewView {
     let source = reply
         .get("data")
@@ -2660,7 +2769,6 @@ fn import_error_text(reply: &Value) -> String {
 
 /// Сводка предпросмотра для показа: при `ok=false` — текст ошибки, иначе
 /// счётчики «Новых/уже есть/конфликтов/невалидных».
-#[allow(dead_code)]
 pub fn import_preview_note(view: &ImportPreviewView) -> String {
     if !view.ok {
         return view.error.clone().unwrap_or_default();
@@ -2674,7 +2782,6 @@ pub fn import_preview_note(view: &ImportPreviewView) -> String {
 /// Кнопка «Добавить» доступна: предпросмотр успешен и есть новые ссылки
 /// без конфликтов и невалидных (нечего добавлять или есть конфликт/ошибка
 /// — кнопка недоступна).
-#[allow(dead_code)]
 pub fn import_commit_enabled(view: &ImportPreviewView) -> bool {
     view.ok && view.added > 0 && view.conflict == 0 && view.invalid == 0
 }
@@ -12342,55 +12449,259 @@ mod tests {
         );
     }
 
-    /// Смена источника сбрасывает ошибку; правка адреса — тоже.
+    /// Смена источника сбрасывает ошибку и предпросмотр; правка адреса —
+    /// тоже (вызов «Проверить» ошибки кладёт под поле сам).
     #[test]
     fn screen32_source_change_resets_error() {
         let mut data = Screen32Data::default();
         screen32_open(&mut data);
         data.address = "ftp://example.net".to_string();
-        assert!(screen32_check(&mut data).is_err());
-        assert!(!data.error.is_empty() && data.focus == 1);
+        data.error = screen32_check_request(&data).unwrap_err();
+        assert!(!data.error.is_empty());
         screen32_set_source(&mut data, SCREEN32_SOURCES[1]);
         assert!(data.error.is_empty());
         assert!(!data.list_open);
         // Новый источник валидируется так же: ftp — не https.
-        assert!(screen32_check(&mut data).is_err());
+        assert!(screen32_check_request(&data).is_err());
         screen32_set_address(&mut data, "ftp://example.net/x");
         assert!(data.error.is_empty() && data.focus == 1);
     }
 
-    /// Открытие/закрытие: эталонные значения (32.png) и сброс формы.
+    /// Открытие/закрытие: сброс формы.
     #[test]
     fn screen32_open_close() {
         let mut data = Screen32Data::default();
         screen32_open(&mut data);
         assert!(data.open);
         assert_eq!(data.source, SCREEN32_SOURCES[0]);
-        assert_eq!(data.name, "Мой сервер");
-        assert!(!data.address.is_empty());
         screen32_toggle_list(&mut data);
         assert!(data.list_open);
         screen32_close(&mut data);
         assert_eq!(data, Screen32Data::default());
     }
 
-    /// «Проверить» с валидными данными закрывает модалку; намерений нет
-    /// (метод добавления узла в контракте ядра отсутствует — FIXTURE).
+    /// Открытие не ставит демо-данных: поля пустые, предпросмотра нет.
     #[test]
-    fn screen32_check_valid_closes_and_is_zero_network() {
+    fn screen32_open_no_demo_data() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        assert!(data.open);
+        assert_eq!(data.source, SCREEN32_SOURCES[0]);
+        assert!(data.address.is_empty());
+        assert!(data.name.is_empty());
+        assert!(data.error.is_empty());
+        assert_eq!(data.focus, 0);
+        assert!(data.preview.is_none());
+        assert!(data.preview_input.is_empty());
+        assert!(!data.checking && !data.committing);
+    }
+
+    /// `check_request`: валидный адрес — Ok (без краёвых пробелов);
+    /// пустой и неподдерживаемый — Err с текстом валидации.
+    #[test]
+    fn screen32_check_request_valid_and_invalid() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        assert_eq!(
+            screen32_check_request(&data).unwrap_err(),
+            SCREEN32_ADDRESS_EMPTY
+        );
+        data.address = "  vless://example.net:443  ".to_string();
+        assert_eq!(
+            screen32_check_request(&data).unwrap(),
+            "vless://example.net:443"
+        );
+        data.address = "ftp://example.net".to_string();
+        assert_eq!(
+            screen32_check_request(&data).unwrap_err(),
+            SCREEN32_LINK_UNSUPPORTED
+        );
+    }
+
+    /// «Подписка»: даже валидный https-адрес — Err (ядро поддерживает
+    /// только ссылки); валидация адреса при этом проходит.
+    #[test]
+    fn screen32_check_request_rejects_subscription() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        screen32_set_source(&mut data, SCREEN32_SOURCES[1]);
+        data.address = "https://example.net/subscribe".to_string();
+        assert!(screen32_address_error(&data).is_none());
+        assert_eq!(
+            screen32_check_request(&data).unwrap_err(),
+            SCREEN32_SUBSCRIPTION_UNSUPPORTED
+        );
+    }
+
+    /// `sync` снимает ответ Ok: предпросмотр разобран, проверка снята,
+    /// сводка содержит счётчики; `preview_input` — адрес без пробелов.
+    #[test]
+    fn screen32_sync_takes_ok_reply() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        data.address = "  vless://example.net:443  ".to_string();
+        screen32_begin_check(&mut data);
+        assert!(data.checking && data.preview.is_none());
+        let reply = serde_json::json!({
+            "entries": [{"id": "e1", "name": "Сервер", "protocol": "vless", "action": "add"}],
+            "added": 1,
+            "unchanged": 0,
+            "conflict": 0,
+            "invalid": 0,
+            "digest": "abc123",
+        });
+        let mut cache = UiData::default();
+        cache.set("connection.import.preview", Ok(reply));
+        screen32_sync(&mut data, &cache);
+        assert!(!data.checking);
+        let view = data.preview.as_ref().unwrap();
+        assert!(view.ok);
+        assert!(screen32_preview_note(&data).contains("Новых: 1"));
+        assert_eq!(data.preview_input, "vless://example.net:443");
+    }
+
+    /// `sync` снимает ответ Err: `preview.ok=false`, сводка — текст
+    /// ошибки ядра.
+    #[test]
+    fn screen32_sync_takes_err_reply() {
         let mut data = Screen32Data::default();
         screen32_open(&mut data);
         data.address = "vless://example.net:443".to_string();
-        assert!(screen32_check(&mut data).is_ok());
-        assert!(!data.open && data.error.is_empty());
-        let mut shared = crate::pipe::Shared::new();
-        shared.screen32.open = true;
-        shared.screen32.address = "vless://example.net:443".to_string();
-        if screen32_check(&mut shared.screen32).is_ok() {
-            shared.toast = SCREEN32_DONE_TOAST.to_string();
-        }
-        assert_eq!(shared.toast, SCREEN32_DONE_TOAST);
-        assert!(shared.queue.is_empty(), "экран 32 не шлёт намерений");
+        screen32_begin_check(&mut data);
+        let mut cache = UiData::default();
+        cache.set("connection.import.preview", Err("нет связи".to_string()));
+        screen32_sync(&mut data, &cache);
+        assert!(!data.checking);
+        assert!(!data.preview.as_ref().unwrap().ok);
+        assert_eq!(screen32_preview_note(&data), "нет связи");
+    }
+
+    /// Без `checking` `sync` не трогает состояние (ответ — на другой
+    /// запрос или устаревший).
+    #[test]
+    fn screen32_sync_ignored_when_not_checking() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        let mut cache = UiData::default();
+        cache.set(
+            "connection.import.preview",
+            Ok(serde_json::json!({"entries": []})),
+        );
+        screen32_sync(&mut data, &cache);
+        assert!(data.preview.is_none());
+        assert!(!data.checking);
+    }
+
+    /// `commit_request`: только при разрешающем предпросмотре и не в
+    /// полёте; пустой digest — None; успешный commit сбрасывает всё,
+    /// ошибка — только флаг полёта.
+    #[test]
+    fn screen32_commit_request_requires_enabled_and_not_committing() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        assert!(screen32_commit_request(&data).is_none());
+        let view = |added: u32, digest: &str| ImportPreviewView {
+            ok: true,
+            added,
+            digest: digest.to_string(),
+            ..Default::default()
+        };
+        // Нечего добавлять — «Добавить» недоступна.
+        data.preview = Some(view(0, "d"));
+        data.preview_input = "input".to_string();
+        assert!(screen32_commit_request(&data).is_none());
+        // Разрешено — (input, digest).
+        data.preview = Some(view(1, "d"));
+        assert_eq!(
+            screen32_commit_request(&data),
+            Some(("input".to_string(), "d".to_string()))
+        );
+        // Пустой digest — None.
+        data.preview = Some(view(1, ""));
+        assert!(screen32_commit_request(&data).is_none());
+        // Commit в полёте — None; ошибка снимает только флаг.
+        data.preview = Some(view(1, "d"));
+        screen32_begin_commit(&mut data);
+        assert!(data.committing);
+        assert!(screen32_commit_request(&data).is_none());
+        screen32_after_commit_err(&mut data);
+        assert!(!data.committing && data.preview.is_some());
+        assert_eq!(screen32_after_commit_ok(), Screen32Data::default());
+    }
+
+    /// Правка адреса сбрасывает предпросмотр и ход проверки/импорта;
+    /// смена источника — тоже; правка названия — нет.
+    #[test]
+    fn screen32_set_address_resets_preview() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        data.preview = Some(ImportPreviewView {
+            ok: true,
+            added: 1,
+            digest: "d".to_string(),
+            ..Default::default()
+        });
+        data.preview_input = "input".to_string();
+        data.checking = true;
+        data.committing = true;
+        screen32_set_address(&mut data, "vless://other.net:443");
+        assert!(data.preview.is_none());
+        assert!(data.preview_input.is_empty());
+        assert!(!data.checking && !data.committing);
+        // Название в импорт не передаётся — предпросмотр остаётся.
+        data.preview = Some(ImportPreviewView {
+            ok: true,
+            added: 1,
+            digest: "d".to_string(),
+            ..Default::default()
+        });
+        data.preview_input = "input".to_string();
+        screen32_set_name(&mut data, "Имя");
+        assert!(data.preview.is_some() && data.preview_input == "input");
+        // Смена источника сбрасывает предпросмотр.
+        screen32_set_source(&mut data, SCREEN32_SOURCES[2]);
+        assert!(data.preview.is_none() && data.preview_input.is_empty());
+    }
+
+    /// Строки предпросмотра: «name · protocol · action» (пустые поля
+    /// пропускаются); при `ok=false` и без предпросмотра — пусто;
+    /// предупреждения — только при `ok`.
+    #[test]
+    fn screen32_preview_entries_lines() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        assert!(screen32_preview_entries(&data).is_empty());
+        assert!(screen32_preview_note(&data).is_empty());
+        assert!(screen32_preview_warnings(&data).is_empty());
+        data.preview = Some(ImportPreviewView {
+            ok: true,
+            entries: vec![
+                ImportEntryView {
+                    id: "e1".to_string(),
+                    name: "Сервер".to_string(),
+                    protocol: "vless".to_string(),
+                    action: "add".to_string(),
+                },
+                ImportEntryView {
+                    id: "e2".to_string(),
+                    protocol: "vmess".to_string(),
+                    ..Default::default()
+                },
+            ],
+            warnings: vec!["Предупреждение".to_string()],
+            ..Default::default()
+        });
+        assert_eq!(
+            screen32_preview_entries(&data),
+            vec!["Сервер · vless · add".to_string(), "vmess".to_string()]
+        );
+        assert_eq!(
+            screen32_preview_warnings(&data),
+            vec!["Предупреждение".to_string()]
+        );
+        data.preview.as_mut().unwrap().ok = false;
+        assert!(screen32_preview_entries(&data).is_empty());
+        assert!(screen32_preview_warnings(&data).is_empty());
     }
 
     /// Маскирование: значение не попадает в строку (журнал/тосты); пустое
