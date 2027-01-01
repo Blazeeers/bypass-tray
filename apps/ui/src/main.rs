@@ -374,6 +374,7 @@ pub fn apply_screen_02(ui: &AppShell, data: &model::Screen02Data) {
     ui.set_s02_profile(data.profile_name.clone().into());
     ui.set_s02_core_ok(data.core_ok);
     ui.set_s02_mode(data.mode_text.clone().into());
+    ui.set_s02_capture(data.capture.clone().into());
     ui.set_s02_vpn_node(data.vpn_node.clone().into());
     ui.set_s02_vpn_latency(data.vpn_latency.clone().into());
     let events: Vec<crate::Change02> = data
@@ -4196,9 +4197,9 @@ fn main() {
                     apply_screen_27(&ui, &data27, shared.screen01_view);
                 }
                 // Данные экрана 02: ожидание снимается при изменении сеанса;
-                // uptime — из снимка либо фикстура + прошедшее время с момента
-                // получения снимка (тик раз в 30 с); захват — settings.get или
-                // фикстура; задержка VPN — health.get, иначе «—».
+                // uptime — из снимка либо локальный тик (раз в 30 с); фикстур
+                // больше нет: захват — settings.get, задержка — health.get,
+                // узел — state.get/снимок, события — пусто.
                 if show02 {
                     if shared.screen02_pending.is_some()
                         && snapshot
@@ -4209,7 +4210,6 @@ fn main() {
                         shared.screen02_pending = None;
                         shared.screen02_pending_session = None;
                     }
-                    let fixture = fixtures::screen_02();
                     let running = snapshot
                         .as_ref()
                         .map(|value| model::session_is_running(&value["session"]))
@@ -4239,34 +4239,19 @@ fn main() {
                         }
                     };
                     // P0-a: имя профиля — из снимка; список — только из кэша.
-                    let profiles_list = shared.data.get("profiles.list");
                     let data = model::screen_02(
                         snapshot.as_ref(),
-                        &fixture,
+                        shared.data.get("state.get").as_ref(),
+                        shared.data.get("settings.get").as_ref(),
                         shared.screen02_pending.as_deref(),
                         uptime,
-                        profiles_list.as_ref(),
-                    );
-                    apply_screen_02(&ui, &data);
-                    ui.set_s02_capture(
-                        shared
-                            .data
-                            .get("settings.get")
-                            .and_then(|settings| settings["capture"].as_str().map(str::to_string))
-                            .unwrap_or_else(|| {
-                                fixture["capture"].as_str().unwrap_or_default().to_string()
-                            })
-                            .into(),
-                    );
-                    ui.set_s02_vpn_latency(
+                        shared.data.get("profiles.list").as_ref(),
                         shared
                             .data
                             .get("health.get")
-                            .and_then(|health| health["latency_ms"].as_u64())
-                            .map(|ms| format!("{ms} мс"))
-                            .unwrap_or_else(|| "—".to_string())
-                            .into(),
+                            .and_then(|h| h["latency_ms"].as_u64()),
                     );
+                    apply_screen_02(&ui, &data);
                 }
                 // Данные экрана 03: шаблоны — каталог, активный — по снимку,
                 // «Мои профили» — из кэша profiles.list (не-builtin).

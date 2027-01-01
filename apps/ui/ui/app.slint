@@ -2706,6 +2706,14 @@ component Screen02 inherits Rectangle {
                             font-weight: 600;
                         }
                         Rectangle { height: 8px; }
+                        // Пустое состояние: поток событий в контракте ядра
+                        // отсутствует — список пуст, показываем пояснение.
+                        if root.events.length == 0 : Text {
+                            text: "Изменений пока нет";
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 13px;
+                        }
                         for e[idx] in root.events : VerticalLayout {
                             spacing: 0;
                             HorizontalLayout {

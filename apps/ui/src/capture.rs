@@ -128,6 +128,30 @@ fn profiles_from_fixtures() -> Vec<crate::ProfileItem> {
         .unwrap_or_default()
 }
 
+/// Демо-изменения экрана 02 из фикстуры (только режим захвата):
+/// «время · заголовок», подпись и правый слот.
+fn s02_events_from_fixture(fixture: &serde_json::Value) -> Vec<crate::Change02> {
+    fixture["events"]
+        .as_array()
+        .map(|events| {
+            events
+                .iter()
+                .map(|event| crate::Change02 {
+                    title: format!(
+                        "{} · {}",
+                        event["time"].as_str().unwrap_or_default(),
+                        event["title"].as_str().unwrap_or_default()
+                    )
+                    .into(),
+                    caption: event["caption"].as_str().unwrap_or_default().into(),
+                    right: event["right"].as_str().unwrap_or_default().into(),
+                    right_ok: event["right_ok"].as_bool().unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn populate_shell(dark: bool, spec: &CaptureArgs) -> crate::AppShell {
     let ui = crate::AppShell::new().expect("окно UI не создано");
     ui.set_dark(dark);
@@ -284,13 +308,21 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             ui.set_show_02(true);
             let data = model::screen_02(
                 Some(&snapshot),
-                &fixture,
+                None,
+                None,
                 None,
                 fixture["uptime_sec"].as_u64(),
                 Some(&profiles_list),
+                None,
             );
             crate::apply_screen_02(&ui, &data);
+            // Демо-значения эталона (режим захвата): узел, задержка,
+            // захват и список изменений — из фикстуры.
+            ui.set_s02_vpn_node(fixture["vpn_node"].as_str().unwrap_or_default().into());
+            ui.set_s02_vpn_latency(fixture["vpn_latency"].as_str().unwrap_or_default().into());
             ui.set_s02_capture(fixture["capture"].as_str().unwrap_or_default().into());
+            let events = s02_events_from_fixture(&fixture);
+            ui.set_s02_events(slint::ModelRc::from(events.as_slice()));
             ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
             ui.set_exit_visible(true);
             ui.set_exit_phase(0);
@@ -308,13 +340,21 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             ui.set_show_02(true);
             let data = model::screen_02(
                 Some(&snapshot),
-                &fixture,
+                None,
+                None,
                 None,
                 snapshot["uptime_sec"].as_u64(),
                 Some(&profiles_list),
+                None,
             );
             crate::apply_screen_02(&ui, &data);
+            // Демо-значения эталона (режим захвата): узел, задержка,
+            // захват и список изменений — из фикстуры.
+            ui.set_s02_vpn_node(fixture["vpn_node"].as_str().unwrap_or_default().into());
+            ui.set_s02_vpn_latency(fixture["vpn_latency"].as_str().unwrap_or_default().into());
             ui.set_s02_capture(fixture["capture"].as_str().unwrap_or_default().into());
+            let events = s02_events_from_fixture(&fixture);
+            ui.set_s02_events(slint::ModelRc::from(events.as_slice()));
             ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
             let dialog = model::link_lost_open(Some(&snapshot));
             ui.set_link_lost_visible(dialog.open);
@@ -544,13 +584,21 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             ui.set_show_02(true);
             let data = model::screen_02(
                 Some(&snapshot),
-                &fixture,
+                None,
+                None,
                 None,
                 fixture["uptime_sec"].as_u64(),
                 Some(&profiles_list),
+                None,
             );
             crate::apply_screen_02(&ui, &data);
+            // Демо-значения эталона (режим захвата): узел, задержка,
+            // захват и список изменений — из фикстуры.
+            ui.set_s02_vpn_node(fixture["vpn_node"].as_str().unwrap_or_default().into());
+            ui.set_s02_vpn_latency(fixture["vpn_latency"].as_str().unwrap_or_default().into());
             ui.set_s02_capture(fixture["capture"].as_str().unwrap_or_default().into());
+            let events = s02_events_from_fixture(&fixture);
+            ui.set_s02_events(slint::ModelRc::from(events.as_slice()));
             ui.set_link_chip(model::link_chip(&snapshot["link"]).into());
         }
         "03" => {

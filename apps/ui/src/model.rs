@@ -688,23 +688,7 @@ pub fn screen_01_with_routing(
     // из снимка.
     let state = state_get.and_then(|v| v.get("data").or(Some(v)));
     let source = state.unwrap_or(snapshot);
-    let active_id = source["active_node"].as_str().unwrap_or_default();
-    let vpn_caption = source["catalog"]["nodes"]
-        .as_array()
-        .and_then(|nodes| {
-            nodes
-                .iter()
-                .find(|node| node["id"].as_str() == Some(active_id))
-        })
-        .map(|node| {
-            let name = node["name"].as_str().unwrap_or_default();
-            if name.is_empty() {
-                active_id.to_string()
-            } else {
-                name.to_string()
-            }
-        })
-        .unwrap_or_else(|| "узел не выбран".to_string());
+    let vpn_caption = active_node_label(source);
     let vpn_observed = services["vpn"]["observed"].as_str().unwrap_or_default();
     let vpn_status = match vpn_observed {
         "running" => "Вкл.",
@@ -919,10 +903,11 @@ pub struct Change02 {
     pub right_ok: bool,
 }
 
-/// Данные экрана 02 «Сеанс» (ТЗ R10). Живые: состояние, профиль, link — из
-/// снимка; действия — через intent; uptime — из снимка либо фикстура с
-/// локальным тиком. Захват/режим/узел/изменения — фикстура до появления
-/// методов (`fixtures::screen_02`).
+/// Данные экрана 02 «Сеанс» (ТЗ R10, P0-b). Живые: состояние, профиль,
+/// link — из снимка; действия — через intent; uptime — из снимка либо
+/// локальный тик; захват — `settings.get`; режим — `routing_mode` снимка;
+/// узел — `state.get`/снимок; задержка — `health.get`; события — всегда
+/// пусто (потока событий в контракте ядра нет). Фикстуры нет.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen02Data {
     pub state_text: String,
@@ -930,6 +915,7 @@ pub struct Screen02Data {
     pub profile_name: String,
     pub core_ok: bool,
     pub mode_text: String,
+    pub capture: String,
     pub vpn_node: String,
     pub vpn_latency: String,
     pub events: Vec<Change02>,
@@ -965,16 +951,43 @@ pub fn uptime_seconds(snapshot: &Value) -> Option<u64> {
     Some(now.saturating_sub(started))
 }
 
-/// Экран 02 из снимка (или `None` — данных нет), текста ожидающей операции
-/// (None — нет) и resolved-uptime секунд (None — «—»). Состояние: link lost →
-/// «Связь потеряна»; иначе ожидание; иначе состояние сеанса. Кнопки «Остановить»
-/// и «Перезапустить» активны только при running без ожидания.
+/// Подпись активного узла: поиск в `catalog.nodes` по `active_node` (id →
+/// имя узла; при пустом имени — id); не найден — «узел не выбран».
+fn active_node_label(source: &Value) -> String {
+    let active_id = source["active_node"].as_str().unwrap_or_default();
+    source["catalog"]["nodes"]
+        .as_array()
+        .and_then(|nodes| {
+            nodes
+                .iter()
+                .find(|node| node["id"].as_str() == Some(active_id))
+        })
+        .map(|node| {
+            let name = node["name"].as_str().unwrap_or_default();
+            if name.is_empty() {
+                active_id.to_string()
+            } else {
+                name.to_string()
+            }
+        })
+        .unwrap_or_else(|| "узел не выбран".to_string())
+}
+
+/// Экран 02 из реальных данных (ТЗ P0-b): снимок (или `None` — данных нет),
+/// кэш `state.get` (узел), `settings.get` (захват), текст ожидающей операции
+/// (None — нет), resolved-uptime секунд (None — «—»), `profiles.list` и
+/// задержка из `health.get` (None — «—»). Состояние: link lost →
+/// «Связь потеряна»; иначе ожидание; иначе состояние сеанса. Кнопки
+/// «Остановить» и «Перезапустить» активны только при running без ожидания.
+/// События всегда пусты — потока событий в контракте ядра нет.
 pub fn screen_02(
     snapshot: Option<&Value>,
-    fixture: &Value,
+    state_get: Option<&Value>,
+    settings_get: Option<&Value>,
     pending: Option<&str>,
     uptime_secs: Option<u64>,
     profiles_list: Option<&Value>,
+    latency_ms: Option<u64>,
 ) -> Screen02Data {
     let core_ok = snapshot
         .map(|value| variant_key(&value["link"]) == "connected")
@@ -999,27 +1012,13 @@ pub fn screen_02(
             _ => "Нет данных".to_string(),
         }
     };
-    let mode = snapshot
-        .map(|value| &value["routing_mode"])
-        .unwrap_or(&fixture["mode"]);
-    let events: Vec<Change02> = fixture["events"]
-        .as_array()
-        .map(|events| {
-            events
-                .iter()
-                .map(|event| Change02 {
-                    title: format!(
-                        "{} · {}",
-                        event["time"].as_str().unwrap_or_default(),
-                        event["title"].as_str().unwrap_or_default()
-                    ),
-                    caption: event["caption"].as_str().unwrap_or_default().to_string(),
-                    right: event["right"].as_str().unwrap_or_default().to_string(),
-                    right_ok: event["right_ok"].as_bool().unwrap_or(false),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // Узел: источник — кэш state.get (обёртка data необязательна), иначе
+    // снимок; нет источника — «узел не выбран».
+    let state = state_get.and_then(|v| v.get("data").or(Some(v)));
+    let vpn_node = match state.or(snapshot) {
+        Some(source) => active_node_label(source),
+        None => "узел не выбран".to_string(),
+    };
     Screen02Data {
         state_text,
         uptime_text: uptime_secs
@@ -1035,13 +1034,19 @@ pub fn screen_02(
             (None, _) => String::new(),
         },
         core_ok,
-        mode_text: routing_mode_text(mode),
-        vpn_node: fixture["vpn_node"].as_str().unwrap_or_default().to_string(),
-        vpn_latency: fixture["vpn_latency"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string(),
-        events,
+        mode_text: snapshot
+            .map(|value| routing_mode_text(&value["routing_mode"]))
+            .unwrap_or_else(|| "—".to_string()),
+        capture: settings_get
+            .and_then(|settings| settings["capture"].as_str())
+            .filter(|capture| !capture.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| "—".to_string()),
+        vpn_node,
+        vpn_latency: latency_ms
+            .map(|ms| format!("{ms} мс"))
+            .unwrap_or_else(|| "—".to_string()),
+        events: Vec::new(),
         stop_enabled: running && pending.is_none(),
         restart_enabled: running && pending.is_none(),
     }
@@ -7921,14 +7926,14 @@ mod tests {
         assert!(shared.toast.starts_with("Ошибка:"));
     }
 
-    /// Экран 02 из снимка running: «Подключено», профиль, uptime фикстуры,
-    /// кнопки активны; stopped — «Остановлено», «—», кнопки неактивны;
-    /// ожидание «Перезапуск…» блокирует кнопки; link lost — «Связь потеряна».
+    /// Экран 02 из снимка running: «Подключено», профиль, uptime, кнопки
+    /// активны; без данных узла/задержки — «узел не выбран»/«—», события
+    /// пусты; stopped — «Остановлено», «—», кнопки неактивны; ожидание
+    /// «Перезапуск…» блокирует кнопки; link lost — «Связь потеряна».
     #[test]
     fn screen_02_running_stopped_pending_and_lost() {
-        let fixture = crate::fixtures::screen_02();
         let running = crate::fixtures::snapshot();
-        let data = screen_02(Some(&running), &fixture, None, Some(5040), None);
+        let data = screen_02(Some(&running), None, None, None, Some(5040), None, None);
         assert_eq!(data.state_text, "Подключено");
         assert_eq!(data.profile_name, "Повседневный");
         assert_eq!(data.uptime_text, "01 ч 24 мин");
@@ -7936,12 +7941,11 @@ mod tests {
         assert!(data.stop_enabled);
         assert!(data.restart_enabled);
         assert_eq!(data.mode_text, "Автоматически");
-        assert_eq!(data.vpn_node, "Франкфурт · TCP");
-        assert_eq!(data.events.len(), 3);
-        assert_eq!(data.events[0].title, "14:32 · Смена пути");
-        assert!(data.events[1].right_ok);
+        assert_eq!(data.vpn_node, "узел не выбран");
+        assert_eq!(data.vpn_latency, "—");
+        assert!(data.events.is_empty());
         let stopped = crate::fixtures::snapshot_stopped();
-        let data = screen_02(Some(&stopped), &fixture, None, None, None);
+        let data = screen_02(Some(&stopped), None, None, None, None, None, None);
         assert_eq!(data.state_text, "Остановлено");
         assert_eq!(data.uptime_text, "—");
         assert!(!data.stop_enabled);
@@ -7949,15 +7953,17 @@ mod tests {
         // R-D4: degraded — «Остановлено с ошибкой», кнопки неактивны.
         let mut degraded = stopped.clone();
         degraded["session"] = json!("degraded");
-        let data = screen_02(Some(&degraded), &fixture, None, None, None);
+        let data = screen_02(Some(&degraded), None, None, None, None, None, None);
         assert_eq!(data.state_text, "Остановлено с ошибкой");
         assert!(!data.stop_enabled);
         assert!(!data.restart_enabled);
         let data = screen_02(
             Some(&running),
-            &fixture,
+            None,
+            None,
             Some("Перезапуск…"),
             Some(5040),
+            None,
             None,
         );
         assert_eq!(data.state_text, "Перезапуск…");
@@ -7965,9 +7971,108 @@ mod tests {
         assert!(!data.restart_enabled);
         let mut lost = running.clone();
         lost["link"] = json!("disconnected");
-        let data = screen_02(Some(&lost), &fixture, None, Some(5040), None);
+        let data = screen_02(Some(&lost), None, None, None, Some(5040), None, None);
         assert_eq!(data.state_text, "Связь потеряна");
         assert!(!data.core_ok);
+    }
+
+    /// P0-b: экран 02 без данных захвата/задержки/узла — «—»/«узел не
+    /// выбран», события пусты, в строках нет демо-значений фикстуры;
+    /// без снимка — режим «—», core_ok=false.
+    #[test]
+    fn screen_02_without_fixture_data() {
+        let running = crate::fixtures::screen_02_connected();
+        let data = screen_02(Some(&running), None, None, None, None, None, None);
+        assert_eq!(data.vpn_node, "узел не выбран");
+        assert_eq!(data.vpn_latency, "—");
+        assert_eq!(data.capture, "—");
+        assert!(data.events.is_empty());
+        assert_eq!(data.mode_text, "Автоматически");
+        assert_eq!(data.state_text, "Подключено");
+        assert!(data.core_ok);
+        for text in [
+            data.state_text,
+            data.uptime_text,
+            data.profile_name,
+            data.mode_text,
+            data.capture,
+            data.vpn_node,
+            data.vpn_latency,
+        ] {
+            for demo in [
+                "Франкфурт",
+                "47 мс",
+                "Смена пути",
+                "Проверка",
+                "Сеанс запущен",
+            ] {
+                assert!(
+                    !text.contains(demo),
+                    "в поле «{text}» осталось демо-значение «{demo}»"
+                );
+            }
+        }
+        let data = screen_02(None, None, None, None, None, None, None);
+        assert_eq!(data.mode_text, "—");
+        assert!(!data.core_ok);
+    }
+
+    /// P0-b: узел — из кэша state.get (обёртка data), иначе из снимка;
+    /// имя узла по active_node, при пустом имени — id, не найден —
+    /// «узел не выбран»; захват — settings.get, задержка — health.get.
+    #[test]
+    fn screen_02_live_node_and_settings() {
+        let running = crate::fixtures::screen_02_connected();
+        let state_get = json!({"data": {"active_node": "n1", "catalog": {"nodes": [
+            {"id": "n1", "name": "Франкфурт"}
+        ]}}});
+        let data = screen_02(
+            Some(&running),
+            Some(&state_get),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(data.vpn_node, "Франкфурт");
+        // Пустое имя узла — показывается id.
+        let unnamed = json!({"data": {"active_node": "n2", "catalog": {"nodes": [
+            {"id": "n2", "name": ""}
+        ]}}});
+        let data = screen_02(Some(&running), Some(&unnamed), None, None, None, None, None);
+        assert_eq!(data.vpn_node, "n2");
+        // Неизвестный active_node — «узел не выбран».
+        let unknown = json!({"data": {"active_node": "net-takogo", "catalog": {"nodes": [
+            {"id": "n1", "name": "Франкфурт"}
+        ]}}});
+        let data = screen_02(Some(&running), Some(&unknown), None, None, None, None, None);
+        assert_eq!(data.vpn_node, "узел не выбран");
+        // Пустой active_node — «узел не выбран».
+        let empty = json!({"data": {"catalog": {"nodes": [
+            {"id": "n1", "name": "Франкфурт"}
+        ]}}});
+        let data = screen_02(Some(&running), Some(&empty), None, None, None, None, None);
+        assert_eq!(data.vpn_node, "узел не выбран");
+        // Кэша state.get нет — узел из снимка.
+        let snapshot = json!({"link": "connected", "session": "running",
+            "routing_mode": "automatic", "active_node": "n1",
+            "catalog": {"nodes": [{"id": "n1", "name": "Франкфурт"}]}});
+        let data = screen_02(Some(&snapshot), None, None, None, None, None, None);
+        assert_eq!(data.vpn_node, "Франкфурт");
+        // Захват — settings.get, задержка — health.get.
+        let settings_get = json!({"capture": "Системный прокси"});
+        let data = screen_02(
+            Some(&running),
+            None,
+            Some(&settings_get),
+            None,
+            None,
+            None,
+            Some(47),
+        );
+        assert_eq!(data.capture, "Системный прокси");
+        assert_eq!(data.vpn_latency, "47 мс");
     }
 
     /// P6-fix D1: имя активного профиля — из снимка, иначе из `profiles.list`
