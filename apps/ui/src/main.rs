@@ -1062,7 +1062,25 @@ pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
     ui.set_s06_right_text(slint::ModelRc::from(texts.as_slice()));
     ui.set_s06_auto(data.auto_select);
     ui.set_s06_counter(format!("{} / {}", data.ready_count, data.total_count).into());
-    ui.set_s06_subscription(data.subscription_label.clone().into());
+    // Блок подписки (ТЗ §3.3): нет записи — блок скрыт.
+    match &data.subscription {
+        Some(sub) => {
+            ui.set_s06_sub_visible(true);
+            ui.set_s06_sub_name(if sub.name.trim().is_empty() {
+                sub.host.clone().into()
+            } else {
+                sub.name.clone().into()
+            });
+            ui.set_s06_sub_status(sub.last_ok_label.clone().into());
+            ui.set_s06_sub_next(sub.next_label.clone().into());
+            ui.set_s06_sub_interval_text(format!("{} ч", sub.interval_hours).into());
+            ui.set_s06_sub_enabled(sub.enabled);
+            ui.set_s06_sub_busy(sub.busy);
+        }
+        None => {
+            ui.set_s06_sub_visible(false);
+        }
+    }
 }
 
 /// Данные модалки 32 «Добавить сервер» из модели в свойства Slint (capture
@@ -3048,6 +3066,93 @@ fn main() {
         shared.screen06_auto = !shared.screen06_auto;
     });
 
+    // Блок подписки экрана 06 (ТЗ §3.3): «Обновить» — subscriptions.refresh
+    // (busy до ответа); интервал −/+ и «Автообновление» — subscriptions.patch;
+    // «Удалить» — subscriptions.remove (один клик). Все действия — по первой
+    // записи subscriptions.list; ошибки ядра — тостом (в pipe.rs).
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_sub_refresh(move || {
+        let mut shared = shared_s06.lock().unwrap();
+        if shared.screen06_sub_busy {
+            return;
+        }
+        let Some(id) = shared
+            .data
+            .get("subscriptions.list")
+            .as_ref()
+            .and_then(model::subscription_first_id)
+        else {
+            return;
+        };
+        shared.screen06_sub_busy = true;
+        shared
+            .queue
+            .push_back(pipe::QueuedIntent::SubscriptionRefresh { id });
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_sub_interval_changed(move |delta| {
+        let mut shared = shared_s06.lock().unwrap();
+        if shared.screen06_sub_busy {
+            return;
+        }
+        let Some(reply) = shared.data.get("subscriptions.list") else {
+            return;
+        };
+        let Some(id) = model::subscription_first_id(&reply) else {
+            return;
+        };
+        let current = model::subscription_first_interval(&reply).unwrap_or(24);
+        let hours = model::screen06_next_interval(current, delta);
+        shared
+            .queue
+            .push_back(pipe::QueuedIntent::SubscriptionPatch {
+                id,
+                name: None,
+                interval_hours: Some(hours),
+                enabled: None,
+            });
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_sub_enabled_toggled(move || {
+        let mut shared = shared_s06.lock().unwrap();
+        if shared.screen06_sub_busy {
+            return;
+        }
+        let Some(reply) = shared.data.get("subscriptions.list") else {
+            return;
+        };
+        let Some(id) = model::subscription_first_id(&reply) else {
+            return;
+        };
+        let enabled = model::subscription_first_enabled(&reply).unwrap_or(true);
+        shared
+            .queue
+            .push_back(pipe::QueuedIntent::SubscriptionPatch {
+                id,
+                name: None,
+                interval_hours: None,
+                enabled: Some(!enabled),
+            });
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_sub_remove(move || {
+        let mut shared = shared_s06.lock().unwrap();
+        if shared.screen06_sub_busy {
+            return;
+        }
+        let Some(id) = shared
+            .data
+            .get("subscriptions.list")
+            .as_ref()
+            .and_then(model::subscription_first_id)
+        else {
+            return;
+        };
+        shared
+            .queue
+            .push_back(pipe::QueuedIntent::SubscriptionRemove { id });
+    });
+
     // Модалка 32 «Добавить сервер» (ТЗ R49, P0-h): вход — «+ Добавить»
     // экрана 06; «Проверить» — предпросмотр импорта
     // (`connection.import.preview`, ошибка валидации — под полем);
@@ -3103,6 +3208,9 @@ fn main() {
         let mut shared = shared_s32.lock().unwrap();
         if let Some((input, digest)) = model::screen32_commit_request(&shared.screen32) {
             model::screen32_begin_commit(&mut shared.screen32);
+            // Подписка (ТЗ §3.3): после успешного commit — переименование
+            // до закрытия (subscriptions.list → subscriptions.patch).
+            shared.screen32.rename = model::screen32_rename_request(&shared.screen32);
             shared
                 .queue
                 .push_back(pipe::QueuedIntent::ImportCommit { input, digest });
@@ -4328,12 +4436,15 @@ fn main() {
                 }
                 // Данные экрана 06: узлы — из кэша connection.nodes (REAL)
                 // или каталога снимка; «Автоматически» — локальный
-                // переключатель; без данных — фикстура.
+                // переключатель; подписка (ТЗ §3.3) — кэш subscriptions.list;
+                // без данных — фикстура.
                 if show06 {
                     let data06 = model::screen_06_live(
                         shared.screen06_auto,
                         shared.data.get("connection.nodes").as_ref(),
                         snapshot.as_ref(),
+                        shared.data.get("subscriptions.list").as_ref(),
+                        shared.screen06_sub_busy,
                     )
                     .unwrap_or_else(|| model::screen_06_data(shared.screen06_auto));
                     apply_screen_06(&ui, &data06);

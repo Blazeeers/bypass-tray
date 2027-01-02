@@ -5265,11 +5265,25 @@ component Screen06 inherits Rectangle {
     in property <[string]> right-text;
     in property <bool> auto-select;
     in property <string> counter;
-    in property <string> subscription;
+    // Блок подписки (ТЗ §3.3): нет записи — блок скрыт; busy — «Обновление…»
+    // и заблокированные действия.
+    in property <bool> sub-visible: false;
+    in property <string> sub-name: "";
+    in property <string> sub-status: "";
+    in property <string> sub-next: "";
+    in property <string> sub-interval-text: "";
+    in property <bool> sub-enabled: true;
+    in property <bool> sub-busy: false;
     callback auto-toggled();
     callback soon();
     // «+ Добавить»: модалка 32 «Добавить сервер» (ТЗ R49).
     callback add-server();
+    // Подписка (ТЗ §3.3): обновить, интервал −/+ (delta), автообновление,
+    // удалить.
+    callback sub-refresh();
+    callback sub-interval-changed(int);
+    callback sub-enabled-toggled();
+    callback sub-remove();
     VerticalLayout {
         padding-top: 28px;
         padding-left: 40px;
@@ -5496,12 +5510,16 @@ component Screen06 inherits Rectangle {
                                 vertical-alignment: center;
                             }
                         }
-                        Divider { dark: root.dark; }
-                        // Подписка: кнопка «Обновить».
-                        HorizontalLayout {
-                            padding-top: 14px;
-                            padding-bottom: 14px;
-                            spacing: 16px;
+                        // Блок подписки (ТЗ §3.3): имя/хост, статус
+                        // последнего обновления и следующего, «Обновить» и
+                        // «Удалить» столбиком, интервал −/+, «Автообновление»;
+                        // busy — «Обновление…» и заблокированные действия;
+                        // нет записи — блок скрыт. Отступы 12 — колонка узкая.
+                        if root.sub-visible : Divider { dark: root.dark; }
+                        if root.sub-visible : HorizontalLayout {
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 8px;
                             alignment: LayoutAlignment.space-between;
                             VerticalLayout {
                                 spacing: 4px;
@@ -5513,19 +5531,104 @@ component Screen06 inherits Rectangle {
                                     font-size: 15px;
                                     font-weight: 600;
                                 }
-                                Text {
-                                    text: root.subscription;
+                                if root.sub-name != "" : Text {
+                                    text: root.sub-name;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                }
+                                if root.sub-status != "" : Text {
+                                    text: root.sub-status;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 12px;
+                                }
+                                if root.sub-next != "" : Text {
+                                    text: root.sub-next;
                                     color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
                                     font-family: "Segoe UI";
                                     font-size: 12px;
                                 }
                             }
-                            ActionButton {
-                                text: "Обновить";
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: LayoutAlignment.center;
+                                ActionButton {
+                                    text: root.sub-busy ? "Обновление…" : "Обновить";
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 36px;
+                                    blocked: root.sub-busy;
+                                    clicked => { root.sub-refresh(); }
+                                }
+                                ActionButton {
+                                    text: "Удалить";
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 36px;
+                                    blocked: root.sub-busy;
+                                    clicked => { root.sub-remove(); }
+                                }
+                            }
+                        }
+                        if root.sub-visible : HorizontalLayout {
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            Text {
+                                text: "Интервал";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: LayoutAlignment.center;
+                                ActionButton {
+                                    text: "−";
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 36px;
+                                    blocked: root.sub-busy;
+                                    clicked => { root.sub-interval-changed(-1); }
+                                }
+                                Text {
+                                    text: root.sub-interval-text;
+                                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                                    font-family: "Segoe UI";
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                                ActionButton {
+                                    text: "+";
+                                    dark: root.dark;
+                                    outlined: true;
+                                    btn-height: 36px;
+                                    blocked: root.sub-busy;
+                                    clicked => { root.sub-interval-changed(1); }
+                                }
+                            }
+                        }
+                        if root.sub-visible : HorizontalLayout {
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 16px;
+                            alignment: LayoutAlignment.space-between;
+                            Text {
+                                text: "Автообновление";
+                                color: dark ? Palette.dark-text : Palette.light-text;
+                                font-family: "Segoe UI";
+                                font-size: 15px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            Toggle {
                                 dark: root.dark;
-                                outlined: true;
-                                btn-height: 36px;
-                                clicked => { root.soon(); }
+                                on: root.sub-enabled;
+                                toggled => { root.sub-enabled-toggled(); }
                             }
                         }
                     }
@@ -11110,7 +11213,14 @@ export component AppShell inherits Window {
     in property <[string]> s06-right-text: [];
     in property <bool> s06-auto: true;
     in property <string> s06-counter: "";
-    in property <string> s06-subscription: "";
+    // Блок подписки экрана 06 (ТЗ §3.3).
+    in property <bool> s06-sub-visible: false;
+    in property <string> s06-sub-name: "";
+    in property <string> s06-sub-status: "";
+    in property <string> s06-sub-next: "";
+    in property <string> s06-sub-interval-text: "";
+    in property <bool> s06-sub-enabled: true;
+    in property <bool> s06-sub-busy: false;
     // Модалка 32 «Добавить сервер» (ТЗ R49, P0-h): форма поверх экрана 06;
     // предпросмотр импорта и блокировка кнопок на время проверки/импорта.
     in property <bool> s32-open: false;
@@ -11393,6 +11503,11 @@ export component AppShell inherits Window {
     callback as-go-rule();
     callback s06-auto-toggled();
     callback s06-add-server();
+    // Подписка экрана 06 (ТЗ §3.3).
+    callback s06-sub-refresh();
+    callback s06-sub-interval-changed(int);
+    callback s06-sub-enabled-toggled();
+    callback s06-sub-remove();
     callback s32-cancel();
     callback s32-source-clicked();
     callback s32-source-pick(int);
@@ -11847,10 +11962,20 @@ export component AppShell inherits Window {
                     right-text: root.s06-right-text;
                     auto-select: root.s06-auto;
                     counter: root.s06-counter;
-                    subscription: root.s06-subscription;
+                    sub-visible: root.s06-sub-visible;
+                    sub-name: root.s06-sub-name;
+                    sub-status: root.s06-sub-status;
+                    sub-next: root.s06-sub-next;
+                    sub-interval-text: root.s06-sub-interval-text;
+                    sub-enabled: root.s06-sub-enabled;
+                    sub-busy: root.s06-sub-busy;
                     auto-toggled => { root.s06-auto-toggled(); }
                     soon => { root.soon(); }
                     add-server => { root.s06-add-server(); }
+                    sub-refresh => { root.s06-sub-refresh(); }
+                    sub-interval-changed(delta) => { root.s06-sub-interval-changed(delta); }
+                    sub-enabled-toggled => { root.s06-sub-enabled-toggled(); }
+                    sub-remove => { root.s06-sub-remove(); }
                 }
                 if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && root.show-07 : Screen07 {
                     dark: root.dark;

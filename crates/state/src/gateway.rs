@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn classify_matches_registry() {
         let methods = registry();
-        assert_eq!(methods.len(), 81, "число методов в реестре");
+        assert_eq!(methods.len(), 85, "число методов в реестре");
         let mut op_types = BTreeSet::new();
         let mut reads = 0;
         let mut commands = 0;
@@ -220,8 +220,8 @@ mod tests {
             .into_iter()
             .collect();
         assert_eq!(op_types, expected_op_types);
-        assert_eq!(reads, 31);
-        assert_eq!(commands, 48);
+        assert_eq!(reads, 32);
+        assert_eq!(commands, 51);
         // Явные известные случаи.
         // connection.import.preview — чтение (op_type read, канал commands);
         // connection.import.commit — команда (long) с обязательными operation_id
@@ -230,6 +230,16 @@ mod tests {
         assert_eq!(classify("connection.import.commit"), Some(Access::Command));
         assert!(requires_operation_id("connection.import.commit"));
         assert!(requires_revision("connection.import.commit"));
+        // subscriptions.* (ТЗ §3.3): list — чтение; refresh/patch/remove —
+        // команды без operation_id и без expected_config_rev.
+        assert_eq!(classify("subscriptions.list"), Some(Access::Read));
+        assert_eq!(classify("subscriptions.refresh"), Some(Access::Command));
+        assert_eq!(classify("subscriptions.patch"), Some(Access::Command));
+        assert_eq!(classify("subscriptions.remove"), Some(Access::Command));
+        assert!(!requires_operation_id("subscriptions.refresh"));
+        assert!(!requires_operation_id("subscriptions.patch"));
+        assert!(!requires_operation_id("subscriptions.remove"));
+        assert!(!requires_revision("subscriptions.patch"));
         assert_eq!(classify("events.subscribe"), None); // только канал "events"
         assert_eq!(classify("modules.credentials.get"), None); // секреты
         assert_eq!(classify("bogus.method"), None);
@@ -317,10 +327,11 @@ mod tests {
 
     #[test]
     fn every_command_method_has_operation_id_or_is_documented() {
-        // Фиксированный состав команд без обязательного operation_id (снапшот 01.01.2027):
+        // Фиксированный состав команд без обязательного operation_id (снапшот 02.01.2027):
         // core.abort_update, core.commit_update, core.prepare_update, system.elevated,
         // updater.policy.set — параметра operation_id нет вовсе;
-        // updater.check — operation_id необязателен (required: false).
+        // updater.check — operation_id необязателен (required: false);
+        // subscriptions.patch/refresh/remove (ТЗ §3.3) — operation_id нет вовсе.
         let mut without_operation_id: Vec<&str> = registry()
             .iter()
             .filter(|(name, _)| classify(name) == Some(Access::Command))
@@ -335,6 +346,9 @@ mod tests {
                 "core.abort_update",
                 "core.commit_update",
                 "core.prepare_update",
+                "subscriptions.patch",
+                "subscriptions.refresh",
+                "subscriptions.remove",
                 "system.elevated",
                 "updater.check",
                 "updater.policy.set",

@@ -2421,10 +2421,8 @@ pub const SCREEN32_ADDRESS_EMPTY: &str = "Укажите ссылку или п�
 pub const SCREEN32_LINK_UNSUPPORTED: &str = "Неподдерживаемая ссылка";
 pub const SCREEN32_SUBSCRIPTION_HTTPS: &str = "Ссылка подписки должна начинаться с https://";
 
-/// «Подписка» как источник не поддерживается ядром: валидный https-адрес
-/// тоже отклоняется на «Проверить» — ядру нужна ссылка, а не подписка.
-pub const SCREEN32_SUBSCRIPTION_UNSUPPORTED: &str =
-    "Ссылка-подписка в этой версии не поддерживается ядром — вставьте сами ссылки";
+/// Префикс сводки предпросмотра, когда источник — подписка (ТЗ §3.3).
+pub const SCREEN32_SUBSCRIPTION_NOTE_PREFIX: &str = "Подписка: ";
 
 /// Состояние модалки 32: источник, адрес (секрет — в журнал и тосты не
 /// попадает), название, ошибка валидации, фокус (0 — нет, 1 — адрес,
@@ -2447,6 +2445,19 @@ pub struct Screen32Data {
     pub preview: Option<ImportPreviewView>,
     /// Текст, для которого снят предпросмотр (сверка с полем адреса).
     pub preview_input: String,
+    /// Хост и имя для переименования подписки после успешного commit
+    /// (ТЗ §3.3): None — commit не подписки; Some — до закрытия диалога
+    /// шлётся `subscriptions.list`, затем `subscriptions.patch {name}`.
+    pub rename: Option<SubscriptionRename>,
+}
+
+/// Переименование подписки после commit (ТЗ §3.3): `host` — хост адреса
+/// (по нему ищется запись `subscriptions.list`), `name` — значение поля
+/// «Название» (пустое — переименование не нужно, диалог закрывается).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionRename {
+    pub host: String,
+    pub name: String,
 }
 
 /// «+ Добавить» на экране 06: открыть модалку без демо-данных — поля
@@ -2484,6 +2495,7 @@ pub fn screen32_set_source(data: &mut Screen32Data, source: &str) {
     data.preview_input = String::new();
     data.checking = false;
     data.committing = false;
+    data.rename = None;
 }
 
 /// Правка адреса: фокус на адресе, ошибка сбрасывается (до следующего
@@ -2498,6 +2510,7 @@ pub fn screen32_set_address(data: &mut Screen32Data, value: &str) {
     data.preview_input = String::new();
     data.checking = false;
     data.committing = false;
+    data.rename = None;
 }
 
 /// Правка названия: фокус на названии.
@@ -2527,16 +2540,14 @@ pub fn screen32_address_error(data: &Screen32Data) -> Option<String> {
     }
 }
 
-/// «Проверить»: невалидный адрес — Err (текст под полем); источник
-/// «Подписка» — Err (ядру нужна ссылка, а не подписка); иначе Ok —
+/// «Проверить»: невалидный адрес — Err (текст под полем); иначе Ok —
 /// текст для `connection.import.preview` (адрес без краёвых пробелов).
+/// «Подписка» и «Ссылка или подписка» с http(s)-адресом уходят в
+/// предпросмотр как есть — ядро само распознаёт подписку (ТЗ §3.3).
 /// Пустой ввод ловит [`screen32_address_error`].
 pub fn screen32_check_request(data: &Screen32Data) -> Result<String, String> {
     if let Some(error) = screen32_address_error(data) {
         return Err(error);
-    }
-    if data.source == "Подписка" {
-        return Err(SCREEN32_SUBSCRIPTION_UNSUPPORTED.to_string());
     }
     Ok(data.address.trim().to_string())
 }
@@ -2624,12 +2635,84 @@ pub fn screen32_preview_entries(data: &Screen32Data) -> Vec<String> {
 }
 
 /// Сводка предпросмотра: пусто, если предпросмотра нет; иначе
-/// [`import_preview_note`] (счётчики либо текст ошибки ядра).
+/// [`import_preview_note`] (счётчики либо текст ошибки ядра); для
+/// источника-подписки текст дополняется префиксом
+/// [`SCREEN32_SUBSCRIPTION_NOTE_PREFIX`] (ТЗ §3.3).
 pub fn screen32_preview_note(data: &Screen32Data) -> String {
-    data.preview
+    let note = data
+        .preview
         .as_ref()
         .map(import_preview_note)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if note.is_empty() || !screen32_is_subscription_source(data) {
+        return note;
+    }
+    format!("{SCREEN32_SUBSCRIPTION_NOTE_PREFIX}{note}")
+}
+
+/// Источник — подписка (ТЗ §3.3): «Подписка» либо «Ссылка или подписка»
+/// с адресом на `http://`/`https://` (ядро само распознаёт подписку по
+/// схеме). Адрес берётся из [`Screen32Data::preview_input`] — текста,
+/// для которого снят предпросмотр (пустой — не подписка).
+pub fn screen32_is_subscription_source(data: &Screen32Data) -> bool {
+    match data.source.as_str() {
+        "Подписка" => true,
+        "Ссылка или подписка" => {
+            let address = data.preview_input.trim();
+            address.starts_with("http://") || address.starts_with("https://")
+        }
+        _ => false,
+    }
+}
+
+/// Хост из адреса подписки (ТЗ §3.3): простой парсер — после «://» до
+/// первого «/», «:» или «?»; без схемы или пустой хост — None.
+pub fn subscription_host(address: &str) -> Option<String> {
+    let rest = address.trim().split_once("://")?.1;
+    let host: String = rest
+        .chars()
+        .take_while(|ch| *ch != '/' && *ch != ':' && *ch != '?')
+        .collect();
+    if host.is_empty() { None } else { Some(host) }
+}
+
+/// «Добавить» для подписки (ТЗ §3.3): хост из адреса предпросмотра для
+/// поиска записи `subscriptions.list` после commit и имя из поля
+/// «Название» (имя может быть пустым — тогда переименование не шлётся).
+/// Не подписка или хост не разобрался — None (диалог закрывается как
+/// раньше).
+pub fn screen32_rename_request(data: &Screen32Data) -> Option<SubscriptionRename> {
+    if !screen32_is_subscription_source(data) {
+        return None;
+    }
+    let host = subscription_host(&data.preview_input)?;
+    Some(SubscriptionRename {
+        host,
+        name: data.name.trim().to_string(),
+    })
+}
+
+/// Запись `subscriptions.list` с этим хостом и максимальным `added_at`
+/// (ТЗ §3.3); нет записей/совпадений — None.
+pub fn subscription_pick_by_host(reply: &Value, host: &str) -> Option<String> {
+    reply["subscriptions"]
+        .as_array()?
+        .iter()
+        .filter(|entry| entry["host"].as_str() == Some(host))
+        .max_by_key(|entry| entry["added_at"].as_u64().unwrap_or(0))
+        .and_then(|entry| entry["id"].as_str())
+        .map(str::to_string)
+}
+
+/// Шаг переименования после commit (ТЗ §3.3): ответ
+/// `subscriptions.list` — запись с хостом найдена и имя непустое —
+/// Some(id) для `subscriptions.patch`; иначе None (диалог закрывается).
+pub fn screen32_rename_step(reply: Option<&Value>, rename: &SubscriptionRename) -> Option<String> {
+    if rename.name.is_empty() {
+        return None;
+    }
+    let reply = reply?;
+    subscription_pick_by_host(reply, &rename.host)
 }
 
 /// Предупреждения предпросмотра: пусто, если предпросмотра нет или он не
@@ -3514,15 +3597,42 @@ pub struct VpnNode {
     pub status: NodeStatus,
 }
 
+/// Вид подписки экрана 06 (ТЗ §3.3): заполняется из первой записи
+/// `subscriptions.list`; URL ядро не отдаёт — только хост.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionView {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    /// `last_status` записи: «ok», «error» или пусто (не обновлялась).
+    pub status: String,
+    /// Подпись последнего обновления: «Обновлена сегодня» / «Обновлена
+    /// вчера» / «Обновлена ДД.ММ.ГГГГ»; при ошибке — «Ошибка: …»;
+    /// пусто — нет данных.
+    pub last_ok_label: String,
+    /// «Следующая через N ч» / «Автообновление выключено» / пусто.
+    pub next_label: String,
+    /// `last_error` записи (без URL ядра); пусто — ошибки нет.
+    pub error: String,
+    pub enabled: bool,
+    pub interval_hours: u32,
+    /// `subscriptions.refresh` в полёте (кнопка неактивна, «Обновление…»).
+    pub busy: bool,
+}
+
+/// Интервалы обновления экрана 06 (ТЗ §3.3): выбор −/+ по списку.
+pub const SCREEN06_INTERVALS: [u32; 6] = [1, 3, 6, 12, 24, 48];
+
 /// Данные экрана 06 «Серверы VPN» для Slint: узлы, переключатель
-/// «Автоматически», счётчик готовых узлов и подписка.
+/// «Автоматически», счётчик готовых узлов и подписка (None — записей
+/// нет, блок не показывается).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen06Data {
     pub nodes: Vec<VpnNode>,
     pub auto_select: bool,
     pub ready_count: usize,
     pub total_count: usize,
-    pub subscription_label: String,
+    pub subscription: Option<SubscriptionView>,
 }
 
 /// Строки экрана 06 из фикстуры (порядок как в эталоне).
@@ -3548,18 +3658,30 @@ pub fn screen_06_rows() -> Vec<VpnNode> {
 }
 
 /// Данные экрана 06: узлы из фикстуры, «Автоматически» — локальный
-/// переключатель, счётчик и подписка — из фикстуры.
+/// переключатель, счётчик и подписка (ТЗ §3.3) — из фикстуры.
 pub fn screen_06_data(auto_select: bool) -> Screen06Data {
     let fixture = crate::fixtures::screen_06();
+    let sub = &fixture["subscription"];
     Screen06Data {
         nodes: screen_06_rows(),
         auto_select,
         ready_count: fixture["ready_count"].as_u64().unwrap_or(0) as usize,
         total_count: fixture["total_count"].as_u64().unwrap_or(0) as usize,
-        subscription_label: fixture["subscription_label"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string(),
+        subscription: Some(SubscriptionView {
+            id: sub["id"].as_str().unwrap_or_default().to_string(),
+            name: sub["name"].as_str().unwrap_or_default().to_string(),
+            host: sub["host"].as_str().unwrap_or_default().to_string(),
+            status: sub["status"].as_str().unwrap_or_default().to_string(),
+            last_ok_label: sub["last_ok_label"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            next_label: sub["next_label"].as_str().unwrap_or_default().to_string(),
+            error: sub["error"].as_str().unwrap_or_default().to_string(),
+            enabled: sub["enabled"].as_bool().unwrap_or(false),
+            interval_hours: sub["interval_hours"].as_u64().unwrap_or(0) as u32,
+            busy: false,
+        }),
     }
 }
 
@@ -3568,11 +3690,14 @@ pub fn screen_06_data(auto_select: bool) -> Screen06Data {
 /// метки — по id активного/применённого/ожидающего/рекомендованного узла;
 /// пинга в API нет (`quality.nodes` — трафик relay) — все узлы «не
 /// проверен». Ни списка узлов, ни каталога — `None` (вызов оставляет
-/// фикстуру). Подписки в данных нет — пустая строка.
+/// фикстуру). Подписка (ТЗ §3.3) — первая запись `subscriptions.list`;
+/// записей нет — `None` (блок не показывается).
 pub fn screen_06_live(
     auto_select: bool,
     nodes_reply: Option<&Value>,
     snapshot: Option<&Value>,
+    subscriptions_reply: Option<&Value>,
+    sub_busy: bool,
 ) -> Option<Screen06Data> {
     let nodes = nodes_reply
         .and_then(|reply| reply["nodes"].as_array())
@@ -3620,13 +3745,199 @@ pub fn screen_06_live(
         })
         .collect();
     let total_count = nodes.len();
+    let subscription = subscriptions_reply
+        .and_then(subscription_first)
+        .map(|entry| subscription_view(entry, sub_busy, now_unix_secs()));
     Some(Screen06Data {
         nodes,
         auto_select,
         ready_count,
         total_count,
-        subscription_label: String::new(),
+        subscription,
     })
+}
+
+/// Первая запись `subscriptions.list` (подписка экрана 06, ТЗ §3.3).
+pub fn subscription_first(reply: &Value) -> Option<&Value> {
+    reply["subscriptions"]
+        .as_array()
+        .and_then(|subs| subs.first())
+}
+
+/// Id первой записи `subscriptions.list` (для действий экрана 06).
+pub fn subscription_first_id(reply: &Value) -> Option<String> {
+    subscription_first(reply)
+        .and_then(|entry| entry["id"].as_str())
+        .map(str::to_string)
+}
+
+/// Интервал первой записи `subscriptions.list` (часы).
+pub fn subscription_first_interval(reply: &Value) -> Option<u32> {
+    subscription_first(reply)
+        .and_then(|entry| entry["interval_hours"].as_u64())
+        .map(|hours| hours as u32)
+}
+
+/// Включённость автообновления первой записи `subscriptions.list`.
+pub fn subscription_first_enabled(reply: &Value) -> Option<bool> {
+    subscription_first(reply).and_then(|entry| entry["enabled"].as_bool())
+}
+
+/// Секунды от эпохи UNIX (подписи времени экрана 06).
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Вид подписки из записи `subscriptions.list` (ТЗ §3.3): `busy` —
+/// `subscriptions.refresh` в полёте; подписи времени — от `now_secs`.
+pub fn subscription_view(entry: &Value, busy: bool, now_secs: u64) -> SubscriptionView {
+    SubscriptionView {
+        id: entry["id"].as_str().unwrap_or_default().to_string(),
+        name: entry["name"].as_str().unwrap_or_default().to_string(),
+        host: entry["host"].as_str().unwrap_or_default().to_string(),
+        status: entry["last_status"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        last_ok_label: subscription_fetch_label(entry, now_secs),
+        next_label: subscription_next_label(entry, now_secs),
+        error: entry["last_error"].as_str().unwrap_or_default().to_string(),
+        enabled: entry["enabled"].as_bool().unwrap_or(false),
+        interval_hours: entry["interval_hours"].as_u64().unwrap_or(0) as u32,
+        busy,
+    }
+}
+
+/// Подпись последнего обновления (ТЗ §3.3): `last_status == "error"` —
+/// «Ошибка: …» (`last_error` без URL); `last_fetch_at > 0` — «Обновлена
+/// сегодня» / «Обновлена вчера» / «Обновлена ДД.ММ.ГГГГ» (локальная
+/// дата); иначе пусто.
+pub fn subscription_fetch_label(entry: &Value, now_secs: u64) -> String {
+    let status = entry["last_status"].as_str().unwrap_or_default();
+    if status == "error" {
+        let error = entry["last_error"].as_str().unwrap_or_default().trim();
+        return if error.is_empty() {
+            "Ошибка".to_string()
+        } else {
+            format!("Ошибка: {error}")
+        };
+    }
+    let last_fetch_at = entry["last_fetch_at"].as_u64().unwrap_or(0);
+    if last_fetch_at == 0 {
+        return String::new();
+    }
+    let Some((last_year, last_month, last_day)) = local_date_secs(last_fetch_at) else {
+        return String::new();
+    };
+    let Some((today_year, today_month, today_day)) = local_date_secs(now_secs) else {
+        return String::new();
+    };
+    let last_days = days_from_civil(last_year, last_month, last_day);
+    let today_days = days_from_civil(today_year, today_month, today_day);
+    match today_days - last_days {
+        0 => "Обновлена сегодня".to_string(),
+        1 => "Обновлена вчера".to_string(),
+        _ => format!(
+            "Обновлена {:02}.{:02}.{:04}",
+            last_day, last_month, last_year
+        ),
+    }
+}
+
+/// Подпись следующего обновления (ТЗ §3.3): выключено — «Автообновление
+/// выключено»; `next_fetch_at > 0` — «Следующая через N ч» (round,
+/// минимум 1); иначе пусто.
+pub fn subscription_next_label(entry: &Value, now_secs: u64) -> String {
+    if !entry["enabled"].as_bool().unwrap_or(false) {
+        return "Автообновление выключено".to_string();
+    }
+    let next_fetch_at = entry["next_fetch_at"].as_u64().unwrap_or(0);
+    if next_fetch_at == 0 {
+        return String::new();
+    }
+    let hours = next_fetch_at.saturating_sub(now_secs);
+    let hours = ((hours + 1800) / 3600).max(1);
+    format!("Следующая через {hours} ч")
+}
+
+/// Следующий интервал экрана 06 (ТЗ §3.3): −/+ по списку
+/// [`SCREEN06_INTERVALS`]; значение вне списка — ближайший по значению;
+/// границы списка не выходят.
+pub fn screen06_next_interval(current: u32, delta: i32) -> u32 {
+    let intervals = SCREEN06_INTERVALS;
+    let index = intervals
+        .iter()
+        .position(|value| *value == current)
+        .unwrap_or_else(|| {
+            intervals
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, value)| (*value).abs_diff(current))
+                .map(|(index, _)| index)
+                .unwrap_or(0)
+        });
+    let next = (index as i64 + i64::from(delta)).clamp(0, intervals.len() as i64 - 1);
+    intervals[next as usize]
+}
+
+/// Локальная дата (год, месяц, день) из секунд UNIX; None — преобразование
+/// не выполнено (вне Windows — подписи времени не строятся).
+#[cfg(windows)]
+fn local_date_secs(secs: u64) -> Option<(u32, u32, u32)> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    // FILETIME — 100-нс интервалы от 1601-01-01.
+    const EPOCH_OFFSET: u64 = 116_444_736_000_000_000;
+    let ticks = secs.saturating_mul(10_000_000) + EPOCH_OFFSET;
+    let filetime = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let zero = SYSTEMTIME {
+        wYear: 0,
+        wMonth: 0,
+        wDayOfWeek: 0,
+        wDay: 0,
+        wHour: 0,
+        wMinute: 0,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    let mut utc = zero;
+    let mut local = zero;
+    // SAFETY: указатели на локальные структуры, API только читает/пишет их.
+    unsafe {
+        if FileTimeToSystemTime(&filetime, &mut utc) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) != 0
+        {
+            return Some((
+                u32::from(local.wYear),
+                u32::from(local.wMonth),
+                u32::from(local.wDay),
+            ));
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn local_date_secs(_secs: u64) -> Option<(u32, u32, u32)> {
+    None
+}
+
+/// Дни от 1970-01-01 (алгоритм Hinnant'а; отрицательные — до эпохи).
+fn days_from_civil(year: u32, month: u32, day: u32) -> i64 {
+    let year = i64::from(year) - if month <= 2 { 1 } else { 0 };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month = i64::from(month);
+    let day_of_year =
+        (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 /// Статус модуля экрана 07 (ТЗ R15): работает, остановлен, не установлен.
@@ -4999,6 +5310,11 @@ pub fn ack_toast(kind: &str, outcome: &Outcome) -> String {
         Outcome::Applied { .. } if kind == "ApplyProfile" => "Профиль применён".to_string(),
         Outcome::Applied { .. } if settings => "Сохранено".to_string(),
         Outcome::Applied { .. } if kind == "UpdaterCheck" => "Проверено".to_string(),
+        // Подписка экрана 06 (ТЗ §3.3).
+        Outcome::Applied { .. } if kind == "SubscriptionRefresh" => {
+            "Подписка обновлена".to_string()
+        }
+        Outcome::Applied { .. } if kind == "SubscriptionRemove" => "Подписка удалена".to_string(),
         Outcome::Applied { .. } => "Команда выполнена".to_string(),
         Outcome::OutcomeUnknown { reconciled } => {
             format!("Исход неизвестен, сеанс: {reconciled}")
@@ -9157,7 +9473,7 @@ mod tests {
     }
 
     /// Экран 06: переключение «Автоматически» проходит в данные, счётчик
-    /// «1 / 3» и подписка из фикстуры.
+    /// «1 / 3» и подписка из фикстуры (ТЗ §3.3).
     #[test]
     fn screen_06_auto_and_counter() {
         let data = screen_06_data(true);
@@ -9166,13 +9482,20 @@ mod tests {
         assert!(!data.auto_select);
         assert_eq!(data.ready_count, 1);
         assert_eq!(data.total_count, 3);
-        assert_eq!(data.subscription_label, "Обновлена сегодня");
+        let sub = data.subscription.as_ref().expect("подписка фикстуры");
+        assert_eq!(sub.name, "Подписка");
+        assert_eq!(sub.host, "example.org");
+        assert_eq!(sub.last_ok_label, "Обновлена сегодня");
+        assert_eq!(sub.next_label, "Следующая через 24 ч");
+        assert!(sub.enabled);
+        assert_eq!(sub.interval_hours, 24);
+        assert!(!sub.busy);
     }
 
     /// R-D3: экран 06 из connection.nodes — метки в порядке «активный ·
     /// применён · ожидает применения · рекомендован», пустое имя — id,
-    /// все статусы Unchecked, ready_count — число «применён», подписка
-    /// пуста; endpoint из каталога снимка в подпись не попадает.
+    /// все статусы Unchecked, ready_count — число «применён»; endpoint из
+    /// каталога снимка в подпись не попадает. Подписки нет — блок скрыт.
     #[test]
     fn screen_06_live_from_nodes_reply() {
         let nodes_reply = json!({
@@ -9196,11 +9519,13 @@ mod tests {
                 {"id": "n3", "name": "Варшава", "endpoint": "external:n3"}
             ]}
         });
-        let data = screen_06_live(true, Some(&nodes_reply), Some(&snapshot)).expect("nodes");
+        let data =
+            screen_06_live(true, Some(&nodes_reply), Some(&snapshot), None, false).expect("nodes");
         assert!(data.auto_select);
         assert_eq!(data.total_count, 3);
         assert_eq!(data.ready_count, 1);
-        assert_eq!(data.subscription_label, "");
+        // Подписки нет в ответе — блок не показывается (ТЗ §3.3).
+        assert!(data.subscription.is_none());
         assert_eq!(data.nodes[0].name, "Франкфурт");
         assert_eq!(data.nodes[0].subtitle, "активный");
         assert_eq!(data.nodes[1].subtitle, "применён");
@@ -9234,7 +9559,7 @@ mod tests {
                 {"id": "n2", "name": "Хельсинки", "endpoint": "external:n2"}
             ]}
         });
-        let data = screen_06_live(false, None, Some(&snapshot)).expect("catalog");
+        let data = screen_06_live(false, None, Some(&snapshot), None, false).expect("catalog");
         assert!(!data.auto_select);
         assert_eq!(data.total_count, 2);
         assert_eq!(data.ready_count, 1);
@@ -9251,9 +9576,114 @@ mod tests {
     /// фикстуру); пустой ответ connection.nodes — фолбэк на снимок.
     #[test]
     fn screen_06_live_none_without_nodes() {
-        assert!(screen_06_live(true, None, None).is_none());
-        assert!(screen_06_live(true, Some(&json!({})), Some(&json!({}))).is_none());
-        assert!(screen_06_live(true, Some(&json!({"nodes": []})), None).is_none());
+        assert!(screen_06_live(true, None, None, None, false).is_none());
+        assert!(screen_06_live(true, Some(&json!({})), Some(&json!({})), None, false).is_none());
+        assert!(screen_06_live(true, Some(&json!({"nodes": []})), None, None, false).is_none());
+    }
+
+    /// ТЗ §3.3: экран 06 из `subscriptions.list` — первая запись даёт вид
+    /// подписки (id, имя, хост, статус, подписи времени, интервал,
+    /// включённость); `busy` проходит из вызова.
+    #[test]
+    fn screen_06_live_subscription_from_list() {
+        let nodes_reply = json!({"nodes": [{"id": "n1", "name": "Франкфурт"}]});
+        let subs = json!({
+            "subscriptions": [
+                {"id": "sub-1", "name": "Моя подписка", "host": "example.org",
+                 "last_status": "ok", "last_fetch_at": 1000, "next_fetch_at": 0,
+                 "last_error": "", "node_count": 3, "missing_count": 0,
+                 "interval_hours": 24, "enabled": true, "added_at": 500},
+            ]
+        });
+        let data =
+            screen_06_live(true, Some(&nodes_reply), None, Some(&subs), true).expect("nodes");
+        let sub = data.subscription.as_ref().expect("подписка");
+        assert_eq!(sub.id, "sub-1");
+        assert_eq!(sub.name, "Моя подписка");
+        assert_eq!(sub.host, "example.org");
+        assert_eq!(sub.status, "ok");
+        assert_eq!(sub.interval_hours, 24);
+        assert!(sub.enabled);
+        assert!(sub.busy);
+    }
+
+    /// ТЗ §3.3: подпись последнего обновления — ошибка, сегодня/вчера/
+    /// дата (локальная дата через ту же конвертацию) и пусто.
+    #[test]
+    fn subscription_fetch_labels() {
+        // Ошибка — «Ошибка: …» (last_error уже без URL); пустой текст — «Ошибка».
+        let entry = json!({"last_status": "error", "last_error": "тайм-аут сети"});
+        assert_eq!(subscription_fetch_label(&entry, 0), "Ошибка: тайм-аут сети");
+        let entry = json!({"last_status": "error", "last_error": ""});
+        assert_eq!(subscription_fetch_label(&entry, 0), "Ошибка");
+        // Не обновлялась — пусто.
+        let entry = json!({"last_status": "", "last_fetch_at": 0});
+        assert_eq!(subscription_fetch_label(&entry, 0), "");
+        // Сегодня: last_fetch_at == now — та же локальная дата.
+        let now = 1_767_225_600;
+        let entry = json!({"last_status": "ok", "last_fetch_at": now});
+        assert_eq!(subscription_fetch_label(&entry, now), "Обновлена сегодня");
+        // Вчера: сутки назад.
+        let entry = json!({"last_status": "ok", "last_fetch_at": now - 86_400});
+        assert_eq!(subscription_fetch_label(&entry, now), "Обновлена вчера");
+        // Давным давно — ДД.ММ.ГГГГ (ожидаемое — та же конвертация).
+        let last = now - 86_400 * 400;
+        let entry = json!({"last_status": "ok", "last_fetch_at": last});
+        let (year, month, day) = local_date_secs(last).expect("локальная дата");
+        assert_eq!(
+            subscription_fetch_label(&entry, now),
+            format!("Обновлена {day:02}.{month:02}.{year:04}")
+        );
+    }
+
+    /// ТЗ §3.3: подпись следующего обновления — выключено, N ч (round,
+    /// минимум 1) и пусто.
+    #[test]
+    fn subscription_next_labels() {
+        let now = 1_767_225_600;
+        let off = json!({"enabled": false, "next_fetch_at": now + 3600});
+        assert_eq!(
+            subscription_next_label(&off, now),
+            "Автообновление выключено"
+        );
+        let on = |next: u64| json!({"enabled": true, "next_fetch_at": next});
+        assert_eq!(
+            subscription_next_label(&on(now + 3600), now),
+            "Следующая через 1 ч"
+        );
+        // 1.5 ч — round до 2 ч.
+        assert_eq!(
+            subscription_next_label(&on(now + 5400), now),
+            "Следующая через 2 ч"
+        );
+        // Меньше получаса — минимум 1 ч.
+        assert_eq!(
+            subscription_next_label(&on(now + 60), now),
+            "Следующая через 1 ч"
+        );
+        // next_fetch_at = 0 — пусто.
+        assert_eq!(subscription_next_label(&on(0), now), "");
+    }
+
+    /// ТЗ §3.3: интервал −/+ по списку, границы и значение вне списка.
+    #[test]
+    fn screen06_interval_steps() {
+        assert_eq!(screen06_next_interval(24, -1), 12);
+        assert_eq!(screen06_next_interval(24, 1), 48);
+        // Границы списка не выходят.
+        assert_eq!(screen06_next_interval(1, -1), 1);
+        assert_eq!(screen06_next_interval(48, 1), 48);
+        // Вне списка — ближайший по значению (5 → 6, шаг −1 → 3).
+        assert_eq!(screen06_next_interval(5, -1), 3);
+        assert_eq!(screen06_next_interval(5, 1), 12);
+    }
+
+    /// Дни от эпохи (алгоритм Hinnant'а) — опорные даты.
+    #[test]
+    fn days_from_civil_reference_dates() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(1970, 1, 2), 1);
+        assert_eq!(days_from_civil(2000, 3, 1), 11_017);
     }
 
     /// Экран 07: статусы → подписи, дефолтный выбор — zapret2; живой
@@ -12518,19 +12948,185 @@ mod tests {
         );
     }
 
-    /// «Подписка»: даже валидный https-адрес — Err (ядро поддерживает
-    /// только ссылки); валидация адреса при этом проходит.
+    /// «Подписка» (ТЗ §3.3): валидный https-адрес — Ok (ядро само
+    /// распознаёт подписку); не-https — Err про https://.
     #[test]
-    fn screen32_check_request_rejects_subscription() {
+    fn screen32_check_request_accepts_subscription() {
         let mut data = Screen32Data::default();
         screen32_open(&mut data);
         screen32_set_source(&mut data, SCREEN32_SOURCES[1]);
         data.address = "https://example.net/subscribe".to_string();
         assert!(screen32_address_error(&data).is_none());
         assert_eq!(
-            screen32_check_request(&data).unwrap_err(),
-            SCREEN32_SUBSCRIPTION_UNSUPPORTED
+            screen32_check_request(&data).unwrap(),
+            "https://example.net/subscribe"
         );
+        data.address = "http://example.net/subscribe".to_string();
+        assert_eq!(
+            screen32_check_request(&data).unwrap_err(),
+            SCREEN32_SUBSCRIPTION_HTTPS
+        );
+    }
+
+    /// Сводка предпросмотра для источника-подписки — с префиксом
+    /// «Подписка: » (ТЗ §3.3): «Подписка» и «Ссылка или подписка» с
+    /// http(s)-адресом; обычные ссылки — без префикса.
+    #[test]
+    fn screen32_preview_note_subscription_prefix() {
+        let ok_preview = || ImportPreviewView {
+            ok: true,
+            added: 1,
+            digest: "d".to_string(),
+            ..Default::default()
+        };
+        // «Подписка» — префикс есть.
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        screen32_set_source(&mut data, SCREEN32_SOURCES[1]);
+        data.address = "https://example.net/subscribe".to_string();
+        data.preview = Some(ok_preview());
+        data.preview_input = data.address.clone();
+        assert!(screen32_preview_note(&data).starts_with(SCREEN32_SUBSCRIPTION_NOTE_PREFIX));
+        assert!(screen32_preview_note(&data).contains("Новых: 1"));
+        // «Ссылка или подписка» с https:// — префикс есть.
+        screen32_set_source(&mut data, SCREEN32_SOURCES[0]);
+        data.address = "https://example.net/subscribe".to_string();
+        data.preview_input = data.address.clone();
+        data.preview = Some(ok_preview());
+        assert!(screen32_preview_note(&data).starts_with(SCREEN32_SUBSCRIPTION_NOTE_PREFIX));
+        // «Ссылка или подписка» с vless:// — без префикса.
+        screen32_set_source(&mut data, SCREEN32_SOURCES[0]);
+        data.address = "vless://example.net:443".to_string();
+        data.preview_input = data.address.clone();
+        data.preview = Some(ok_preview());
+        assert!(!screen32_preview_note(&data).starts_with(SCREEN32_SUBSCRIPTION_NOTE_PREFIX));
+        // Ошибка ядра при источнике-подписке — тоже с префиксом.
+        screen32_set_source(&mut data, SCREEN32_SOURCES[1]);
+        data.preview = Some(ImportPreviewView {
+            ok: false,
+            error: Some("нет связи".to_string()),
+            ..Default::default()
+        });
+        data.preview_input = "https://example.net/subscribe".to_string();
+        assert_eq!(screen32_preview_note(&data), "Подписка: нет связи");
+    }
+
+    /// Хост из адреса (ТЗ §3.3): после «://» до «/», «:», «?» (схема не
+    /// проверяется — выбор схемы делает валидация адреса); без «://» или
+    /// пустой хост — None.
+    #[test]
+    fn subscription_host_parses_after_scheme() {
+        assert_eq!(
+            subscription_host("https://example.net/subscribe").as_deref(),
+            Some("example.net")
+        );
+        assert_eq!(
+            subscription_host("https://example.net:443/path").as_deref(),
+            Some("example.net")
+        );
+        assert_eq!(
+            subscription_host("http://example.net?a=b").as_deref(),
+            Some("example.net")
+        );
+        assert_eq!(
+            subscription_host("vless://example.net:443").as_deref(),
+            Some("example.net")
+        );
+        assert_eq!(subscription_host("example.net").as_deref(), None);
+        assert_eq!(subscription_host("https:///path").as_deref(), None);
+    }
+
+    /// Запись `subscriptions.list` по хосту (ТЗ §3.3): максимум
+    /// `added_at`; нет совпадений — None.
+    #[test]
+    fn subscription_pick_by_host_max_added_at() {
+        let reply = json!({
+            "subscriptions": [
+                {"id": "old", "host": "example.net", "added_at": 100},
+                {"id": "new", "host": "example.net", "added_at": 200},
+                {"id": "other", "host": "other.net", "added_at": 300},
+            ]
+        });
+        assert_eq!(
+            subscription_pick_by_host(&reply, "example.net").as_deref(),
+            Some("new")
+        );
+        assert_eq!(subscription_pick_by_host(&reply, "none.net"), None);
+        assert_eq!(subscription_pick_by_host(&json!({}), "example.net"), None);
+    }
+
+    /// Шаг переименования (ТЗ §3.3): запись найдена и имя непустое —
+    /// Some(id); имя пустое или записи нет — None (диалог закрыть).
+    #[test]
+    fn screen32_rename_step_rules() {
+        let reply = json!({
+            "subscriptions": [{"id": "sub-1", "host": "example.net", "added_at": 1}]
+        });
+        let rename = SubscriptionRename {
+            host: "example.net".to_string(),
+            name: "Имя".to_string(),
+        };
+        assert_eq!(
+            screen32_rename_step(Some(&reply), &rename).as_deref(),
+            Some("sub-1")
+        );
+        let empty_name = SubscriptionRename {
+            host: "example.net".to_string(),
+            name: String::new(),
+        };
+        assert_eq!(screen32_rename_step(Some(&reply), &empty_name), None);
+        assert_eq!(screen32_rename_step(None, &rename), None);
+    }
+
+    /// «Добавить» для подписки ставит rename (хост из адреса, имя из
+    /// поля); не подписка — None; смена источника/адреса сбрасывает
+    /// rename (ТЗ §3.3).
+    #[test]
+    fn screen32_rename_request_source_and_reset() {
+        let mut data = Screen32Data::default();
+        screen32_open(&mut data);
+        screen32_set_source(&mut data, SCREEN32_SOURCES[1]);
+        data.address = "https://example.net/subscribe".to_string();
+        data.preview_input = data.address.clone();
+        data.name = "  Моя подписка ".to_string();
+        assert_eq!(
+            screen32_rename_request(&data),
+            Some(SubscriptionRename {
+                host: "example.net".to_string(),
+                name: "Моя подписка".to_string(),
+            })
+        );
+        // Пустое имя — rename есть (цепочка закроет диалог без patch).
+        data.name = String::new();
+        assert_eq!(
+            screen32_rename_request(&data),
+            Some(SubscriptionRename {
+                host: "example.net".to_string(),
+                name: String::new(),
+            })
+        );
+        // Не подписка — None.
+        screen32_set_source(&mut data, SCREEN32_SOURCES[0]);
+        data.address = "vless://example.net:443".to_string();
+        data.preview_input = data.address.clone();
+        assert_eq!(screen32_rename_request(&data), None);
+        // Смена источника/адреса сбрасывает rename.
+        screen32_set_source(&mut data, SCREEN32_SOURCES[1]);
+        data.address = "https://example.net/subscribe".to_string();
+        data.preview_input = data.address.clone();
+        data.rename = Some(SubscriptionRename {
+            host: "example.net".to_string(),
+            name: "x".to_string(),
+        });
+        screen32_set_source(&mut data, SCREEN32_SOURCES[2]);
+        assert!(data.rename.is_none());
+        screen32_set_address(&mut data, "https://example.net/subscribe");
+        data.rename = Some(SubscriptionRename {
+            host: "example.net".to_string(),
+            name: "x".to_string(),
+        });
+        screen32_set_address(&mut data, "https://example.org/subscribe");
+        assert!(data.rename.is_none());
     }
 
     /// `sync` снимает ответ Ok: предпросмотр разобран, проверка снята,

@@ -33,7 +33,8 @@
     "update",
     "transfer",
     "catalog",
-    "modules"
+    "modules",
+    "subscription"
   ],
   "error_codes": {
     "PARSE_ERROR": -32700,
@@ -1456,6 +1457,109 @@
       ],
       "params": {},
       "errors": [],
+      "masking": []
+    },
+    "subscriptions.list": {
+      "service": "core",
+      "family": "subscription",
+      "min_api": 1,
+      "capability": "subscription",
+      "op_type": "read",
+      "channels": [
+        "commands"
+      ],
+      "resources": [
+        "config"
+      ],
+      "params": {},
+      "errors": [
+        "INTERNAL_ERROR"
+      ],
+      "masking": []
+    },
+    "subscriptions.refresh": {
+      "service": "core",
+      "family": "subscription",
+      "min_api": 1,
+      "capability": "subscription",
+      "op_type": "mutate",
+      "channels": [
+        "commands"
+      ],
+      "resources": [
+        "config",
+        "catalog"
+      ],
+      "params": {
+        "id": {
+          "type": "string",
+          "required": false
+        }
+      },
+      "errors": [
+        "INVALID_PARAMS",
+        "INTERNAL_ERROR"
+      ],
+      "masking": []
+    },
+    "subscriptions.patch": {
+      "service": "core",
+      "family": "subscription",
+      "min_api": 1,
+      "capability": "subscription",
+      "op_type": "mutate",
+      "channels": [
+        "commands"
+      ],
+      "resources": [
+        "config"
+      ],
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        },
+        "name": {
+          "type": "string",
+          "required": false
+        },
+        "interval_hours": {
+          "type": "number",
+          "required": false
+        },
+        "enabled": {
+          "type": "boolean",
+          "required": false
+        }
+      },
+      "errors": [
+        "INVALID_PARAMS",
+        "INTERNAL_ERROR"
+      ],
+      "masking": []
+    },
+    "subscriptions.remove": {
+      "service": "core",
+      "family": "subscription",
+      "min_api": 1,
+      "capability": "subscription",
+      "op_type": "mutate",
+      "channels": [
+        "commands"
+      ],
+      "resources": [
+        "config"
+      ],
+      "params": {
+        "id": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "errors": [
+        "INVALID_PARAMS",
+        "INTERNAL_ERROR"
+      ],
       "masking": []
     },
     "system.elevated": {

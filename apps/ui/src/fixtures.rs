@@ -331,7 +331,17 @@ pub fn screen_06() -> Value {
         "auto_select": true,
         "ready_count": 1,
         "total_count": 3,
-        "subscription_label": "Обновлена сегодня"
+        "subscription": {
+            "id": "fixture-sub",
+            "name": "Подписка",
+            "host": "example.org",
+            "status": "ok",
+            "last_ok_label": "Обновлена сегодня",
+            "next_label": "Следующая через 24 ч",
+            "error": "",
+            "enabled": true,
+            "interval_hours": 24
+        }
     })
 }
 
@@ -1174,7 +1184,8 @@ mod tests {
     }
 
     /// Фикстура экрана 06: четыре узла в порядке эталона, статусы
-    /// ping/ping/unchecked/unavailable, счётчик «1 / 3», подписка.
+    /// ping/ping/unchecked/unavailable, счётчик «1 / 3», подписка
+    /// (ТЗ §3.3): имя, хост, подписи времени и интервал.
     #[test]
     fn screen_06_fixture_values() {
         let fixture = screen_06();
@@ -1191,7 +1202,13 @@ mod tests {
         assert_eq!(fixture["auto_select"], json!(true));
         assert_eq!(fixture["ready_count"], json!(1));
         assert_eq!(fixture["total_count"], json!(3));
-        assert_eq!(fixture["subscription_label"], json!("Обновлена сегодня"));
+        let sub = &fixture["subscription"];
+        assert_eq!(sub["name"], json!("Подписка"));
+        assert_eq!(sub["host"], json!("example.org"));
+        assert_eq!(sub["last_ok_label"], json!("Обновлена сегодня"));
+        assert_eq!(sub["next_label"], json!("Следующая через 24 ч"));
+        assert_eq!(sub["enabled"], json!(true));
+        assert_eq!(sub["interval_hours"], json!(24));
     }
 
     /// Фикстура экрана 05: пять правил в порядке эталона, у каждого

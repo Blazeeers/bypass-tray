@@ -132,6 +132,25 @@ pub enum QueuedIntent {
         input: String,
         digest: String,
     },
+    /// `subscriptions.refresh` экрана 06 (ТЗ §3.3): ручное обновление
+    /// подписки; `id` — запись подписки.
+    SubscriptionRefresh {
+        id: String,
+    },
+    /// `subscriptions.patch` (ТЗ §3.3): имя (цепочка после commit),
+    /// интервал или включённость (экран 06) — в params только переданные
+    /// поля; operation_id в контракте нет.
+    SubscriptionPatch {
+        id: String,
+        name: Option<String>,
+        interval_hours: Option<u32>,
+        enabled: Option<bool>,
+    },
+    /// `subscriptions.remove` экрана 06 (ТЗ §3.3): удаление записи
+    /// подписки (узлы ядро не удаляет).
+    SubscriptionRemove {
+        id: String,
+    },
 }
 
 /// Общее состояние потока pipe и потока Slint.
@@ -246,6 +265,9 @@ pub struct Shared {
     pub notifications: model::NotificationsDialog,
     /// Экран 06 (ТЗ R14): локальный переключатель «Автоматически».
     pub screen06_auto: bool,
+    /// Экран 06 (ТЗ §3.3): `subscriptions.refresh` в полёте — кнопки
+    /// блока подписки заблокированы, подпись «Обновление…».
+    pub screen06_sub_busy: bool,
     /// Модалка 32 «Добавить сервер» (ТЗ R49): форма поверх экрана 06;
     /// метод добавления узла в контракте ядра отсутствует — «Проверить»
     /// закрывает модалку и показывает тост (FIXTURE).
@@ -615,11 +637,19 @@ async fn client_peek(
                             // Импорт ссылок (ТЗ P0-h): успех — модалка 32
                             // закрывается и каталог/состояние перечитываются;
                             // ошибка — диалог и предпросмотр остаются.
+                            // Подписка (ТЗ §3.3): до закрытия — переименование
+                            // (`subscriptions.list` → `subscriptions.patch`).
                             let mut shared = shared.lock().unwrap();
                             match &result {
                                 Outcome::Applied { .. } => {
-                                    shared.screen32 = model::screen32_after_commit_ok();
                                     shared.toast = "Сервер добавлен в каталог".to_string();
+                                    if shared.screen32.rename.is_some() {
+                                        shared.queue.push_back(QueuedIntent::Query(
+                                            "subscriptions.list".to_string(),
+                                        ));
+                                    } else {
+                                        shared.screen32 = model::screen32_after_commit_ok();
+                                    }
                                     shared.queue.push_back(QueuedIntent::Query(
                                         "connection.nodes".to_string(),
                                     ));
@@ -632,9 +662,44 @@ async fn client_peek(
                                 }
                                 _ => {
                                     model::screen32_after_commit_err(&mut shared.screen32);
+                                    shared.screen32.rename = None;
                                     shared.toast = model::ack_toast(&kind, &result);
                                 }
                             }
+                        } else if kind == "SubscriptionPatch" {
+                            // Подписка (ТЗ §3.3): цепочка после commit —
+                            // диалог закрывается при любом исходе (ошибка не
+                            // блокирует закрытие); экран 06 — перечитать
+                            // подписки и показать итог.
+                            let mut shared = shared.lock().unwrap();
+                            if shared.screen32.rename.is_some() {
+                                shared.screen32 = model::screen32_after_commit_ok();
+                                if !matches!(result, Outcome::Applied { .. }) {
+                                    shared.toast = model::ack_toast(&kind, &result);
+                                }
+                            } else {
+                                shared.queue.push_back(QueuedIntent::Query(
+                                    "subscriptions.list".to_string(),
+                                ));
+                                shared.toast = model::ack_toast(&kind, &result);
+                            }
+                        } else if kind == "SubscriptionRefresh" {
+                            // Экран 06 (ТЗ §3.3): обновление снято — кнопки
+                            // разблокированы, подписки перечитаны.
+                            let mut shared = shared.lock().unwrap();
+                            shared.screen06_sub_busy = false;
+                            shared.queue.push_back(QueuedIntent::Query(
+                                "subscriptions.list".to_string(),
+                            ));
+                            shared.toast = model::ack_toast(&kind, &result);
+                        } else if kind == "SubscriptionRemove" {
+                            // Экран 06 (ТЗ §3.3): запись удалена — подписки
+                            // перечитаны (блок скроется, если записей нет).
+                            let mut shared = shared.lock().unwrap();
+                            shared.queue.push_back(QueuedIntent::Query(
+                                "subscriptions.list".to_string(),
+                            ));
+                            shared.toast = model::ack_toast(&kind, &result);
                         } else {
                             shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                         }
@@ -688,6 +753,33 @@ async fn client_peek(
                                 shared.why.last_check = model::format_clock_secs_local(secs);
                                 shared.toast = model::WHY_CHECKED_TOAST.to_string();
                             }
+                            // Подписка после commit (ТЗ §3.3): ответ
+                            // subscriptions.list — запись по хосту; при
+                            // непустом имени — patch имени (rename остаётся
+                            // до ack), иначе диалог закрывается.
+                            if query.method == "subscriptions.list"
+                                && let Some(rename) = shared.screen32.rename.clone()
+                            {
+                                let picked = match &result {
+                                    QueryOutcome::Ok { value } => {
+                                        model::screen32_rename_step(Some(value), &rename)
+                                    }
+                                    _ => None,
+                                };
+                                match picked {
+                                    Some(id) => shared.queue.push_back(
+                                        QueuedIntent::SubscriptionPatch {
+                                            id,
+                                            name: Some(rename.name),
+                                            interval_hours: None,
+                                            enabled: None,
+                                        },
+                                    ),
+                                    None => {
+                                        shared.screen32 = model::screen32_after_commit_ok();
+                                    }
+                                }
+                            }
                             // «Обновить список» экрана 08: тост по итогу
                             // запроса modules.list.
                             let refresh =
@@ -735,6 +827,11 @@ async fn client_peek(
                     if method == "modules.list" && shared.screen08_refresh_pending {
                         shared.screen08_refresh_pending = false;
                         shared.toast = "Ошибка: timeout".to_string();
+                    }
+                    // Цепочка переименования (ТЗ §3.3): таймаут
+                    // subscriptions.list — диалог закрывается.
+                    if method == "subscriptions.list" && shared.screen32.rename.is_some() {
+                        shared.screen32 = model::screen32_after_commit_ok();
                     }
                 }
                 drain_intents(&mut client, shared, &mut pending, &counter).await?;
@@ -803,8 +900,9 @@ pub fn traffic_ingest(shared: &mut Shared, value: &Value) {
 /// `profiles.list` — источник имён профилей (реальное ядро не отдаёт имя в
 /// `state.get`); `connection.nodes` — список узлов экрана 06 и серверов-замен
 /// экрана 45; `state.get` — активный узел и каталог экрана 01 (ТЗ R-D3-fix2:
-/// без стартового чтения подпись VPN — «узел не выбран»).
-pub fn initial_queries() -> [&'static str; 6] {
+/// без стартового чтения подпись VPN — «узел не выбран»);
+/// `subscriptions.list` — блок подписки экрана 06 (ТЗ §3.3).
+pub fn initial_queries() -> [&'static str; 7] {
     [
         "core.hello",
         "routing.state",
@@ -812,6 +910,7 @@ pub fn initial_queries() -> [&'static str; 6] {
         "profiles.list",
         "connection.nodes",
         "state.get",
+        "subscriptions.list",
     ]
 }
 
@@ -932,6 +1031,9 @@ async fn drain_intents(
             QueuedIntent::TransferAnalyze { .. } => "TransferAnalyze",
             QueuedIntent::ImportPreview { .. } => "ImportPreview",
             QueuedIntent::ImportCommit { .. } => "ImportCommit",
+            QueuedIntent::SubscriptionRefresh { .. } => "SubscriptionRefresh",
+            QueuedIntent::SubscriptionPatch { .. } => "SubscriptionPatch",
+            QueuedIntent::SubscriptionRemove { .. } => "SubscriptionRemove",
             QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
@@ -1002,6 +1104,28 @@ async fn drain_intents(
             QueuedIntent::ImportCommit { input, digest } => {
                 import_commit_wire(input, digest, expected_rev, id.clone())
             }
+            // Подписка (ТЗ §3.3): контракт не объявляет operation_id и
+            // ревизию — operation_id только в кадре (guard шлюза).
+            QueuedIntent::SubscriptionRefresh { id: sub_id } => subscription_call_wire(
+                "subscriptions.refresh",
+                serde_json::json!({ "id": sub_id }),
+                id.clone(),
+            ),
+            QueuedIntent::SubscriptionPatch {
+                id: sub_id,
+                name,
+                interval_hours,
+                enabled,
+            } => subscription_call_wire(
+                "subscriptions.patch",
+                subscription_patch_params(&sub_id, name.as_deref(), interval_hours, enabled),
+                id.clone(),
+            ),
+            QueuedIntent::SubscriptionRemove { id: sub_id } => subscription_call_wire(
+                "subscriptions.remove",
+                serde_json::json!({ "id": sub_id }),
+                id.clone(),
+            ),
             QueuedIntent::TransferAnalyze { .. } => {
                 unreachable!("TransferAnalyze обработан выше как чтение")
             }
@@ -1117,6 +1241,40 @@ pub fn import_commit_wire(
     }
 }
 
+/// Wire-намерение `subscriptions.*` (ТЗ §3.3): контракт не объявляет
+/// operation_id и expected_config_rev — operation_id только в кадре
+/// (guard шлюза по паре метод+operation_id), ревизия не передаётся.
+pub fn subscription_call_wire(method: &str, params: Value, operation_id: String) -> Intent {
+    Intent::Call {
+        operation_id,
+        method: method.to_string(),
+        params,
+        expected_config_rev: None,
+    }
+}
+
+/// Параметры `subscriptions.patch` (ТЗ §3.3): `id` обязателен, остальные
+/// поля — только переданные (контракт: name ≤120, interval_hours 1..168,
+/// enabled — булев; проверка значений на стороне ядра).
+pub fn subscription_patch_params(
+    id: &str,
+    name: Option<&str>,
+    interval_hours: Option<u32>,
+    enabled: Option<bool>,
+) -> Value {
+    let mut params = serde_json::json!({ "id": id });
+    if let Some(name) = name {
+        params["name"] = serde_json::json!(name);
+    }
+    if let Some(hours) = interval_hours {
+        params["interval_hours"] = serde_json::json!(hours);
+    }
+    if let Some(enabled) = enabled {
+        params["enabled"] = serde_json::json!(enabled);
+    }
+    params
+}
+
 /// Wire-намерение `routing.respond` (ТЗ R32): действие, токен решения и
 /// ревизия на момент открытия окна.
 pub fn respond_wire(
@@ -1208,9 +1366,10 @@ mod tests {
         }
     }
 
-    /// R-D5/R-D3/R-D3-fix2: стартовый набор чтений содержит profiles.list
-    /// (имена профилей приходят из ядра), connection.nodes (узлы экрана 06)
-    /// и state.get (активный узел экрана 01).
+    /// R-D5/R-D3/R-D3-fix2/§3.3: стартовый набор чтений содержит
+    /// profiles.list (имена профилей приходят из ядра), connection.nodes
+    /// (узлы экрана 06), state.get (активный узел экрана 01) и
+    /// subscriptions.list (блок подписки экрана 06).
     #[test]
     fn initial_queries_include_profiles_list() {
         assert!(initial_queries().contains(&"profiles.list"));
@@ -1219,6 +1378,7 @@ mod tests {
         assert!(initial_queries().contains(&"modules.list"));
         assert!(initial_queries().contains(&"connection.nodes"));
         assert!(initial_queries().contains(&"state.get"));
+        assert!(initial_queries().contains(&"subscriptions.list"));
     }
 
     /// Кэш данных в Shared: модель берёт core_version из core.hello.
@@ -1387,6 +1547,68 @@ mod tests {
             .collect();
         assert_eq!(keys, ["input"]);
         assert_eq!(params["input"], "vless://example");
+    }
+
+    /// Wire `subscriptions.*` (ТЗ §3.3): метод и `id` в params,
+    /// operation_id только в кадре, ревизии нет (контракт их не объявляет).
+    #[test]
+    fn subscription_wires_carry_id_without_revision() {
+        let refresh = subscription_call_wire(
+            "subscriptions.refresh",
+            serde_json::json!({ "id": "sub-1" }),
+            "op-9".to_string(),
+        );
+        let value = serde_json::to_value(&refresh).unwrap();
+        assert_eq!(value["type"], "Call");
+        assert_eq!(value["method"], "subscriptions.refresh");
+        assert_eq!(value["operation_id"], "op-9");
+        assert_eq!(value["params"]["id"], "sub-1");
+        // Ревизия не передаётся (null в кадре — Option без значения).
+        assert!(value["expected_config_rev"].is_null());
+        let remove = subscription_call_wire(
+            "subscriptions.remove",
+            serde_json::json!({ "id": "sub-1" }),
+            "op-9".to_string(),
+        );
+        let value = serde_json::to_value(&remove).unwrap();
+        assert_eq!(value["method"], "subscriptions.remove");
+        assert_eq!(value["params"]["id"], "sub-1");
+    }
+
+    /// Параметры `subscriptions.patch` (ТЗ §3.3): `id` обязателен; имя,
+    /// интервал и включённость — только переданные поля.
+    #[test]
+    fn subscription_patch_params_only_given_fields() {
+        let only_id = subscription_patch_params("sub-1", None, None, None);
+        let mut keys: Vec<&str> = only_id
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, ["id"]);
+        let params = subscription_patch_params("sub-1", Some("Имя"), Some(24), None);
+        let mut keys: Vec<&str> = params
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, ["id", "interval_hours", "name"]);
+        assert_eq!(params["name"], "Имя");
+        assert_eq!(params["interval_hours"], 24);
+        let params = subscription_patch_params("sub-1", None, None, Some(false));
+        let mut keys: Vec<&str> = params
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, ["enabled", "id"]);
+        assert_eq!(params["enabled"], false);
     }
 
     /// Wire-намерение `routing.respond` (ТЗ R32): тип, действие, токен и
