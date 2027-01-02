@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn classify_matches_registry() {
         let methods = registry();
-        assert_eq!(methods.len(), 85, "число методов в реестре");
+        assert_eq!(methods.len(), 86, "число методов в реестре");
         let mut op_types = BTreeSet::new();
         let mut reads = 0;
         let mut commands = 0;
@@ -221,7 +221,7 @@ mod tests {
             .collect();
         assert_eq!(op_types, expected_op_types);
         assert_eq!(reads, 32);
-        assert_eq!(commands, 51);
+        assert_eq!(commands, 52);
         // Явные известные случаи.
         // connection.import.preview — чтение (op_type read, канал commands);
         // connection.import.commit — команда (long) с обязательными operation_id
@@ -230,6 +230,11 @@ mod tests {
         assert_eq!(classify("connection.import.commit"), Some(Access::Command));
         assert!(requires_operation_id("connection.import.commit"));
         assert!(requires_revision("connection.import.commit"));
+        // connection.node_test (§3.4): команда (mutate) с обязательным
+        // operation_id; expected_config_rev в params нет.
+        assert_eq!(classify("connection.node_test"), Some(Access::Command));
+        assert!(requires_operation_id("connection.node_test"));
+        assert!(!requires_revision("connection.node_test"));
         // subscriptions.* (ТЗ §3.3): list — чтение; refresh/patch/remove —
         // команды без operation_id и без expected_config_rev.
         assert_eq!(classify("subscriptions.list"), Some(Access::Read));

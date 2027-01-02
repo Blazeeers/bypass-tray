@@ -458,7 +458,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             nav.set_section(2);
             nav.set_tab(0);
             ui.set_show_06(true);
-            crate::apply_screen_06(&ui, &model::screen_06_data(true));
+            crate::apply_screen_06(&ui, &model::screen_06_data(true), false);
             let mut dialog = model::Screen32Data::default();
             model::screen32_open(&mut dialog);
             // Демо-поля эталона (32.png): модель их не ставит (ТЗ P0-h) —
@@ -640,7 +640,7 @@ fn populate_screen(dark: bool, spec: &CaptureArgs, target: &str) -> crate::AppSh
             nav.set_tab(0);
             ui.set_show_06(true);
             let data = model::screen_06_data(true);
-            crate::apply_screen_06(&ui, &data);
+            crate::apply_screen_06(&ui, &data, false);
             ui.set_link_chip(model::link_chip(&fixtures::snapshot()["link"]).into());
         }
         "07" => {

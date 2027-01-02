@@ -5274,6 +5274,16 @@ component Screen06 inherits Rectangle {
     in property <string> sub-interval-text: "";
     in property <bool> sub-enabled: true;
     in property <bool> sub-busy: false;
+    // Проверка узлов (§3.4): busy — «Отменить проверку» вместо «Проверить
+    // узлы»; progress — «Проверка: N из M»; note — заметка/ошибка (error —
+    // красным).
+    in property <bool> check-busy: false;
+    in property <string> check-progress: "";
+    in property <string> check-note: "";
+    in property <bool> check-note-error: false;
+    // Плашка перезапуска (§3.4): reason непуст — «Сейчас»/«Позже».
+    in property <bool> restart-visible: false;
+    in property <string> restart-reason: "";
     callback auto-toggled();
     callback soon();
     // «+ Добавить»: модалка 32 «Добавить сервер» (ТЗ R49).
@@ -5284,6 +5294,14 @@ component Screen06 inherits Rectangle {
     callback sub-interval-changed(int);
     callback sub-enabled-toggled();
     callback sub-remove();
+    // Узлы и проверка (§3.4): выбор строки, проверка одного/всех, отмена,
+    // перезапуск сейчас/позже.
+    callback node-picked(int);
+    callback check-node(int);
+    callback check-all();
+    callback check-cancel();
+    callback restart-now();
+    callback restart-later();
     VerticalLayout {
         padding-top: 28px;
         padding-left: 40px;
@@ -5313,12 +5331,27 @@ component Screen06 inherits Rectangle {
             HorizontalLayout {
                 spacing: 12px;
                 alignment: LayoutAlignment.center;
-                ActionButton {
+                // §3.4: проверка узлов — старт/отмена; прогресс рядом.
+                if !root.check-busy : ActionButton {
                     text: "Проверить узлы";
                     dark: root.dark;
                     outlined: true;
                     btn-height: 36px;
-                    clicked => { root.soon(); }
+                    clicked => { root.check-all(); }
+                }
+                if root.check-busy : ActionButton {
+                    text: "Отменить проверку";
+                    dark: root.dark;
+                    outlined: true;
+                    btn-height: 36px;
+                    clicked => { root.check-cancel(); }
+                }
+                if root.check-progress != "" : Text {
+                    text: root.check-progress;
+                    color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                    font-family: "Segoe UI";
+                    font-size: 13px;
+                    vertical-alignment: center;
                 }
                 ActionButton {
                     text: "+ Добавить";
@@ -5349,11 +5382,18 @@ component Screen06 inherits Rectangle {
                         font-weight: 600;
                     }
                     Rectangle { height: 6px; }
-                    // Строки узлов: название 15 Semibold, подпись 12 вторичным.
+                    // Строки узлов: название 15 Semibold, подпись 12 вторичным;
+                    // клик по строке выбирает узел (§3.4); кнопка правого
+                    // слота выше по слою и клик в строку не прокидывает.
                     VerticalLayout {
                         spacing: 0;
                         for n[idx] in root.names : Rectangle {
                             height: 64px;
+                            TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                clicked => { root.node-picked(idx); }
+                            }
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 12px;
@@ -5416,13 +5456,14 @@ component Screen06 inherits Rectangle {
                                         vertical-alignment: center;
                                     }
                                 }
-                                // Не проверен / недоступен: outlined-кнопка.
+                                // Не проверен / недоступен: outlined-кнопка
+                                // проверки (§3.4).
                                 if root.right-kind[idx] >= 2 : ActionButton {
                                     text: root.right-text[idx];
                                     dark: root.dark;
                                     outlined: true;
                                     btn-height: 36px;
-                                    clicked => { root.soon(); }
+                                    clicked => { root.check-node(idx); }
                                 }
                             }
                             if idx < root.names.length - 1 : Divider { dark: root.dark; }
@@ -5496,7 +5537,9 @@ component Screen06 inherits Rectangle {
                                     font-weight: 600;
                                 }
                                 Text {
-                                    text: "Один из трёх";
+                                    // §3.4: готовность — по свежим проверкам
+                                    // запроса, а не по выбранному узлу.
+                                    text: "по свежим проверкам запроса";
                                     color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
                                     font-family: "Segoe UI";
                                     font-size: 12px;
@@ -5509,6 +5552,16 @@ component Screen06 inherits Rectangle {
                                 font-size: 13px;
                                 vertical-alignment: center;
                             }
+                        }
+                        // §3.4: заметка/ошибка проверки — под счётчиком.
+                        if root.check-note != "" : Text {
+                            text: root.check-note;
+                            color: root.check-note-error
+                                ? (dark ? Palette.dark-error : Palette.light-error)
+                                : (dark ? Palette.dark-text-secondary : Palette.light-text-secondary);
+                            font-family: "Segoe UI";
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
                         // Блок подписки (ТЗ §3.3): имя/хост, статус
                         // последнего обновления и следующего, «Обновить» и
@@ -5633,7 +5686,9 @@ component Screen06 inherits Rectangle {
                         }
                     }
                 }
-                // Инфоплашка: вложенный фон, рамка 1, радиус 10.
+                // Инфоплашка: вложенный фон, рамка 1, радиус 10; при
+                // ожидающем узле (§3.4) — причина перезапуска и
+                // «Сейчас»/«Позже».
                 Rectangle {
                     border-radius: Palette.radius-control;
                     background: dark ? Palette.dark-inset : Palette.light-inset;
@@ -5641,12 +5696,38 @@ component Screen06 inherits Rectangle {
                     border-color: dark ? Palette.dark-border : Palette.light-border;
                     VerticalLayout {
                         padding: 16px;
-                        Text {
+                        spacing: 10px;
+                        if !root.restart-visible : Text {
                             text: "Новый узел может потребовать перезапуска сеанса. Перед этим появится предупреждение.";
                             color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
                             font-family: "Segoe UI";
                             font-size: 14px;
                             wrap: word-wrap;
+                        }
+                        if root.restart-visible : Text {
+                            text: root.restart-reason;
+                            color: dark ? Palette.dark-text-secondary : Palette.light-text-secondary;
+                            font-family: "Segoe UI";
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                        if root.restart-visible : HorizontalLayout {
+                            spacing: 8px;
+                            alignment: LayoutAlignment.end;
+                            ActionButton {
+                                text: "Сейчас";
+                                dark: root.dark;
+                                primary: true;
+                                btn-height: 36px;
+                                clicked => { root.restart-now(); }
+                            }
+                            ActionButton {
+                                text: "Позже";
+                                dark: root.dark;
+                                outlined: true;
+                                btn-height: 36px;
+                                clicked => { root.restart-later(); }
+                            }
                         }
                     }
                 }
@@ -11221,6 +11302,13 @@ export component AppShell inherits Window {
     in property <string> s06-sub-interval-text: "";
     in property <bool> s06-sub-enabled: true;
     in property <bool> s06-sub-busy: false;
+    // Проверка узлов и плашка перезапуска экрана 06 (§3.4).
+    in property <bool> s06-check-busy: false;
+    in property <string> s06-check-progress: "";
+    in property <string> s06-check-note: "";
+    in property <bool> s06-check-note-error: false;
+    in property <bool> s06-restart-visible: false;
+    in property <string> s06-restart-reason: "";
     // Модалка 32 «Добавить сервер» (ТЗ R49, P0-h): форма поверх экрана 06;
     // предпросмотр импорта и блокировка кнопок на время проверки/импорта.
     in property <bool> s32-open: false;
@@ -11508,6 +11596,13 @@ export component AppShell inherits Window {
     callback s06-sub-interval-changed(int);
     callback s06-sub-enabled-toggled();
     callback s06-sub-remove();
+    // Узлы и проверка экрана 06 (§3.4).
+    callback s06-node-picked(int);
+    callback s06-check-node(int);
+    callback s06-check-all();
+    callback s06-check-cancel();
+    callback s06-restart-now();
+    callback s06-restart-later();
     callback s32-cancel();
     callback s32-source-clicked();
     callback s32-source-pick(int);
@@ -11969,6 +12064,12 @@ export component AppShell inherits Window {
                     sub-interval-text: root.s06-sub-interval-text;
                     sub-enabled: root.s06-sub-enabled;
                     sub-busy: root.s06-sub-busy;
+                    check-busy: root.s06-check-busy;
+                    check-progress: root.s06-check-progress;
+                    check-note: root.s06-check-note;
+                    check-note-error: root.s06-check-note-error;
+                    restart-visible: root.s06-restart-visible;
+                    restart-reason: root.s06-restart-reason;
                     auto-toggled => { root.s06-auto-toggled(); }
                     soon => { root.soon(); }
                     add-server => { root.s06-add-server(); }
@@ -11976,6 +12077,12 @@ export component AppShell inherits Window {
                     sub-interval-changed(delta) => { root.s06-sub-interval-changed(delta); }
                     sub-enabled-toggled => { root.s06-sub-enabled-toggled(); }
                     sub-remove => { root.s06-sub-remove(); }
+                    node-picked(idx) => { root.s06-node-picked(idx); }
+                    check-node(idx) => { root.s06-check-node(idx); }
+                    check-all => { root.s06-check-all(); }
+                    check-cancel => { root.s06-check-cancel(); }
+                    restart-now => { root.s06-restart-now(); }
+                    restart-later => { root.s06-restart-later(); }
                 }
                 if !root.show-40 && !root.show-01 && !root.show-14 && !root.show-18 && !root.show-02 && !root.show-03 && !root.show-04 && !root.show-05 && !root.show-06 && root.show-07 : Screen07 {
                     dark: root.dark;

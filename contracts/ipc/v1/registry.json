@@ -167,6 +167,54 @@
         "input"
       ]
     },
+    "connection.node_test": {
+      "service": "core",
+      "family": "connection",
+      "min_api": 1,
+      "capability": "connection.control",
+      "op_type": "mutate",
+      "channels": [
+        "commands"
+      ],
+      "resources": [
+        "config"
+      ],
+      "params": {
+        "operation_id": {
+          "type": "string",
+          "required": true
+        },
+        "action": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "start",
+            "status",
+            "cancel"
+          ]
+        },
+        "node_id": {
+          "type": "string",
+          "required": false
+        },
+        "kind": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "tcp",
+            "request",
+            "both"
+          ]
+        }
+      },
+      "errors": [
+        "INVALID_PARAMS",
+        "OPERATION_CONFLICT",
+        "INTERNAL_ERROR",
+        "FEATURE_UNAVAILABLE"
+      ],
+      "masking": []
+    },
     "connection.nodes": {
       "service": "core",
       "family": "data",

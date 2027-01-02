@@ -1022,8 +1022,9 @@ pub fn apply_screen_05(ui: &AppShell, data: &model::Screen05Data) {
     ui.set_s05_show_on_scheme(data.show_on_scheme);
 }
 
-/// Данные экрана 06 из модели в свойства Slint (capture и опрос).
-pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
+/// Данные экрана 06 из модели в свойства Slint (capture и опрос);
+/// `note_error` — заметка экрана красным (ошибка, а не справка).
+pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data, note_error: bool) {
     let names: Vec<slint::SharedString> = data
         .nodes
         .iter()
@@ -1036,8 +1037,9 @@ pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
         .map(|node| node.subtitle.clone().into())
         .collect();
     ui.set_s06_subtitles(slint::ModelRc::from(subtitles.as_slice()));
-    // Правый слот: первая ping-строка — основной узел (точка + акцент),
-    // остальные ping — чип; проверить/повторить — outlined-кнопки.
+    // Правый слот (§3.4): первая ping-строка — основной узел (точка +
+    // акцент), остальные ping — чип; не проверен без TCP — «Проверить»,
+    // не проверен с TCP — чип «TCP N мс»; недоступен — «Повторить».
     let mut kinds: Vec<i32> = Vec::new();
     let mut texts: Vec<slint::SharedString> = Vec::new();
     let mut first_ping = true;
@@ -1048,10 +1050,16 @@ pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
                 first_ping = false;
                 texts.push(format!("{ms} мс").into());
             }
-            model::NodeStatus::Unchecked => {
-                kinds.push(2);
-                texts.push("Проверить".into());
-            }
+            model::NodeStatus::Unchecked => match node.tcp_ok_ms {
+                Some(ms) => {
+                    kinds.push(1);
+                    texts.push(format!("TCP {ms} мс").into());
+                }
+                None => {
+                    kinds.push(2);
+                    texts.push("Проверить".into());
+                }
+            },
             model::NodeStatus::Unavailable => {
                 kinds.push(3);
                 texts.push("Повторить".into());
@@ -1062,6 +1070,13 @@ pub fn apply_screen_06(ui: &AppShell, data: &model::Screen06Data) {
     ui.set_s06_right_text(slint::ModelRc::from(texts.as_slice()));
     ui.set_s06_auto(data.auto_select);
     ui.set_s06_counter(format!("{} / {}", data.ready_count, data.total_count).into());
+    // Проверка узлов и плашка перезапуска (§3.4).
+    ui.set_s06_check_busy(data.check_busy);
+    ui.set_s06_check_progress(data.check_progress.clone().into());
+    ui.set_s06_check_note(data.check_note.clone().into());
+    ui.set_s06_check_note_error(note_error);
+    ui.set_s06_restart_visible(!data.restart_reason.is_empty());
+    ui.set_s06_restart_reason(data.restart_reason.clone().into());
     // Блок подписки (ТЗ §3.3): нет записи — блок скрыт.
     match &data.subscription {
         Some(sub) => {
@@ -3058,12 +3073,113 @@ fn main() {
         }
     });
 
-    // Экран 06 (ТЗ R14): «Автоматически» — локальный переключатель;
-    // остальные кнопки — тост «Скоро» через общий `soon`.
+    // Экран 06 (§3.4): «Автоматически» — выбор узла политикой ядра
+    // (connection.select с recommended_node); выбор строки — manual;
+    // проверка узлов, отмена и перезапуск — connection.node_test/restart.
     let shared_s06 = Arc::clone(&shared);
     ui.on_s06_auto_toggled(move || {
         let mut shared = shared_s06.lock().unwrap();
-        shared.screen06_auto = !shared.screen06_auto;
+        let nodes_reply = shared.data.get("connection.nodes");
+        if !shared.screen06_auto {
+            // Включение: рекомендованный узел ядра, иначе — заметка.
+            let Some(recommended) = nodes_reply
+                .as_ref()
+                .and_then(|reply| reply["recommended_node"].as_str())
+                .filter(|id| !id.is_empty())
+            else {
+                shared.screen06_check_note = "Ядро не предложило узел для автовыбора".to_string();
+                shared.screen06_check_note_is_error = true;
+                return;
+            };
+            shared.screen06_select_mode = "auto".to_string();
+            shared.queue.push_back(pipe::QueuedIntent::NodeSelect {
+                node_id: recommended.to_string(),
+                mode: "auto".to_string(),
+            });
+        } else if let Some(active) = nodes_reply
+            .as_ref()
+            .and_then(|reply| reply["active_node"].as_str())
+            .filter(|id| !id.is_empty())
+        {
+            // Выключение: возврат к активному узлу в ручном режиме.
+            shared.screen06_select_mode = "manual".to_string();
+            shared.queue.push_back(pipe::QueuedIntent::NodeSelect {
+                node_id: active.to_string(),
+                mode: "manual".to_string(),
+            });
+        } else {
+            shared.screen06_auto = false;
+        }
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_node_picked(move |index| {
+        let mut shared = shared_s06.lock().unwrap();
+        let Some(node_id) =
+            model::screen06_node_id(shared.data.get("connection.nodes").as_ref(), index as usize)
+        else {
+            return;
+        };
+        // Повторный выбор текущего без ожидающего — без команды.
+        let snapshot = shared.snapshot.as_ref();
+        let active = snapshot.and_then(|snap| snap["active_node"].as_str());
+        let pending = snapshot.and_then(|snap| snap["pending_node"].as_str());
+        if active == Some(node_id.as_str()) && pending.is_none_or(str::is_empty) {
+            return;
+        }
+        shared.screen06_select_mode = "manual".to_string();
+        shared.queue.push_back(pipe::QueuedIntent::NodeSelect {
+            node_id,
+            mode: "manual".to_string(),
+        });
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_check_node(move |index| {
+        let mut shared = shared_s06.lock().unwrap();
+        if shared.screen06_check_busy {
+            return;
+        }
+        let Some(node_id) =
+            model::screen06_node_id(shared.data.get("connection.nodes").as_ref(), index as usize)
+        else {
+            return;
+        };
+        shared.screen06_check_busy = true;
+        shared.queue.push_back(pipe::QueuedIntent::NodeTestStart {
+            node_id: Some(node_id),
+        });
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_check_all(move || {
+        let mut shared = shared_s06.lock().unwrap();
+        if shared.screen06_check_busy {
+            return;
+        }
+        shared.screen06_check_busy = true;
+        shared
+            .queue
+            .push_back(pipe::QueuedIntent::NodeTestStart { node_id: None });
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_check_cancel(move || {
+        let mut shared = shared_s06.lock().unwrap();
+        let Some(operation_id) = shared.screen06_check_op.clone() else {
+            return;
+        };
+        shared
+            .queue
+            .push_back(pipe::QueuedIntent::NodeTestCancel { operation_id });
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_restart_now(move || {
+        shared_s06
+            .lock()
+            .unwrap()
+            .queue
+            .push_back(pipe::QueuedIntent::NodeRestart);
+    });
+    let shared_s06 = Arc::clone(&shared);
+    ui.on_s06_restart_later(move || {
+        shared_s06.lock().unwrap().screen06_restart_dismissed = true;
     });
 
     // Блок подписки экрана 06 (ТЗ §3.3): «Обновить» — subscriptions.refresh
@@ -4435,19 +4551,44 @@ fn main() {
                     apply_screen_05(&ui, &data05);
                 }
                 // Данные экрана 06: узлы — из кэша connection.nodes (REAL)
-                // или каталога снимка; «Автоматически» — локальный
-                // переключатель; подписка (ТЗ §3.3) — кэш subscriptions.list;
-                // без данных — фикстура.
+                // или каталога снимка; готовность — по свежим проверкам
+                // запроса (§3.4); «Автоматически» — локальный переключатель;
+                // подписка (ТЗ §3.3) — кэш subscriptions.list; без данных —
+                // фикстура. Плашка перезапуска — из снимка, пока
+                // pending_node отличается от applied_node (§3.4).
                 if show06 {
-                    let data06 = model::screen_06_live(
+                    if !shared.screen06_restart_dismissed
+                        && let Some(snap) = snapshot.as_ref()
+                        && let Some(pending) =
+                            snap["pending_node"].as_str().filter(|id| !id.is_empty())
+                        && snap["applied_node"].as_str() != Some(pending)
+                    {
+                        let name = model::screen06_node_name(
+                            shared.data.get("connection.nodes").as_ref(),
+                            pending,
+                        );
+                        shared.screen06_restart_reason = format!(
+                            "Выбран узел «{name}», ожидает применения — нужен перезапуск сеанса."
+                        );
+                    }
+                    let now_secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    let mut data06 = model::screen_06_live(
                         shared.screen06_auto,
                         shared.data.get("connection.nodes").as_ref(),
                         snapshot.as_ref(),
                         shared.data.get("subscriptions.list").as_ref(),
                         shared.screen06_sub_busy,
+                        now_secs,
                     )
                     .unwrap_or_else(|| model::screen_06_data(shared.screen06_auto));
-                    apply_screen_06(&ui, &data06);
+                    data06.check_busy = shared.screen06_check_busy;
+                    data06.check_progress = shared.screen06_check_progress.clone();
+                    data06.check_note = shared.screen06_check_note.clone();
+                    data06.restart_reason = shared.screen06_restart_reason.clone();
+                    apply_screen_06(&ui, &data06, shared.screen06_check_note_is_error);
                 }
                 // Данные экрана 07: строки — фикстура (FIXTURE; реального
                 // источника списка под эталон нет), статусы — из кэша
@@ -4591,6 +4732,19 @@ fn main() {
                         shared
                             .queue
                             .push_back(QueuedIntent::Query("updater.status".to_string()));
+                    }
+                }
+                // Экран 06 (§3.4): опрос статуса `connection.node_test`
+                // раз в секунду, пока проверка в полёте.
+                if shared.screen06_check_op.is_some() {
+                    let now = std::time::Instant::now();
+                    if shared.screen06_check_poll_at.is_none_or(|at| now >= at) {
+                        shared.screen06_check_poll_at = Some(now + Duration::from_secs(1));
+                        if let Some(operation_id) = shared.screen06_check_op.clone() {
+                            shared
+                                .queue
+                                .push_back(QueuedIntent::NodeTestStatus { operation_id });
+                        }
                     }
                 }
                 apply_update_dialog(

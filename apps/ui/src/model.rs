@@ -3589,12 +3589,24 @@ pub enum NodeStatus {
     Unavailable,
 }
 
-/// VPN-узел экрана 06 (ТЗ R14): название, подпись и статус.
+/// VPN-узел экрана 06 (ТЗ R14, §3.4): название, подпись и статус; для
+/// живых данных — текст ошибки, подпись времени проверки и TCP-подпись.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VpnNode {
     pub name: String,
     pub subtitle: String,
     pub status: NodeStatus,
+    /// Русский текст причины ошибки проверки (пусто — ошибки нет).
+    pub error: String,
+    /// Подпись времени проверки («проверено только что» / «проверено
+    /// N мин назад» / «проверено N ч назад»; пусто — нет свежей проверки).
+    pub checked_label: String,
+    /// Подпись TCP-доступности («TCP доступен · N мс» / «TCP: …»;
+    /// пусто — свежей TCP-проверки нет).
+    pub tcp_label: String,
+    /// Задержка свежей успешной TCP-проверки (None — TCP не проверен
+    /// или проверка не успешна).
+    pub tcp_ok_ms: Option<u64>,
 }
 
 /// Вид подписки экрана 06 (ТЗ §3.3): заполняется из первой записи
@@ -3625,7 +3637,8 @@ pub const SCREEN06_INTERVALS: [u32; 6] = [1, 3, 6, 12, 24, 48];
 
 /// Данные экрана 06 «Серверы VPN» для Slint: узлы, переключатель
 /// «Автоматически», счётчик готовых узлов и подписка (None — записей
-/// нет, блок не показывается).
+/// нет, блок не показывается); проверка узлов (§3.4) и плашка
+/// перезапуска.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen06Data {
     pub nodes: Vec<VpnNode>,
@@ -3633,6 +3646,14 @@ pub struct Screen06Data {
     pub ready_count: usize,
     pub total_count: usize,
     pub subscription: Option<SubscriptionView>,
+    /// Идёт проверка узлов (`connection.node_test`).
+    pub check_busy: bool,
+    /// «Проверка: N из M» пока проверка идёт; иначе пусто.
+    pub check_progress: String,
+    /// Заметка/ошибка проверки или выбора (пусто — нет).
+    pub check_note: String,
+    /// Непусто — показать плашку перезапуска с «Сейчас»/«Позже».
+    pub restart_reason: String,
 }
 
 /// Строки экрана 06 из фикстуры (порядок как в эталоне).
@@ -3651,6 +3672,10 @@ pub fn screen_06_rows() -> Vec<VpnNode> {
                         // "unchecked" и неизвестные виды — не проверен.
                         _ => NodeStatus::Unchecked,
                     },
+                    error: String::new(),
+                    checked_label: String::new(),
+                    tcp_label: String::new(),
+                    tcp_ok_ms: None,
                 })
                 .collect()
         })
@@ -3667,6 +3692,10 @@ pub fn screen_06_data(auto_select: bool) -> Screen06Data {
         auto_select,
         ready_count: fixture["ready_count"].as_u64().unwrap_or(0) as usize,
         total_count: fixture["total_count"].as_u64().unwrap_or(0) as usize,
+        check_busy: false,
+        check_progress: String::new(),
+        check_note: String::new(),
+        restart_reason: String::new(),
         subscription: Some(SubscriptionView {
             id: sub["id"].as_str().unwrap_or_default().to_string(),
             name: sub["name"].as_str().unwrap_or_default().to_string(),
@@ -3685,19 +3714,26 @@ pub fn screen_06_data(auto_select: bool) -> Screen06Data {
     }
 }
 
-/// Экран 06 из реальных данных (ТЗ R-D3): узлы из `connection.nodes`,
+/// Свежесть результата проверки экрана 06 (§3.4): результат считается
+/// свежим, если `now - checked_at <= SCREEN06_CHECK_FRESH_SECS` и
+/// `checked_at <= now + 60` (допуск на рассинхронизацию часов).
+pub const SCREEN06_CHECK_FRESH_SECS: u64 = 600;
+
+/// Экран 06 из реальных данных (ТЗ R-D3, §3.4): узлы из `connection.nodes`,
 /// при пустом ответе — каталог снимка (`endpoint` не показывается);
-/// метки — по id активного/применённого/ожидающего/рекомендованного узла;
-/// пинга в API нет (`quality.nodes` — трафик relay) — все узлы «не
-/// проверен». Ни списка узлов, ни каталога — `None` (вызов оставляет
-/// фикстуру). Подписка (ТЗ §3.3) — первая запись `subscriptions.list`;
-/// записей нет — `None` (блок не показывается).
+/// метки — по id выбранного/применённого/ожидающего/рекомендованного узла;
+/// готовность — только по свежим успешным проверкам `request` (TCP-
+/// доступность готовностью не считается); `checks` узла дают статус,
+/// текст ошибки, время проверки и TCP-подпись. Ни списка узлов, ни
+/// каталога — `None` (вызов оставляет фикстуру). Подписка (ТЗ §3.3) —
+/// первая запись `subscriptions.list`; записей нет — `None`.
 pub fn screen_06_live(
     auto_select: bool,
     nodes_reply: Option<&Value>,
     snapshot: Option<&Value>,
     subscriptions_reply: Option<&Value>,
     sub_busy: bool,
+    now_secs: u64,
 ) -> Option<Screen06Data> {
     let nodes = nodes_reply
         .and_then(|reply| reply["nodes"].as_array())
@@ -3709,25 +3745,41 @@ pub fn screen_06_live(
     let applied_id = snapshot.and_then(|snap| snap["applied_node"].as_str());
     let pending_id = snapshot.and_then(|snap| snap["pending_node"].as_str());
     let recommended_id = nodes_reply.and_then(|reply| reply["recommended_node"].as_str());
+    let checks = nodes_reply.and_then(|reply| reply["checks"].as_object());
     let mut ready_count = 0;
     let nodes: Vec<VpnNode> = nodes
         .iter()
         .map(|node| {
             let id = node["id"].as_str().unwrap_or_default();
             let name = node["name"].as_str().unwrap_or_default();
-            let mut labels: Vec<&str> = Vec::new();
-            if !id.is_empty() && active_id == Some(id) {
-                labels.push("активный");
-            }
-            if !id.is_empty() && applied_id == Some(id) {
-                labels.push("применён");
+            let view = node_check_view(checks.and_then(|checks| checks.get(id)), now_secs);
+            if view.ready {
                 ready_count += 1;
             }
+            let mut labels: Vec<String> = Vec::new();
+            if !id.is_empty() && active_id == Some(id) {
+                labels.push("выбран".to_string());
+            }
+            if !id.is_empty() && applied_id == Some(id) {
+                labels.push("применён".to_string());
+            }
             if !id.is_empty() && pending_id == Some(id) {
-                labels.push("ожидает применения");
+                labels.push("ожидает применения".to_string());
             }
             if !id.is_empty() && recommended_id == Some(id) {
-                labels.push("рекомендован");
+                labels.push("рекомендован".to_string());
+            }
+            if !view.checked_label.is_empty() {
+                labels.push(view.checked_label.clone());
+            }
+            if !view.tcp_label.is_empty() {
+                labels.push(view.tcp_label.clone());
+            }
+            if view.request_failed {
+                labels.push(format!("запрос не прошёл: {}", view.error));
+            } else if !view.error.is_empty() && view.tcp_label.is_empty() {
+                // Отменённая проверка: причина в подписи без «запрос не прошёл».
+                labels.push(view.error.clone());
             }
             VpnNode {
                 name: if name.is_empty() {
@@ -3740,21 +3792,250 @@ pub fn screen_06_live(
                 } else {
                     labels.join(" · ")
                 },
-                status: NodeStatus::Unchecked,
+                status: view.status,
+                error: view.error,
+                checked_label: view.checked_label,
+                tcp_label: view.tcp_label,
+                tcp_ok_ms: view.tcp_ok_ms,
             }
         })
         .collect();
     let total_count = nodes.len();
     let subscription = subscriptions_reply
         .and_then(subscription_first)
-        .map(|entry| subscription_view(entry, sub_busy, now_unix_secs()));
+        .map(|entry| subscription_view(entry, sub_busy, now_secs));
     Some(Screen06Data {
         nodes,
         auto_select,
         ready_count,
         total_count,
+        check_busy: false,
+        check_progress: String::new(),
+        check_note: String::new(),
+        restart_reason: String::new(),
         subscription,
     })
+}
+
+/// Вид проверки узла экрана 06 из `checks[node_id]` (§3.4): статус по
+/// свежему `request` (готовность), текст ошибки, подпись времени и
+/// TCP-подпись; устаревшие/отсутствующие проверки — неизвестное состояние.
+pub struct NodeCheckView {
+    /// Готов: свежий успешный `request`.
+    pub ready: bool,
+    /// Свежий `request` не прошёл (причина — в `error`).
+    pub request_failed: bool,
+    pub status: NodeStatus,
+    pub error: String,
+    pub checked_label: String,
+    pub tcp_label: String,
+    pub tcp_ok_ms: Option<u64>,
+}
+
+/// Разбор `checks[node_id]` (§3.4): `request` — готовность, `tcp` —
+/// отдельная подпись доступности; не-свежие результаты игнорируются.
+fn node_check_view(entry: Option<&Value>, now_secs: u64) -> NodeCheckView {
+    let request = fresh_check(
+        entry.and_then(|entry| entry["request"].as_object()),
+        now_secs,
+    );
+    let tcp = fresh_check(entry.and_then(|entry| entry["tcp"].as_object()), now_secs);
+    let mut view = NodeCheckView {
+        ready: false,
+        request_failed: false,
+        status: NodeStatus::Unchecked,
+        error: String::new(),
+        checked_label: String::new(),
+        tcp_label: String::new(),
+        tcp_ok_ms: None,
+    };
+    match (&request, &tcp) {
+        (Some(request), _) => {
+            view.checked_label = checked_time_label(request.secs, now_secs);
+            if request.ok {
+                view.ready = true;
+                view.status = NodeStatus::Ping(request.latency_ms);
+            } else {
+                view.error = node_error_label(request.error.as_deref());
+                // Отменённая проверка — не вердикт: неизвестное состояние.
+                if request.error.as_deref() == Some("cancelled") {
+                    view.status = NodeStatus::Unchecked;
+                } else {
+                    view.request_failed = true;
+                    view.status = NodeStatus::Unavailable;
+                }
+            }
+        }
+        (None, Some(tcp)) => {
+            view.checked_label = checked_time_label(tcp.secs, now_secs);
+            if tcp.ok {
+                view.tcp_ok_ms = Some(tcp.latency_ms);
+                view.tcp_label = format!("TCP доступен · {} мс", tcp.latency_ms);
+            } else {
+                view.error = node_error_label(tcp.error.as_deref());
+                if tcp.error.as_deref() == Some("cancelled") {
+                    view.status = NodeStatus::Unchecked;
+                } else {
+                    view.status = NodeStatus::Unavailable;
+                    view.tcp_label = format!("TCP: {}", view.error);
+                }
+            }
+        }
+        (None, None) => {}
+    }
+    view
+}
+
+/// Свежий результат проверки (§3.4): `checked_at` разобран из RFC3339;
+/// свеж, если `now - checked_at <= SCREEN06_CHECK_FRESH_SECS` и
+/// `checked_at <= now + 60`. None — проверки нет или она устарела.
+fn fresh_check(
+    entry: Option<&serde_json::Map<String, Value>>,
+    now_secs: u64,
+) -> Option<FreshCheck> {
+    let entry = entry?;
+    let checked_at = entry.get("checked_at").and_then(Value::as_str)?;
+    let secs = parse_rfc3339_secs(checked_at)?;
+    if secs > now_secs + 60 || now_secs.saturating_sub(secs) > SCREEN06_CHECK_FRESH_SECS {
+        return None;
+    }
+    Some(FreshCheck {
+        ok: entry.get("ok").and_then(Value::as_bool).unwrap_or(false),
+        latency_ms: entry.get("latency_ms").and_then(Value::as_u64).unwrap_or(0),
+        secs,
+        error: entry
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
+}
+
+/// Свежий результат проверки узла (§3.4).
+struct FreshCheck {
+    ok: bool,
+    latency_ms: u64,
+    secs: u64,
+    error: Option<String>,
+}
+
+/// Русский текст класса ошибки проверки (§3.4): девять классов контракта
+/// плюс «неизвестная ошибка»; сырые адреса/порты/URL не показываются.
+pub fn node_error_label(code: Option<&str>) -> String {
+    match code.unwrap_or_default() {
+        "timeout" => "таймаут".to_string(),
+        "refused" => "отказ соединения".to_string(),
+        "unreachable" => "узел недоступен".to_string(),
+        "dns" => "имя не найдено".to_string(),
+        "engine_start_failed" => "движок не запустился".to_string(),
+        "probe_failed" => "запрос не прошёл".to_string(),
+        "cancelled" => "проверка отменена".to_string(),
+        "no_endpoint" => "нет адреса в профиле узла".to_string(),
+        _ => "неизвестная ошибка".to_string(),
+    }
+}
+
+/// Подпись времени проверки (§3.4): «проверено только что» (меньше минуты),
+/// «проверено N мин назад», «проверено N ч назад».
+pub fn checked_time_label(secs: u64, now_secs: u64) -> String {
+    let diff = now_secs.saturating_sub(secs);
+    if diff < 60 {
+        "проверено только что".to_string()
+    } else if diff < 3600 {
+        format!("проверено {} мин назад", diff / 60)
+    } else {
+        format!("проверено {} ч назад", diff / 3600)
+    }
+}
+
+/// Секунды UNIX из RFC3339 (`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`);
+/// None — строка не разобрана.
+fn parse_rfc3339_secs(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    fn digits(bytes: &[u8], from: usize, len: usize) -> Option<u64> {
+        if from + len > bytes.len() {
+            return None;
+        }
+        let mut value = 0u64;
+        for &byte in &bytes[from..from + len] {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            value = value * 10 + u64::from(byte - b'0');
+        }
+        Some(value)
+    }
+    if bytes.len() < 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b't')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year = digits(bytes, 0, 4)?;
+    let month = digits(bytes, 5, 2)?;
+    let day = digits(bytes, 8, 2)?;
+    let hour = digits(bytes, 11, 2)?;
+    let minute = digits(bytes, 14, 2)?;
+    let second = digits(bytes, 17, 2)?;
+    if month == 0 || month > 12 || day == 0 || day > 31 || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let mut index = 19;
+    if bytes.get(index) == Some(&b'.') {
+        index += 1;
+        let start = index;
+        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            index += 1;
+        }
+        if index == start {
+            return None;
+        }
+    }
+    let days = days_from_civil(year as u32, month as u32, day as u32);
+    let mut secs = days as u64 * 86_400 + hour * 3600 + minute * 60 + second;
+    match bytes.get(index) {
+        None | Some(b'Z') | Some(b'z') => {}
+        Some(sign @ (b'+' | b'-')) => {
+            let offset_hours = digits(bytes, index + 1, 2)?;
+            let offset_minutes = if bytes.get(index + 4) == Some(&b':') {
+                digits(bytes, index + 5, 2)?
+            } else {
+                0
+            };
+            let offset = offset_hours * 3600 + offset_minutes * 60;
+            secs = if *sign == b'+' {
+                secs.checked_sub(offset)?
+            } else {
+                secs.checked_add(offset)?
+            };
+        }
+        _ => return None,
+    }
+    Some(secs)
+}
+
+/// Id узла строки экрана 06 из `connection.nodes` (§3.4): индекс строки —
+/// как в списке модели; None — ответа нет или индекс вне списка.
+pub fn screen06_node_id(nodes_reply: Option<&Value>, index: usize) -> Option<String> {
+    nodes_reply?["nodes"].as_array()?.get(index)?["id"]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Имя узла по id из `connection.nodes` (§3.4): id каталога, если узла нет.
+pub fn screen06_node_name(nodes_reply: Option<&Value>, node_id: &str) -> String {
+    nodes_reply
+        .and_then(|reply| reply["nodes"].as_array())
+        .and_then(|nodes| {
+            nodes.iter().find_map(|node| {
+                (node["id"].as_str() == Some(node_id))
+                    .then(|| node["name"].as_str().unwrap_or_default().to_string())
+            })
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| node_id.to_string())
 }
 
 /// Первая запись `subscriptions.list` (подписка экрана 06, ТЗ §3.3).
@@ -3781,14 +4062,6 @@ pub fn subscription_first_interval(reply: &Value) -> Option<u32> {
 /// Включённость автообновления первой записи `subscriptions.list`.
 pub fn subscription_first_enabled(reply: &Value) -> Option<bool> {
     subscription_first(reply).and_then(|entry| entry["enabled"].as_bool())
-}
-
-/// Секунды от эпохи UNIX (подписи времени экрана 06).
-fn now_unix_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 /// Вид подписки из записи `subscriptions.list` (ТЗ §3.3): `busy` —
@@ -9492,10 +9765,11 @@ mod tests {
         assert!(!sub.busy);
     }
 
-    /// R-D3: экран 06 из connection.nodes — метки в порядке «активный ·
-    /// применён · ожидает применения · рекомендован», пустое имя — id,
-    /// все статусы Unchecked, ready_count — число «применён»; endpoint из
-    /// каталога снимка в подпись не попадает. Подписки нет — блок скрыт.
+    /// R-D3/§3.4: экран 06 из connection.nodes — метки ролей в порядке
+    /// «выбран · применён · ожидает применения · рекомендован», пустое имя
+    /// — id; без проверок все статусы Unchecked, ready_count 0 (готовность
+    /// только по свежему request); endpoint из каталога снимка в подпись
+    /// не попадает. Подписки нет — блок скрыт.
     #[test]
     fn screen_06_live_from_nodes_reply() {
         let nodes_reply = json!({
@@ -9519,15 +9793,16 @@ mod tests {
                 {"id": "n3", "name": "Варшава", "endpoint": "external:n3"}
             ]}
         });
-        let data =
-            screen_06_live(true, Some(&nodes_reply), Some(&snapshot), None, false).expect("nodes");
+        let data = screen_06_live(true, Some(&nodes_reply), Some(&snapshot), None, false, 1000)
+            .expect("nodes");
         assert!(data.auto_select);
         assert_eq!(data.total_count, 3);
-        assert_eq!(data.ready_count, 1);
+        // §3.4: готовность не считается по applied_node — проверок нет.
+        assert_eq!(data.ready_count, 0);
         // Подписки нет в ответе — блок не показывается (ТЗ §3.3).
         assert!(data.subscription.is_none());
         assert_eq!(data.nodes[0].name, "Франкфурт");
-        assert_eq!(data.nodes[0].subtitle, "активный");
+        assert_eq!(data.nodes[0].subtitle, "выбран");
         assert_eq!(data.nodes[1].subtitle, "применён");
         // Пустое имя — id; метки через « · » в заданном порядке.
         assert_eq!(data.nodes[2].name, "n3");
@@ -9545,9 +9820,9 @@ mod tests {
         );
     }
 
-    /// R-D3: connection.nodes нет — узлы из каталога снимка (endpoint не
-    /// показывается); «рекомендован» без ответа connection.nodes не
-    /// появляется.
+    /// R-D3/§3.4: connection.nodes нет — узлы из каталога снимка (endpoint
+    /// не показывается); «рекомендован» без ответа connection.nodes не
+    /// появляется; готовность без проверок — 0.
     #[test]
     fn screen_06_live_falls_back_to_catalog() {
         let snapshot = json!({
@@ -9559,11 +9834,12 @@ mod tests {
                 {"id": "n2", "name": "Хельсинки", "endpoint": "external:n2"}
             ]}
         });
-        let data = screen_06_live(false, None, Some(&snapshot), None, false).expect("catalog");
+        let data =
+            screen_06_live(false, None, Some(&snapshot), None, false, 1000).expect("catalog");
         assert!(!data.auto_select);
         assert_eq!(data.total_count, 2);
-        assert_eq!(data.ready_count, 1);
-        assert_eq!(data.nodes[0].subtitle, "активный · применён");
+        assert_eq!(data.ready_count, 0);
+        assert_eq!(data.nodes[0].subtitle, "выбран · применён");
         assert_eq!(data.nodes[1].subtitle, "узел каталога");
         assert!(
             data.nodes
@@ -9576,9 +9852,13 @@ mod tests {
     /// фикстуру); пустой ответ connection.nodes — фолбэк на снимок.
     #[test]
     fn screen_06_live_none_without_nodes() {
-        assert!(screen_06_live(true, None, None, None, false).is_none());
-        assert!(screen_06_live(true, Some(&json!({})), Some(&json!({})), None, false).is_none());
-        assert!(screen_06_live(true, Some(&json!({"nodes": []})), None, None, false).is_none());
+        assert!(screen_06_live(true, None, None, None, false, 1000).is_none());
+        assert!(
+            screen_06_live(true, Some(&json!({})), Some(&json!({})), None, false, 1000).is_none()
+        );
+        assert!(
+            screen_06_live(true, Some(&json!({"nodes": []})), None, None, false, 1000).is_none()
+        );
     }
 
     /// ТЗ §3.3: экран 06 из `subscriptions.list` — первая запись даёт вид
@@ -9596,7 +9876,7 @@ mod tests {
             ]
         });
         let data =
-            screen_06_live(true, Some(&nodes_reply), None, Some(&subs), true).expect("nodes");
+            screen_06_live(true, Some(&nodes_reply), None, Some(&subs), true, 1000).expect("nodes");
         let sub = data.subscription.as_ref().expect("подписка");
         assert_eq!(sub.id, "sub-1");
         assert_eq!(sub.name, "Моя подписка");
@@ -9605,6 +9885,221 @@ mod tests {
         assert_eq!(sub.interval_hours, 24);
         assert!(sub.enabled);
         assert!(sub.busy);
+    }
+
+    /// §3.4: готовность — только по свежему успешному request: свежий ok
+    /// даёт Ping и ready_count; applied_node без проверок готовности не
+    /// добавляет.
+    #[test]
+    fn screen_06_live_ready_by_fresh_request_only() {
+        let now = 1_767_225_600;
+        let fresh = "2026-01-01T00:00:00Z";
+        let nodes_reply = json!({
+            "nodes": [
+                {"id": "n1", "name": "Франкфурт"},
+                {"id": "n2", "name": "Хельсинки"}
+            ],
+            "active_node": "n2",
+            "checks": {
+                "n1": {"request": {"node_id": "n1", "kind": "request", "ok": true,
+                                    "latency_ms": 42, "checked_at": fresh}},
+                "n2": {"request": {"node_id": "n2", "kind": "request", "ok": false,
+                                    "latency_ms": 0, "checked_at": fresh,
+                                    "error": "timeout"}}
+            }
+        });
+        let snapshot = json!({"active_node": "n2", "applied_node": "n2", "pending_node": null});
+        let data = screen_06_live(true, Some(&nodes_reply), Some(&snapshot), None, false, now)
+            .expect("nodes");
+        // n1 готов (свежий request ok); n2 — applied, но запрос не прошёл.
+        assert_eq!(data.ready_count, 1);
+        assert_eq!(data.nodes[0].status, NodeStatus::Ping(42));
+        assert_eq!(data.nodes[0].checked_label, "проверено только что");
+        assert_eq!(data.nodes[1].status, NodeStatus::Unavailable);
+        assert_eq!(data.nodes[1].error, "таймаут");
+        assert!(data.nodes[1].subtitle.contains("запрос не прошёл: таймаут"));
+    }
+
+    /// §3.4: TCP-доступность не даёт готовности: свежий tcp ok — узел
+    /// Unchecked, ready_count 0, чип «TCP N мс» (tcp_ok_ms/tcp_label).
+    #[test]
+    fn screen_06_live_tcp_ok_is_not_ready() {
+        let now = 1_767_225_600;
+        let fresh = "2026-01-01T00:00:00Z";
+        let nodes_reply = json!({
+            "nodes": [{"id": "n1", "name": "Франкфурт"}],
+            "checks": {
+                "n1": {"tcp": {"node_id": "n1", "kind": "tcp", "ok": true,
+                                "latency_ms": 12, "checked_at": fresh}}
+            }
+        });
+        let data = screen_06_live(true, Some(&nodes_reply), None, None, false, now).expect("nodes");
+        assert_eq!(data.ready_count, 0);
+        let node = &data.nodes[0];
+        assert_eq!(node.status, NodeStatus::Unchecked);
+        assert_eq!(node.tcp_ok_ms, Some(12));
+        assert_eq!(node.tcp_label, "TCP доступен · 12 мс");
+        assert!(node.subtitle.contains("TCP доступен · 12 мс"));
+    }
+
+    /// §3.4: устаревший checked_at (старше 600 с) — неизвестное состояние:
+    /// Unchecked, без подписей, ready_count 0.
+    #[test]
+    fn screen_06_live_stale_check_is_unchecked() {
+        let now = 1_767_225_600;
+        let stale = "2025-12-31T23:49:59Z"; // now - 601 с
+        let nodes_reply = json!({
+            "nodes": [{"id": "n1", "name": "Франкфурт"}],
+            "checks": {
+                "n1": {"request": {"node_id": "n1", "kind": "request", "ok": true,
+                                    "latency_ms": 42, "checked_at": stale}}
+            }
+        });
+        let data = screen_06_live(true, Some(&nodes_reply), None, None, false, now).expect("nodes");
+        assert_eq!(data.ready_count, 0);
+        let node = &data.nodes[0];
+        assert_eq!(node.status, NodeStatus::Unchecked);
+        assert_eq!(node.checked_label, "");
+        assert_eq!(node.error, "");
+    }
+
+    /// §3.4: свежий request не ok — Unavailable и русский текст ошибки
+    /// (маппер классов); не готов.
+    #[test]
+    fn screen_06_live_failed_request_unavailable() {
+        let now = 1_767_225_600;
+        let fresh = "2026-01-01T00:00:00Z";
+        let nodes_reply = json!({
+            "nodes": [{"id": "n1", "name": "Франкфурт"}],
+            "checks": {
+                "n1": {"request": {"node_id": "n1", "kind": "request", "ok": false,
+                                    "latency_ms": 0, "checked_at": fresh,
+                                    "error": "refused"}}
+            }
+        });
+        let data = screen_06_live(true, Some(&nodes_reply), None, None, false, now).expect("nodes");
+        assert_eq!(data.ready_count, 0);
+        let node = &data.nodes[0];
+        assert_eq!(node.status, NodeStatus::Unavailable);
+        assert_eq!(node.error, "отказ соединения");
+    }
+
+    /// §3.4: TCP не ok без запроса — Unavailable с причиной из TCP.
+    #[test]
+    fn screen_06_live_tcp_failed_without_request() {
+        let now = 1_767_225_600;
+        let fresh = "2026-01-01T00:00:00Z";
+        let nodes_reply = json!({
+            "nodes": [{"id": "n1", "name": "Франкфурт"}],
+            "checks": {
+                "n1": {"tcp": {"node_id": "n1", "kind": "tcp", "ok": false,
+                                "latency_ms": 0, "checked_at": fresh,
+                                "error": "unreachable"}}
+            }
+        });
+        let data = screen_06_live(true, Some(&nodes_reply), None, None, false, now).expect("nodes");
+        assert_eq!(data.ready_count, 0);
+        let node = &data.nodes[0];
+        assert_eq!(node.status, NodeStatus::Unavailable);
+        assert_eq!(node.error, "узел недоступен");
+        assert_eq!(node.tcp_label, "TCP: узел недоступен");
+    }
+
+    /// §3.4: отменённая проверка — неизвестное состояние (Unchecked),
+    /// не «запрос не прошёл»; причина — «проверка отменена».
+    #[test]
+    fn screen_06_live_cancelled_check_is_unchecked() {
+        let now = 1_767_225_600;
+        let fresh = "2026-01-01T00:00:00Z";
+        let nodes_reply = json!({
+            "nodes": [{"id": "n1", "name": "Франкфурт"}],
+            "checks": {
+                "n1": {"request": {"node_id": "n1", "kind": "request", "ok": false,
+                                    "latency_ms": 0, "checked_at": fresh,
+                                    "error": "cancelled"}}
+            }
+        });
+        let data = screen_06_live(true, Some(&nodes_reply), None, None, false, now).expect("nodes");
+        assert_eq!(data.ready_count, 0);
+        let node = &data.nodes[0];
+        assert_eq!(node.status, NodeStatus::Unchecked);
+        assert_eq!(node.error, "проверка отменена");
+        assert!(!node.subtitle.contains("запрос не прошёл"));
+        assert!(node.subtitle.contains("проверка отменена"));
+    }
+
+    /// §3.4: маппер классов ошибок — все девять и неизвестный код.
+    #[test]
+    fn node_error_label_classes() {
+        assert_eq!(node_error_label(Some("timeout")), "таймаут");
+        assert_eq!(node_error_label(Some("refused")), "отказ соединения");
+        assert_eq!(node_error_label(Some("unreachable")), "узел недоступен");
+        assert_eq!(node_error_label(Some("dns")), "имя не найдено");
+        assert_eq!(
+            node_error_label(Some("engine_start_failed")),
+            "движок не запустился"
+        );
+        assert_eq!(node_error_label(Some("probe_failed")), "запрос не прошёл");
+        assert_eq!(node_error_label(Some("cancelled")), "проверка отменена");
+        assert_eq!(
+            node_error_label(Some("no_endpoint")),
+            "нет адреса в профиле узла"
+        );
+        assert_eq!(node_error_label(Some("bogus")), "неизвестная ошибка");
+        assert_eq!(node_error_label(None), "неизвестная ошибка");
+    }
+
+    /// §3.4: подпись времени проверки — «только что», минуты, часы.
+    #[test]
+    fn checked_time_label_granularity() {
+        let now = 1_767_225_600;
+        assert_eq!(checked_time_label(now, now), "проверено только что");
+        assert_eq!(checked_time_label(now - 59, now), "проверено только что");
+        assert_eq!(checked_time_label(now - 300, now), "проверено 5 мин назад");
+        assert_eq!(checked_time_label(now - 7200, now), "проверено 2 ч назад");
+    }
+
+    /// §3.4: разбор RFC3339 UTC и смещений; мусор — None.
+    #[test]
+    fn parse_rfc3339_secs_parses_utc() {
+        assert_eq!(parse_rfc3339_secs("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_rfc3339_secs("2026-01-01T00:00:00Z"),
+            Some(1_767_225_600)
+        );
+        assert_eq!(
+            parse_rfc3339_secs("2026-01-01T00:00:00.123Z"),
+            Some(1_767_225_600)
+        );
+        assert_eq!(
+            parse_rfc3339_secs("2026-01-01T03:00:00+03:00"),
+            Some(1_767_225_600)
+        );
+        assert_eq!(parse_rfc3339_secs("2026-01-01T00:00:00"), None);
+        assert_eq!(parse_rfc3339_secs("2026-01-01 00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_secs("мусор"), None);
+    }
+
+    /// §3.4: id узла строки из connection.nodes по индексу; вне списка —
+    /// None. Имя узла по id — из каталога, иначе id.
+    #[test]
+    fn screen06_node_helpers() {
+        let nodes_reply = json!({
+            "nodes": [{"id": "n1", "name": "Франкфурт"}, {"id": "n2", "name": ""}]
+        });
+        assert_eq!(
+            screen06_node_id(Some(&nodes_reply), 0).as_deref(),
+            Some("n1")
+        );
+        assert_eq!(
+            screen06_node_id(Some(&nodes_reply), 1).as_deref(),
+            Some("n2")
+        );
+        assert_eq!(screen06_node_id(Some(&nodes_reply), 5), None);
+        assert_eq!(screen06_node_id(None, 0), None);
+        assert_eq!(screen06_node_name(Some(&nodes_reply), "n1"), "Франкфурт");
+        assert_eq!(screen06_node_name(Some(&nodes_reply), "n2"), "n2");
+        assert_eq!(screen06_node_name(None, "n3"), "n3");
     }
 
     /// ТЗ §3.3: подпись последнего обновления — ошибка, сегодня/вчера/

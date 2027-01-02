@@ -151,6 +151,28 @@ pub enum QueuedIntent {
     SubscriptionRemove {
         id: String,
     },
+    /// `connection.select` экрана 06 (§3.4): выбор узла; `mode` —
+    /// "manual" или "auto"; ревизии берутся из кэша connection.nodes.
+    NodeSelect {
+        node_id: String,
+        mode: String,
+    },
+    /// `connection.node_test` экрана 06 (§3.4): старт проверки — одного
+    /// узла (`node_id`) или всех каталога (`None`); operation_id новый.
+    NodeTestStart {
+        node_id: Option<String>,
+    },
+    /// `connection.node_test` (§3.4): статус той же операции.
+    NodeTestStatus {
+        operation_id: String,
+    },
+    /// `connection.node_test` (§3.4): отмена той же операции.
+    NodeTestCancel {
+        operation_id: String,
+    },
+    /// `connection.restart` экрана 06 (§3.4): применить ожидающий узел;
+    /// ревизия — из кэша connection.nodes.
+    NodeRestart,
 }
 
 /// Общее состояние потока pipe и потока Slint.
@@ -268,6 +290,22 @@ pub struct Shared {
     /// Экран 06 (ТЗ §3.3): `subscriptions.refresh` в полёте — кнопки
     /// блока подписки заблокированы, подпись «Обновление…».
     pub screen06_sub_busy: bool,
+    /// Экран 06 (§3.4): проверка узлов — operation_id в полёте, момент
+    /// следующего опроса статуса (раз в секунду), признак занятости,
+    /// прогресс «Проверка: N из M», заметка/ошибка и её характер.
+    pub screen06_check_op: Option<String>,
+    pub screen06_check_poll_at: Option<std::time::Instant>,
+    pub screen06_check_busy: bool,
+    pub screen06_check_progress: String,
+    pub screen06_check_note: String,
+    pub screen06_check_note_is_error: bool,
+    /// Плашка перезапуска (§3.4): причина непуста — показать «Сейчас»/
+    /// «Позже»; «Позже» ставит `screen06_restart_dismissed`.
+    pub screen06_restart_reason: String,
+    pub screen06_restart_dismissed: bool,
+    /// Режим последнего `connection.select` (§3.4): ack ставит
+    /// `screen06_auto` по нему.
+    pub screen06_select_mode: String,
     /// Модалка 32 «Добавить сервер» (ТЗ R49): форма поверх экрана 06;
     /// метод добавления узла в контракте ядра отсутствует — «Проверить»
     /// закрывает модалку и показывает тост (FIXTURE).
@@ -700,6 +738,24 @@ async fn client_peek(
                                 "subscriptions.list".to_string(),
                             ));
                             shared.toast = model::ack_toast(&kind, &result);
+                        } else if kind == "NodeSelect" {
+                            // Экран 06 (§3.4): выбор узла — узлы и состояние
+                            // перечитаны; итог — в заметку/плашку перезапуска.
+                            let mut shared = shared.lock().unwrap();
+                            node_select_ack(&mut shared, &result);
+                        } else if kind == "NodeTestStart"
+                            || kind == "NodeTestStatus"
+                            || kind == "NodeTestCancel"
+                        {
+                            // Экран 06 (§3.4): проверка узлов — ход/итог в
+                            // заметку и прогресс; узлы перечитаны.
+                            let mut shared = shared.lock().unwrap();
+                            node_test_ack(&mut shared, &result);
+                        } else if kind == "NodeRestart" {
+                            // Экран 06 (§3.4): перезапуск — плашка снята,
+                            // состояние и узлы перечитаны.
+                            let mut shared = shared.lock().unwrap();
+                            node_restart_ack(&mut shared, &result);
                         } else {
                             shared.lock().unwrap().toast = model::ack_toast(&kind, &result);
                         }
@@ -1034,6 +1090,11 @@ async fn drain_intents(
             QueuedIntent::SubscriptionRefresh { .. } => "SubscriptionRefresh",
             QueuedIntent::SubscriptionPatch { .. } => "SubscriptionPatch",
             QueuedIntent::SubscriptionRemove { .. } => "SubscriptionRemove",
+            QueuedIntent::NodeSelect { .. } => "NodeSelect",
+            QueuedIntent::NodeTestStart { .. } => "NodeTestStart",
+            QueuedIntent::NodeTestStatus { .. } => "NodeTestStatus",
+            QueuedIntent::NodeTestCancel { .. } => "NodeTestCancel",
+            QueuedIntent::NodeRestart => "NodeRestart",
             QueuedIntent::Query(_) => "Query",
         };
         let expected_rev = shared
@@ -1126,6 +1187,28 @@ async fn drain_intents(
                 serde_json::json!({ "id": sub_id }),
                 id.clone(),
             ),
+            // Экран 06 (§3.4): выбор узла и перезапуск — ревизии из кэша
+            // connection.nodes; проверка — operation_id в params.
+            QueuedIntent::NodeSelect { node_id, mode } => {
+                let nodes_reply = shared.lock().unwrap().data.get("connection.nodes");
+                node_select_wire(&node_id, &mode, nodes_reply.as_ref(), id.clone())
+            }
+            QueuedIntent::NodeTestStart { node_id } => {
+                // operation_id проверки сохраняется в Shared — по нему
+                // идут опрос статуса и отмена.
+                shared.lock().unwrap().screen06_check_op = Some(id.clone());
+                node_test_start_wire(node_id.as_deref(), id.clone())
+            }
+            QueuedIntent::NodeTestStatus { operation_id } => {
+                node_test_action_wire("status", operation_id.clone())
+            }
+            QueuedIntent::NodeTestCancel { operation_id } => {
+                node_test_action_wire("cancel", operation_id.clone())
+            }
+            QueuedIntent::NodeRestart => {
+                let nodes_reply = shared.lock().unwrap().data.get("connection.nodes");
+                node_restart_wire(nodes_reply.as_ref(), id.clone())
+            }
             QueuedIntent::TransferAnalyze { .. } => {
                 unreachable!("TransferAnalyze обработан выше как чтение")
             }
@@ -1273,6 +1356,215 @@ pub fn subscription_patch_params(
         params["enabled"] = serde_json::json!(enabled);
     }
     params
+}
+
+/// Wire-намерение `connection.select` (§3.4): контракт требует
+/// operation_id, expected_config_rev, catalog_rev и node_id; mode —
+/// необязательный ("manual"/"auto"). Ревизии — из последнего
+/// connection.nodes.
+pub fn node_select_wire(
+    node_id: &str,
+    mode: &str,
+    nodes_reply: Option<&Value>,
+    operation_id: String,
+) -> Intent {
+    let expected_rev = nodes_reply
+        .and_then(|reply| reply["config_rev"].as_u64())
+        .unwrap_or(0);
+    let catalog_rev = nodes_reply
+        .and_then(|reply| reply["catalog_rev"].as_u64())
+        .unwrap_or(0);
+    Intent::Call {
+        operation_id: operation_id.clone(),
+        method: "connection.select".to_string(),
+        params: serde_json::json!({
+            "operation_id": operation_id,
+            "expected_config_rev": expected_rev,
+            "catalog_rev": catalog_rev,
+            "node_id": node_id,
+            "mode": mode,
+        }),
+        expected_config_rev: Some(expected_rev),
+    }
+}
+
+/// Wire-намерение `connection.node_test` start (§3.4): контракт требует
+/// operation_id; action "start", kind "both"; `node_id` — только для
+/// одного узла. expected_config_rev в params нет.
+pub fn node_test_start_wire(node_id: Option<&str>, operation_id: String) -> Intent {
+    let mut params = serde_json::json!({
+        "operation_id": operation_id,
+        "action": "start",
+        "kind": "both",
+    });
+    if let Some(node_id) = node_id {
+        params["node_id"] = serde_json::json!(node_id);
+    }
+    Intent::Call {
+        operation_id,
+        method: "connection.node_test".to_string(),
+        params,
+        expected_config_rev: None,
+    }
+}
+
+/// Wire-намерение `connection.node_test` status/cancel (§3.4): тот же
+/// operation_id и только action; node_id/kind не нужны.
+pub fn node_test_action_wire(action: &str, operation_id: String) -> Intent {
+    Intent::Call {
+        operation_id: operation_id.clone(),
+        method: "connection.node_test".to_string(),
+        params: serde_json::json!({ "operation_id": operation_id, "action": action }),
+        expected_config_rev: None,
+    }
+}
+
+/// Wire-намерение `connection.restart` (§3.4): operation_id и
+/// expected_config_rev — свежий config_rev из connection.nodes.
+pub fn node_restart_wire(nodes_reply: Option<&Value>, operation_id: String) -> Intent {
+    let expected_rev = nodes_reply
+        .and_then(|reply| reply["config_rev"].as_u64())
+        .unwrap_or(0);
+    Intent::Call {
+        operation_id: operation_id.clone(),
+        method: "connection.restart".to_string(),
+        params: serde_json::json!({
+            "operation_id": operation_id,
+            "expected_config_rev": expected_rev,
+        }),
+        expected_config_rev: Some(expected_rev),
+    }
+}
+
+/// Текст ошибки для заметок экрана 06 (§3.4): Busy/OutcomeUnknown — свои
+/// формулировки; Failed — текст ядра; Denied — причина шлюза.
+pub fn outcome_error_text(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Applied { .. } => String::new(),
+        Outcome::Busy => "Ядро занято — повторите позже".to_string(),
+        Outcome::StaleRevision { .. } => "Данные устарели — список обновлён".to_string(),
+        Outcome::OutcomeUnknown { .. } => "Итог неизвестен — состояние сверяется".to_string(),
+        Outcome::Failed { message, .. } => message.clone(),
+        Outcome::Denied { reason } => format!("Отклонено: {reason}"),
+    }
+}
+
+/// Экран 06 (§3.4): Ack `connection.select` — успех: тумблер по режиму,
+/// узлы и состояние перечитаны; deferred — плашка перезапуска с именем
+/// узла; ошибка — заметка и перечитывание узлов.
+pub fn node_select_ack(shared: &mut Shared, outcome: &Outcome) {
+    match outcome {
+        Outcome::Applied { value } => {
+            shared.screen06_auto = shared.screen06_select_mode == "auto";
+            shared.screen06_check_note = String::new();
+            shared.screen06_check_note_is_error = false;
+            if value["deferred"].as_bool().unwrap_or(false) {
+                let node_id = value["node_id"].as_str().unwrap_or_default();
+                let name = model::screen06_node_name(
+                    shared.data.get("connection.nodes").as_ref(),
+                    node_id,
+                );
+                shared.screen06_restart_reason = format!(
+                    "Выбран узел «{name}». Сеанс работает на прежнем узле; \
+                     новый применится после перезапуска."
+                );
+                shared.screen06_restart_dismissed = false;
+            } else {
+                shared.screen06_restart_reason = String::new();
+            }
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("connection.nodes".to_string()));
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("state.get".to_string()));
+        }
+        other => {
+            shared.screen06_check_note = outcome_error_text(other);
+            shared.screen06_check_note_is_error = true;
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("connection.nodes".to_string()));
+        }
+    }
+}
+
+/// Экран 06 (§3.4): Ack `connection.node_test` — running: busy и прогресс;
+/// done/cancelled: операция закрыта, узлы и состояние перечитаны; ошибка —
+/// заметка (FEATURE_UNAVAILABLE — «ядро не поддерживает»). После любого
+/// ответа перечитываются узлы (checks обновляются).
+pub fn node_test_ack(shared: &mut Shared, outcome: &Outcome) {
+    match outcome {
+        Outcome::Applied { value } => {
+            let state = value["state"].as_str().unwrap_or_default();
+            match state {
+                "running" => {
+                    shared.screen06_check_busy = true;
+                    shared.screen06_check_progress = format!(
+                        "Проверка: {} из {}",
+                        value["done"].as_u64().unwrap_or(0),
+                        value["total"].as_u64().unwrap_or(0)
+                    );
+                }
+                "done" | "cancelled" => {
+                    shared.screen06_check_busy = false;
+                    shared.screen06_check_op = None;
+                    shared.screen06_check_poll_at = None;
+                    shared.screen06_check_progress = String::new();
+                    shared.screen06_check_note = if state == "cancelled" {
+                        "Проверка отменена".to_string()
+                    } else {
+                        String::new()
+                    };
+                    shared.screen06_check_note_is_error = false;
+                    shared
+                        .queue
+                        .push_back(QueuedIntent::Query("state.get".to_string()));
+                }
+                _ => {}
+            }
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("connection.nodes".to_string()));
+        }
+        other => {
+            shared.screen06_check_busy = false;
+            shared.screen06_check_op = None;
+            shared.screen06_check_poll_at = None;
+            shared.screen06_check_progress = String::new();
+            shared.screen06_check_note = match other {
+                Outcome::Failed { kind, .. } if kind == "FEATURE_UNAVAILABLE" => {
+                    "Проверка узлов недоступна: ядро не поддерживает".to_string()
+                }
+                _ => outcome_error_text(other),
+            };
+            shared.screen06_check_note_is_error = true;
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("connection.nodes".to_string()));
+        }
+    }
+}
+
+/// Экран 06 (§3.4): Ack `connection.restart` — успех: плашка снята,
+/// состояние и узлы перечитаны; ошибка — заметка.
+pub fn node_restart_ack(shared: &mut Shared, outcome: &Outcome) {
+    match outcome {
+        Outcome::Applied { .. } => {
+            shared.screen06_restart_reason = String::new();
+            shared.screen06_restart_dismissed = false;
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("state.get".to_string()));
+            shared
+                .queue
+                .push_back(QueuedIntent::Query("connection.nodes".to_string()));
+        }
+        other => {
+            shared.screen06_check_note = outcome_error_text(other);
+            shared.screen06_check_note_is_error = true;
+        }
+    }
 }
 
 /// Wire-намерение `routing.respond` (ТЗ R32): действие, токен решения и
@@ -1627,6 +1919,262 @@ mod tests {
         assert_eq!(value["token"], "fixture-token");
         assert_eq!(value["expected_config_rev"], 12);
         assert_eq!(value["operation_id"], "op-1");
+    }
+
+    /// Wire `connection.select` (§3.4): метод, operation_id, ревизии и
+    /// node_id/mode в params; ревизия в кадре совпадает с params.
+    #[test]
+    fn node_select_wire_carries_contract_params() {
+        let nodes = serde_json::json!({"catalog_rev": 4, "config_rev": 12});
+        for mode in ["manual", "auto"] {
+            let intent = node_select_wire("n1", mode, Some(&nodes), "op-9".to_string());
+            let value = serde_json::to_value(&intent).unwrap();
+            assert_eq!(value["type"], "Call");
+            assert_eq!(value["method"], "connection.select");
+            assert_eq!(value["operation_id"], "op-9");
+            assert!(!value["operation_id"].as_str().unwrap().is_empty());
+            assert_eq!(value["params"]["operation_id"], "op-9");
+            assert_eq!(value["params"]["expected_config_rev"], 12);
+            assert_eq!(value["params"]["catalog_rev"], 4);
+            assert_eq!(value["params"]["node_id"], "n1");
+            assert_eq!(value["params"]["mode"], mode);
+            assert_eq!(value["expected_config_rev"], 12);
+        }
+    }
+
+    /// Wire `connection.node_test` start (§3.4): один узел — kind "both"
+    /// и node_id; все узлы — без node_id; ревизия не передаётся.
+    #[test]
+    fn node_test_start_wire_single_and_all() {
+        let single = node_test_start_wire(Some("n1"), "op-1".to_string());
+        let value = serde_json::to_value(&single).unwrap();
+        assert_eq!(value["method"], "connection.node_test");
+        assert_eq!(value["params"]["action"], "start");
+        assert_eq!(value["params"]["kind"], "both");
+        assert_eq!(value["params"]["node_id"], "n1");
+        assert!(value["expected_config_rev"].is_null());
+        let all = node_test_start_wire(None, "op-2".to_string());
+        let value = serde_json::to_value(&all).unwrap();
+        assert!(value["params"].get("node_id").is_none());
+    }
+
+    /// Wire `connection.node_test` status/cancel (§3.4): тот же
+    /// operation_id и только action; node_id нет.
+    #[test]
+    fn node_test_action_wires_status_cancel() {
+        let status = node_test_action_wire("status", "op-7".to_string());
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["method"], "connection.node_test");
+        assert_eq!(value["operation_id"], "op-7");
+        assert_eq!(value["params"]["operation_id"], "op-7");
+        assert_eq!(value["params"]["action"], "status");
+        assert!(value["params"].get("node_id").is_none());
+        let cancel = node_test_action_wire("cancel", "op-7".to_string());
+        let value = serde_json::to_value(&cancel).unwrap();
+        assert_eq!(value["params"]["action"], "cancel");
+    }
+
+    /// Wire `connection.restart` (§3.4): operation_id и свежая ревизия из
+    /// connection.nodes в params и в кадре.
+    #[test]
+    fn node_restart_wire_carries_fresh_revision() {
+        let nodes = serde_json::json!({"config_rev": 13});
+        let intent = node_restart_wire(Some(&nodes), "op-9".to_string());
+        let value = serde_json::to_value(&intent).unwrap();
+        assert_eq!(value["method"], "connection.restart");
+        assert_eq!(value["params"]["operation_id"], "op-9");
+        assert_eq!(value["params"]["expected_config_rev"], 13);
+        assert_eq!(value["expected_config_rev"], 13);
+    }
+
+    /// §3.4: node_test running — busy и прогресс; done — busy снят,
+    /// операция закрыта, в очереди connection.nodes и state.get.
+    #[test]
+    fn node_test_ack_running_then_done() {
+        let mut shared = Shared::new();
+        node_test_ack(
+            &mut shared,
+            &Outcome::Applied {
+                value: serde_json::json!({"operation_id": "op-1", "state": "running",
+                                          "total": 12, "done": 3, "results": []}),
+            },
+        );
+        assert!(shared.screen06_check_busy);
+        assert_eq!(shared.screen06_check_progress, "Проверка: 3 из 12");
+        node_test_ack(
+            &mut shared,
+            &Outcome::Applied {
+                value: serde_json::json!({"operation_id": "op-1", "state": "done",
+                                          "total": 12, "done": 12, "results": []}),
+            },
+        );
+        assert!(!shared.screen06_check_busy);
+        assert!(shared.screen06_check_op.is_none());
+        assert_eq!(shared.screen06_check_progress, "");
+        let queries: Vec<String> = shared
+            .queue
+            .iter()
+            .filter_map(|intent| {
+                if let QueuedIntent::Query(method) = intent {
+                    Some(method.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(queries.contains(&"connection.nodes".to_string()));
+        assert!(queries.contains(&"state.get".to_string()));
+    }
+
+    /// §3.4: node_test cancelled — заметка «Проверка отменена», busy снят.
+    #[test]
+    fn node_test_ack_cancelled_note() {
+        let mut shared = Shared::new();
+        shared.screen06_check_busy = true;
+        node_test_ack(
+            &mut shared,
+            &Outcome::Applied {
+                value: serde_json::json!({"state": "cancelled", "total": 3, "done": 1, "results": []}),
+            },
+        );
+        assert!(!shared.screen06_check_busy);
+        assert_eq!(shared.screen06_check_note, "Проверка отменена");
+    }
+
+    /// §3.4: ошибка node_test — busy снят, операция закрыта;
+    /// FEATURE_UNAVAILABLE — «ядро не поддерживает».
+    #[test]
+    fn node_test_ack_error_note() {
+        let mut shared = Shared::new();
+        shared.screen06_check_busy = true;
+        node_test_ack(
+            &mut shared,
+            &Outcome::Failed {
+                kind: "FEATURE_UNAVAILABLE".to_string(),
+                message: "проба не подключена".to_string(),
+            },
+        );
+        assert!(!shared.screen06_check_busy);
+        assert!(shared.screen06_check_op.is_none());
+        assert_eq!(
+            shared.screen06_check_note,
+            "Проверка узлов недоступна: ядро не поддерживает"
+        );
+        assert!(shared.screen06_check_note_is_error);
+    }
+
+    /// §3.4: select deferred — плашка перезапуска с именем узла из
+    /// connection.nodes; режим auto ставит screen06_auto.
+    #[test]
+    fn node_select_ack_deferred_sets_restart_reason() {
+        let mut shared = Shared::new();
+        shared.screen06_select_mode = "auto".to_string();
+        shared.data.set(
+            "connection.nodes",
+            Ok(serde_json::json!({"nodes": [{"id": "n2", "name": "Хельсинки"}]})),
+        );
+        node_select_ack(
+            &mut shared,
+            &Outcome::Applied {
+                value: serde_json::json!({"operation_id": "op-1", "node_id": "n2",
+                                          "config_rev": 12, "catalog_rev": 4,
+                                          "deferred": true, "previous_node": "n1",
+                                          "applied_node": "n1", "pending_node": "n2"}),
+            },
+        );
+        assert!(shared.screen06_auto);
+        assert_eq!(
+            shared.screen06_restart_reason,
+            "Выбран узел «Хельсинки». Сеанс работает на прежнем узле; \
+             новый применится после перезапуска."
+        );
+        assert!(!shared.screen06_restart_dismissed);
+    }
+
+    /// §3.4: select без deferred — причина пуста; режим manual снимает
+    /// screen06_auto.
+    #[test]
+    fn node_select_ack_applied_clears_reason() {
+        let mut shared = Shared::new();
+        shared.screen06_select_mode = "manual".to_string();
+        shared.screen06_auto = true;
+        node_select_ack(
+            &mut shared,
+            &Outcome::Applied {
+                value: serde_json::json!({"node_id": "n1", "deferred": false,
+                                          "applied_node": "n1"}),
+            },
+        );
+        assert!(!shared.screen06_auto);
+        assert_eq!(shared.screen06_restart_reason, "");
+    }
+
+    /// §3.4: select STALE_REVISION — заметка «Данные устарели — список
+    /// обновлён» и connection.nodes в очереди.
+    #[test]
+    fn node_select_ack_stale_note() {
+        let mut shared = Shared::new();
+        node_select_ack(
+            &mut shared,
+            &Outcome::StaleRevision {
+                config_rev: Some(12),
+            },
+        );
+        assert_eq!(
+            shared.screen06_check_note,
+            "Данные устарели — список обновлён"
+        );
+        assert!(shared.screen06_check_note_is_error);
+        assert!(shared.queue.iter().any(
+            |intent| matches!(intent, QueuedIntent::Query(method) if method == "connection.nodes")
+        ));
+    }
+
+    /// §3.4: restart ok — причина пуста, dismissed снят, в очереди
+    /// state.get и connection.nodes.
+    #[test]
+    fn node_restart_ack_clears_reason() {
+        let mut shared = Shared::new();
+        shared.screen06_restart_reason = "причина".to_string();
+        shared.screen06_restart_dismissed = true;
+        node_restart_ack(
+            &mut shared,
+            &Outcome::Applied {
+                value: serde_json::json!({}),
+            },
+        );
+        assert_eq!(shared.screen06_restart_reason, "");
+        assert!(!shared.screen06_restart_dismissed);
+        let queries: Vec<String> = shared
+            .queue
+            .iter()
+            .filter_map(|intent| {
+                if let QueuedIntent::Query(method) = intent {
+                    Some(method.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(queries.contains(&"state.get".to_string()));
+        assert!(queries.contains(&"connection.nodes".to_string()));
+    }
+
+    /// §3.4: ошибка restart — заметка с текстом, плашка не снята.
+    #[test]
+    fn node_restart_ack_error_note() {
+        let mut shared = Shared::new();
+        shared.screen06_restart_reason = "причина".to_string();
+        node_restart_ack(
+            &mut shared,
+            &Outcome::Failed {
+                kind: "BUSY".to_string(),
+                message: "ядро занято".to_string(),
+            },
+        );
+        assert_eq!(shared.screen06_check_note, "ядро занято");
+        assert!(shared.screen06_check_note_is_error);
+        assert_eq!(shared.screen06_restart_reason, "причина");
     }
 
     /// Экран 36 (ТЗ R32): Ack `Applied` закрывает окно решения; окно
